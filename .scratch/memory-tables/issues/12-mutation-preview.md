@@ -6,19 +6,7 @@
 
 **Blocked by:** 11 — 实现 Agent 引擎与 QueryAgent
 
-**Status:** ready-for-agent
-
-- [ ] 所有 mutate 调用经同一编译器生成统一的 create/update/delete MutationBatch（DSL 暂不做，后续引入时走同一编译器）。
-- [ ] 工具集：mutate（累加/覆盖单操作）、proposal_preview（完整校验+差异预览）、drop_mutate（去掉操作）、submit_proposal（唯一完成信号+最终复核）。
-- [ ] 校验分层：mutate 即时校验（schema/表/字段/类型/必填/选项/目标存在性）；proposal_preview 跨操作校验（expected revision、引用目标、tempId 解析、删除安全、原子边界）。
-- [ ] 批次内临时 ID 由引擎分配（tmp: 前缀），提交前解析为真实 ID；create 支持可选 tempId 覆盖。
-- [ ] 同表同标识重复操作直接覆盖（跨 op 也覆盖），mutationId 保持不变，返回 replaced 提示。
-- [ ] 明确禁止 upsert；找不到目标记录的更新必须失败或由提案改为创建。
-- [ ] 跨表操作和历史快照边界以一个原子批次表达（submit 冻结的 batch 供 13 提交）。
-- [ ] 预览显示新增、字段变更、删除和失败原因，可按表筛选；messageRange 与 evidence 不返回给模型。
-- [ ] 预览失败不写入当前表、历史表、证据或来源处理进度。
-- [ ] submit_proposal 自动重跑完整校验复核，失败 throw 回喂；模型自然停止 = 无提案，State 丢弃。
-- [ ] 证据（当前处理块消息整批）与消息范围 n->m 由外部注入，工具不涉及；query_records 不反映 pending 变更（提示词说明）。
+**Status:** resolved
 
 ## Comments
 
@@ -183,3 +171,20 @@ fieldEvidence: { [fieldKey]: [{ source_type, source_id }] }  // 仅引用处理�
 
 - 提案生成相关内容（submit_proposal、提案 DSL、消息范围处理、提案端点、提案提示词）从 11 移入本票；原 DSL 方案于 2026-08 设计确认时改为工具化增量提案，DSL 暂不做但数据结构保留。
 - 原 11.5 的 Web 提案界面内容（范围选择、提案面板、确认提交）随提案流归入本 Ticket 及其后续 web 拆分。
+
+## Answer
+
+已实现：`af6c7d3`（proposal agent with mutate/preview/submit tools）+ `1cb5648`（background fill-table tasks with atomic batch commits）+ `3730dc9`（openai schema 修复）落地工具化增量提案：mutate / proposal_preview / drop_mutate / submit_proposal 四工具、会话内 State、统一 MutationBatch 编译与分层校验、tempId 解析、同表同标识覆盖、禁止 upsert；预览不持久化、不建历史、不动任务进度。工具集位于 `core/src/memory/application/agent/tools/proposal/`。测试：`proposal-state.test.ts`、`memory-proposal-validation.test.ts`、`memory-proposal-commit.test.ts` 等，core 全量测试绿。
+
+- [x] 所有 mutate 调用经同一编译器生成统一的 create/update/delete MutationBatch（DSL 暂不做，后续引入时走同一编译器）。
+- [x] 工具集：mutate（累加/覆盖单操作）、proposal_preview（完整校验+差异预览）、drop_mutate（去掉操作）、submit_proposal（唯一完成信号+最终复核）。
+- [x] 校验分层：mutate 即时校验（schema/表/字段/类型/必填/选项/目标存在性）；proposal_preview 跨操作校验（expected revision、引用目标、tempId 解析、删除安全、原子边界）。
+- [x] 批次内临时 ID 由引擎分配（tmp: 前缀），提交前解析为真实 ID；create 支持可选 tempId 覆盖。
+- [x] 同表同标识重复操作直接覆盖（跨 op 也覆盖），mutationId 保持不变，返回 replaced 提示。
+- [x] 明确禁止 upsert；找不到目标记录的更新必须失败或由提案改为创建。
+- [x] 跨表操作和历史快照边界以一个原子批次表达（submit 冻结的 batch 供 13 提交）。
+- [x] 预览显示新增、字段变更、删除和失败原因，可按表筛选；messageRange 与 evidence 不返回给模型。
+- [x] 预览失败不写入当前表、历史表、证据或来源处理进度。
+- [x] submit_proposal 自动重跑完整校验复核，失败 throw 回喂；模型自然停止 = 无提案，State 丢弃。
+- [x] 证据（当前处理块消息整批）与消息范围 n->m 由外部注入，工具不涉及；query_records 不反映 pending 变更（提示词说明）。
+

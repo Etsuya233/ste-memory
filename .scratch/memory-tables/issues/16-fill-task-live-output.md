@@ -2,9 +2,7 @@
 
 **Type:** task
 
-**Status:** ready-for-agent
-
-**Blocked by:** 13, 14
+**Status:** resolved
 
 ## Problem Statement
 
@@ -131,3 +129,10 @@ type AgentRunEvent =
 - ProposalAgent 以思考与工具调用为主要可见输出，`message_delta` 可能较少；UI 对四种 agent 事件统一渲染，不做特殊空态处理。
 - 事件不带 runId（端点路径已限定），聊天线上契约零变化——若未来需要跨 run 聚合（如全局活动流），再引入 runId 字段，不阻塞本票。
 - 无关键开放问题。
+
+## Answer
+
+已实现（`57a35be`）：Agent 事件类型与翻译上移为共享 `AgentRunEvent`（聊天/填表共用）；`FillTaskService` 挂 `onEvent` 透传 + 循环层补发 block/task 状态事件；per-run 事件总线（每 run 1000 条有界环形缓冲、订阅扇出、终态清理、tool 载荷截断）；`GET /memory-spaces/:id/fill-tasks/:runId/events` SSE 端点（缓冲回放、Last-Event-ID 续传、终态关流、断开只退订不中止任务）；通用 `streamSse` 抽取（chat 路由复用）；web 填表面板实时运行日志 + 断线自动重连。测试：`fill-task-event-bus.test.ts`、`fill-task-events.test.ts`（续传/断开/暂停取消/截断/404）、web `fill-task-events-state.test.ts`。
+
+**Blocked by:** 13, 14
+
