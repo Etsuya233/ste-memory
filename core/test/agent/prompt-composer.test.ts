@@ -73,3 +73,44 @@ describe("composeInteractiveProposalAgentSystemPrompt", () => {
     expect(query).not.toContain("mutate");
   });
 });
+
+describe("composeInteractiveProposalAgentSystemPrompt（待审快照）", () => {
+  const pending = [
+    {
+      mutationId: "M1",
+      op: "update",
+      tableKey: "characters",
+      recordId: "record-1",
+      expectedRevisionId: "rev-1",
+      patch: { current_status: "死亡" },
+    },
+    {
+      mutationId: "M2",
+      op: "create",
+      tableKey: "characters",
+      tempId: "tmp:1",
+      patch: { name: "张三" },
+    },
+  ] as const;
+
+  it("携带待审变更清单（mutationId + 操作摘要逐条渲染）", () => {
+    const prompt = composeInteractiveProposalAgentSystemPrompt(DIGEST, pending);
+    expect(prompt).toContain("M1 update characters record-1");
+    expect(prompt).toContain("M2 create characters tmp:1");
+  });
+
+  it("流程改为：陈述清单 → 同意后直接提交；放弃用 drop_mutate 全部丢弃", () => {
+    const prompt = composeInteractiveProposalAgentSystemPrompt(DIGEST, pending);
+    expect(prompt).toContain("submit_proposal");
+    expect(prompt).toContain("drop_mutate");
+    // 待审变更已存在：不再要求重新用 mutate 构建
+    expect(prompt).not.toMatch(/用 mutate 增量构建变更/);
+    expect(prompt).toContain("当前待审变更清单");
+  });
+
+  it("无待审快照时行为与现状完全一致", () => {
+    const plain = composeInteractiveProposalAgentSystemPrompt(DIGEST);
+    expect(plain).toMatch(/陈述.*变更.*同意/s);
+    expect(plain).toContain("用 mutate 增量构建变更");
+  });
+});

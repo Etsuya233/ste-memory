@@ -42,6 +42,8 @@ export interface ProposalAgentOptions {
   readonly ports: MemoryProposalPorts;
   /** 系统提示词组合器：默认后台填表指令；交互式宿主可注入自定义组合器（如交互式填写）。 */
   readonly composeSystemPrompt?: ProposalSystemPromptComposer;
+  /** 预恢复的提案会话 State（跨请求快照恢复，见 .scratch/proposal-snapshot/spec.md）；缺省新建空 State。 */
+  readonly initialState?: ProposalState;
   /** 单次 run 总超时（毫秒），默认 5 分钟。 */
   readonly timeoutMs?: number;
 }
@@ -74,6 +76,7 @@ export class ProposalAgent {
   readonly #reader: MemorySpaceReader;
   readonly #ports: MemoryProposalPorts;
   readonly #composeSystemPrompt: ProposalSystemPromptComposer;
+  readonly #initialState: ProposalState | undefined;
   readonly #timeoutMs: number;
 
   constructor(options: ProposalAgentOptions) {
@@ -81,6 +84,7 @@ export class ProposalAgent {
     this.#reader = options.reader;
     this.#ports = options.ports;
     this.#composeSystemPrompt = options.composeSystemPrompt ?? composeProposalAgentSystemPrompt;
+    this.#initialState = options.initialState;
     this.#timeoutMs = options.timeoutMs ?? DEFAULT_PROPOSAL_AGENT_TIMEOUT_MS;
   }
 
@@ -97,7 +101,7 @@ export class ProposalAgent {
 
     const { memorySpaceId } = input;
     const digest = await buildMemorySpaceTableDigest(this.#reader, memorySpaceId);
-    const state = new ProposalState();
+    const state = this.#initialState ?? new ProposalState();
     const validateOperation = (operation: Parameters<typeof validateProposalOperation>[2]) =>
       validateProposalOperation(this.#ports, memorySpaceId, operation);
     const validateOperations = (operations: Parameters<typeof validateProposalOperations>[2]) =>

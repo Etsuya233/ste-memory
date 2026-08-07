@@ -8,9 +8,11 @@ import {
   type ChatAgentKind,
   type LlmConfigInfo,
   type LlmWebConfig,
+  type ProposalSnapshot,
 } from "../api/chat.ts";
 import {
   applyChatEvent,
+  applyProposalSnapshot,
   chatHistoryMessages,
   createPendingAssistantMessage,
   createUserMessage,
@@ -47,11 +49,49 @@ function historyKey(spaceId: string, mode: ChatAgentKind): string {
 }
 
 /**
+ * 提案快照的浏览器本地持久化（key 与 llm-config 同风格）：
+ * 按（空间 × 模式）各存一份，刷新页面不丢失，发送时随请求回传。
+ */
+const SNAPSHOT_STORAGE_KEY = "ste-memory.proposal-snapshot";
+
+type ProposalSnapshotMap = Readonly<Record<string, ProposalSnapshot>>;
+
+function loadPersistedProposalSnapshots(): ProposalSnapshotMap {
+  try {
+    const raw = localStorage.getItem(SNAPSHOT_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const result: Record<string, ProposalSnapshot> = {};
+    for (const [key, snapshot] of Object.entries(parsed)) {
+      if (
+        typeof snapshot === "object" &&
+        snapshot !== null &&
+        Array.isArray((snapshot as ProposalSnapshot).operations)
+      ) {
+        result[key] = snapshot as ProposalSnapshot;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function savePersistedProposalSnapshots(snapshots: ProposalSnapshotMap): void {
+  try {
+    localStorage.setItem(SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshots));
+  } catch {
+    // 隐私模式等场景写入失败时静默忽略：快照仍在页面内存中可用
+  }
+}
+
+/**
  * 每记忆空间每模式一个的 Agent 聊天面板（查询 / 填写）：
  * - 消息历史按（空间 × 模式）保留在页面内（内存 Map，切换空间/模式不丢失）；
  * - 查询模式 = QueryAgent（只读）；填写模式 = 交互式填写（ADR 0019，提交前征得用户同意，自动落库）；
  * - SSE 实时展示思考过程、工具调用参数/结果（结果可展开收起）；
  * - 提问中可取消（AbortController）；错误提示不阻塞继续操作；
+ * - 填写模式：待审提案快照按（空间 × 模式）存 localStorage，刷新不丢，确认轮随请求回传恢复；
  * - 「刷新表格」按钮由用户手动触发重取记录（不自动刷新）；
  * - LLM 配置：API Key / Base URL / Model 均保存在浏览器本地（localStorage），两模式共用。
  */
@@ -64,6 +104,8 @@ export function AgentChatPanel({ memorySpaceId, onRefreshRecords }: AgentChatPan
 
   // 按（空间 × 模式）保存的历史（页面内存）；messages 是当前组合的可视列表
   const historyByKeyRef = useRef(new Map<string, ChatUiMessage[]>());
+  // 按（空间 × 模式）保存的待审提案快照（localStorage，刷新不丢）；与历史同 key
+  const snapshotsByKeyRef = useRef<ProposalSnapshotMap>(loadPersistedProposalSnapshots());
   const activeKeyRef = useRef<string | undefined>(undefined);
   const messagesRef = useRef<ChatUiMessage[]>([]);
   messagesRef.current = messages;
@@ -130,13 +172,29 @@ export function AgentChatPanel({ memorySpaceId, onRefreshRecords }: AgentChatPan
     const controller = new AbortController();
     controllerRef.current = controller;
     try {
+      const activeKey = historyKey(spaceId, mode);
       await streamChat(
         spaceId,
         [...history, { role: "user", content: text }],
         config,
         mode,
         controller.signal,
-        (event) => setMessages((current) => applyChatEvent(current, pending.id, event)),
+        (event) => {
+          setMessages((current) => applyChatEvent(current, pending.id, event));
+          // 填写模式：run 结束时用 done 快照整体覆盖本地快照（提交成功/drop 清空 → 清除）
+          if (mode === "proposal" && event.type === "done") {
+            const next = applyProposalSnapshot(snapshotsByKeyRef.current[activeKey], event);
+            const snapshots = { ...snapshotsByKeyRef.current };
+            if (next === undefined) {
+              delete snapshots[activeKey];
+            } else {
+              snapshots[activeKey] = next;
+            }
+            snapshotsByKeyRef.current = snapshots;
+            savePersistedProposalSnapshots(snapshots);
+          }
+        },
+        mode === "proposal" ? snapshotsByKeyRef.current[historyKey(spaceId, mode)] : undefined,
       );
     } catch (error) {
       if (controllerRef.current !== controller) return; // 已切换空间/模式，消息已由切换逻辑收尾

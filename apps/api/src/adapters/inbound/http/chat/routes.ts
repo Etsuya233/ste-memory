@@ -10,7 +10,8 @@
  *
  * SSE 传输与 CORS 处理见通用 streamSse（adapters/inbound/http/sse.ts，ticket 16 起共用）。
  */
-import type { MemorySpaceId } from "@ste-memory/core/memory";
+import type { MemoryFieldValue, MemorySpaceId } from "@ste-memory/core/memory";
+import type { ProposalSnapshot, ProposalStateOperation } from "@ste-memory/core/memory/agent";
 import type { FastifyInstance } from "fastify";
 import { ChatSpaceNotFoundError } from "../../../../application/chat/chat-manager.ts";
 import { LlmConfigError, type LlmWebConfig } from "../../../../application/chat/llm-config.ts";
@@ -32,6 +33,7 @@ interface ChatBody {
   readonly messages?: unknown;
   readonly config?: unknown;
   readonly agent?: unknown;
+  readonly proposalSnapshot?: unknown;
 }
 
 export function registerChatRoutes(server: FastifyInstance, chat: ChatManager): void {
@@ -43,8 +45,9 @@ export function registerChatRoutes(server: FastifyInstance, chat: ChatManager): 
       let messages: readonly ChatMessageInput[];
       let config: LlmWebConfig;
       let agent: ChatAgentKind;
+      let proposalSnapshot: ProposalSnapshot | undefined;
       try {
-        ({ messages, config, agent } = parseChatBody(request.body));
+        ({ messages, config, agent, proposalSnapshot } = parseChatBody(request.body));
       } catch (error) {
         return reply.code(400).send({ message: (error as Error).message });
       }
@@ -56,6 +59,7 @@ export function registerChatRoutes(server: FastifyInstance, chat: ChatManager): 
           messages,
           config,
           agent,
+          proposalSnapshot,
         });
       } catch (error) {
         if (error instanceof LlmConfigError) {
@@ -86,6 +90,7 @@ function parseChatBody(body: unknown): {
   readonly messages: ChatMessageInput[];
   readonly config: LlmWebConfig;
   readonly agent: ChatAgentKind;
+  readonly proposalSnapshot: ProposalSnapshot | undefined;
 } {
   const candidate = (body ?? {}) as Record<string, unknown> | null;
   const rawMessages = candidate?.messages;
@@ -103,6 +108,7 @@ function parseChatBody(body: unknown): {
     messages,
     config: parseLlmWebConfig(candidate?.config),
     agent: parseAgent(candidate?.agent),
+    proposalSnapshot: parseProposalSnapshot(candidate?.proposalSnapshot),
   };
 }
 
@@ -111,6 +117,69 @@ function parseAgent(value: unknown): ChatAgentKind {
   if (value === undefined) return "query";
   if (value !== "query" && value !== "proposal") {
     throw new Error("agent 必须是 query 或 proposal");
+  }
+  return value;
+}
+
+/**
+ * 跨请求提案快照（可选）：形状校验（与 messages 同风格），
+ * 值语义（字段存在性/引用合法性）由提交时 compile + validate 兜底，此处只做形状检查。
+ */
+function parseProposalSnapshot(value: unknown): ProposalSnapshot | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("proposalSnapshot 必须是对象");
+  }
+  const rawOperations = (value as Record<string, unknown>).operations;
+  if (!Array.isArray(rawOperations)) {
+    throw new Error("proposalSnapshot.operations 必须是数组");
+  }
+  return { operations: rawOperations.map((entry, index) => parseSnapshotOperation(entry, index)) };
+}
+
+function parseSnapshotOperation(entry: unknown, index: number): ProposalStateOperation {
+  const candidate = entry as Record<string, unknown> | null;
+  if (typeof candidate !== "object" || candidate === null) {
+    throw new Error(`第 ${index + 1} 条快照操作必须是对象`);
+  }
+  const op = candidate.op;
+  if (op !== "create" && op !== "update" && op !== "delete") {
+    throw new Error(`第 ${index + 1} 条快照操作的 op 必须是 create/update/delete`);
+  }
+  const tableKey = parseSnapshotString(candidate.tableKey, index, "tableKey");
+  const mutationId = parseSnapshotString(candidate.mutationId, index, "mutationId");
+  const patch = candidate.patch;
+  if (typeof patch !== "object" || patch === null || Array.isArray(patch)) {
+    throw new Error(`第 ${index + 1} 条快照操作的 patch 必须是对象`);
+  }
+  const operation: ProposalStateOperation = {
+    mutationId,
+    op,
+    tableKey,
+    // 值语义（类型/必填/引用）由提交时 compile + validate 兜底，此处只校验形状
+    patch: patch as Record<string, MemoryFieldValue>,
+    ...(candidate.tempId !== undefined
+      ? { tempId: parseSnapshotString(candidate.tempId, index, "tempId") }
+      : {}),
+    ...(candidate.recordId !== undefined
+      ? { recordId: parseSnapshotString(candidate.recordId, index, "recordId") }
+      : {}),
+    ...(candidate.expectedRevisionId !== undefined
+      ? {
+          expectedRevisionId: parseSnapshotString(
+            candidate.expectedRevisionId,
+            index,
+            "expectedRevisionId",
+          ),
+        }
+      : {}),
+  };
+  return operation;
+}
+
+function parseSnapshotString(value: unknown, index: number, field: string): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new Error(`第 ${index + 1} 条快照操作的 ${field} 必须是非空字符串`);
   }
   return value;
 }

@@ -9,6 +9,7 @@
  * 多轮上下文为无状态回传历史（客户端回传 user/assistant 文本，工具结果不跨轮回传）。
  */
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
+import type { ProposalSnapshot } from "@ste-memory/core/memory/agent";
 import type { FillTaskStatus } from "./ports/fill-task.ts";
 
 /** 聊天宿主自动提交冻结提案的结果（ADR 0019：交互式填写自动落库）。 */
@@ -61,6 +62,11 @@ export type AgentRunEvent =
       readonly errorMessage: string | null;
       /** 交互式填写自动提交的结果；未产生提案（无提交）时缺省。 */
       readonly commit?: ChatCommitResult;
+      /**
+       * 交互式填写未落库时的待审提案快照（跨请求回传，见 .scratch/proposal-snapshot/spec.md）：
+       * 提交成功 / 无待审操作时缺省；提交失败时携带待审内容（客户端保留可重试）。
+       */
+      readonly proposal?: ProposalSnapshot;
     }
   | { readonly type: "error"; readonly message: string };
 
@@ -120,11 +126,12 @@ export function terminalAgentRunEvent(
   stopReason: string | undefined,
   errorMessage: string | undefined,
   commit?: ChatCommitResult,
+  proposal?: ProposalSnapshot,
 ): AgentRunEvent | undefined {
   switch (stopReason) {
     case "stop":
     case "length":
-      return { type: "done", stopReason, errorMessage: errorMessage ?? null, commit };
+      return { type: "done", stopReason, errorMessage: errorMessage ?? null, commit, proposal };
     case "error":
       return { type: "error", message: errorMessage ?? "模型调用失败" };
     case "aborted":

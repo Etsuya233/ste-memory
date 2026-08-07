@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   applyChatEvent,
+  applyProposalSnapshot,
   chatHistoryMessages,
   createPendingAssistantMessage,
   createUserMessage,
   finalizeInFlight,
   type ChatUiMessage,
 } from "./query-chat-state.ts";
+import type { ProposalSnapshot } from "./api/chat.ts";
 
 const USER = "user-1";
 const PENDING = "assistant-1";
@@ -145,6 +147,83 @@ describe("applyChatEvent", () => {
 
     messages = applyChatEvent(messages, PENDING, { type: "error", message: "鉴权失败" });
     expect(messages[1]).toMatchObject({ status: "error", error: "鉴权失败" });
+  });
+});
+
+describe("applyProposalSnapshot", () => {
+  const pending: ProposalSnapshot = {
+    operations: [
+      {
+        mutationId: "M1",
+        op: "create",
+        tableKey: "characters",
+        tempId: "tmp:1",
+        patch: { name: "云烬" },
+      },
+    ],
+  };
+
+  it("done 携带快照时整体覆盖（待审轮：服务端渲染的最新 state）", () => {
+    const next = applyProposalSnapshot(pending, {
+      type: "done",
+      stopReason: "stop",
+      errorMessage: null,
+      proposal: {
+        operations: [
+          { ...pending.operations[0]!, patch: { name: "林夏" } },
+          {
+            mutationId: "M2",
+            op: "delete",
+            tableKey: "characters",
+            recordId: "record-9",
+            expectedRevisionId: "rev-9",
+            patch: {},
+          },
+        ],
+      },
+    });
+    expect(next?.operations).toHaveLength(2);
+    expect(next?.operations[0]?.patch).toEqual({ name: "林夏" });
+  });
+
+  it("提交成功（done 无快照）→ 清除", () => {
+    const next = applyProposalSnapshot(pending, {
+      type: "done",
+      stopReason: "stop",
+      errorMessage: null,
+      commit: { status: "committed", created: 1, updated: 0, deleted: 0 },
+    });
+    expect(next).toBeUndefined();
+  });
+
+  it("提交失败 → 保留待审内容（done 携带同内容快照，等效覆盖）", () => {
+    const next = applyProposalSnapshot(pending, {
+      type: "done",
+      stopReason: "stop",
+      errorMessage: null,
+      commit: { status: "failed", error: "记录已被他人修改" },
+      proposal: pending,
+    });
+    expect(next).toEqual(pending);
+  });
+
+  it("done 无 commit 无快照（drop 全部后结束）→ 清除", () => {
+    const next = applyProposalSnapshot(pending, {
+      type: "done",
+      stopReason: "stop",
+      errorMessage: null,
+    });
+    expect(next).toBeUndefined();
+  });
+
+  it("非 done 事件（思考/回答/工具/error）不影响快照", () => {
+    expect(applyProposalSnapshot(pending, { type: "thinking_delta", text: "x" })).toEqual(pending);
+    expect(applyProposalSnapshot(pending, { type: "message_delta", text: "x" })).toEqual(pending);
+    expect(applyProposalSnapshot(pending, { type: "error", message: "超时" })).toEqual(pending);
+    expect(applyProposalSnapshot(pending, { type: "tool_start", callId: "c", name: "x", args: {} })).toEqual(pending);
+    expect(
+      applyProposalSnapshot(pending, { type: "tool_result", callId: "c", name: "x", result: null, isError: false }),
+    ).toEqual(pending);
   });
 });
 

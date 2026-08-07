@@ -12,6 +12,25 @@ export interface ChatHistoryMessage {
 /** 聊天 Agent 预设：query（只读查询）/ proposal（交互式填写，查询 + 变更）。 */
 export type ChatAgentKind = "query" | "proposal";
 
+/**
+ * 交互式填写的待审提案快照（服务端 done 下发、客户端原样回传，见 .scratch/proposal-snapshot/spec.md）：
+ * 客户端只做存储与回传，状态由服务端生成与重建。
+ */
+export interface ProposalSnapshot {
+  readonly operations: readonly ProposalSnapshotOperation[];
+}
+
+/** 快照操作（key 级，与 mutate 工具参数同构）。 */
+export interface ProposalSnapshotOperation {
+  readonly mutationId: string;
+  readonly op: "create" | "update" | "delete";
+  readonly tableKey: string;
+  readonly tempId?: string;
+  readonly recordId?: string;
+  readonly expectedRevisionId?: string;
+  readonly patch: Readonly<Record<string, string | number | boolean | null | readonly string[]>>;
+}
+
 /** 服务端自动提交冻结提案的结果（done 事件携带；ADR 0019 交互式填写自动落库）。 */
 export type ChatCommitResult =
   | {
@@ -60,6 +79,11 @@ export type ChatEvent =
       readonly errorMessage: string | null;
       /** 交互式填写自动提交的结果；未产生提案（无提交）时缺省。 */
       readonly commit?: ChatCommitResult;
+      /**
+       * 交互式填写未落库时的待审提案快照（跨请求回传）；
+       * 提交成功 / 无待审操作时缺省，提交失败时携带待审内容（可重试）。
+       */
+      readonly proposal?: ProposalSnapshot;
     }
   | { readonly type: "error"; readonly message: string };
 
@@ -84,6 +108,7 @@ export async function fetchLlmConfigInfo(): Promise<LlmConfigInfo> {
 /**
  * SSE 流式对话：解析 data 行并逐条回调 onEvent。
  * - agent：聊天 Agent 预设（query / proposal），缺省 query；
+ * - proposalSnapshot：交互式填写跨请求回传的待审快照（仅 proposal 模式携带）；
  * - 非 2xx：抛 ChatHttpError（预检错误，如配置缺失/空间不存在）；
  * - 网络错误：包装为可读信息抛出；
  * - 取消：signal.abort() 后抛 AbortError（调用方按 signal.aborted 区分）。
@@ -95,13 +120,14 @@ export async function streamChat(
   agent: ChatAgentKind,
   signal: AbortSignal,
   onEvent: (event: ChatEvent) => void,
+  proposalSnapshot?: ProposalSnapshot,
 ): Promise<void> {
   let response: Response;
   try {
     response = await fetch(`${API_URL}/memory-spaces/${spaceId}/chat`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ messages, config, agent }),
+      body: JSON.stringify({ messages, config, agent, proposalSnapshot }),
       signal,
     });
   } catch (error) {

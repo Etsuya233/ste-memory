@@ -2,6 +2,7 @@ import { connect } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import {
+  DROP_MUTATE_TOOL_NAME,
   MUTATE_TOOL_NAME,
   PROPOSAL_PREVIEW_TOOL_NAME,
   QUERY_RECORDS_TOOL_NAME,
@@ -685,6 +686,271 @@ describe("POST /memory-spaces/:spaceId/chat（agent 参数校验）", () => {
       .filter((event) => event.type === "tool_start")
       .map((event) => (event as { type: "tool_start"; name: string }).name);
     expect(toolNames).toEqual([QUERY_RECORDS_TOOL_NAME]);
+  });
+});
+
+describe("POST /memory-spaces/:spaceId/chat（proposalSnapshot 快照恢复）", () => {
+  it("确认轮：携带快照 → 服务端恢复 → 模型直接提交 → 真实落库，done 无 proposal", async () => {
+    const streamFn = scriptedStreamFn((context) => {
+      if (!lastToolResult(context)) {
+        return assistantMessage(
+          [toolCallMessage("call-1", SUBMIT_PROPOSAL_TOOL_NAME, {})],
+          "toolUse",
+        );
+      }
+      return assistantMessage([textMessage("已按你的同意提交。")], "stop");
+    });
+    const { server, spaces, systemTables, tableRepository, fieldRepository } =
+      await createTestApplication("ste-chat-snapshot-resume-", "2026-07-30T01:02:03.000Z", {
+        buildLlmPort: () => ({ streamFn, model: fakeModel() }),
+      });
+    servers.push(server);
+    const space = await spaces.create("会话");
+    await systemTables.install(space.id);
+    const { table, name, status } = await setupSpaceWithRecords(
+      server,
+      space,
+      tableRepository,
+      fieldRepository,
+    );
+    const created = await server.inject({
+      method: "POST",
+      url: `/memory-spaces/${space.id}/tables/${table.id}/records`,
+      payload: { payload: { [name.id]: "林夏", [status.id]: "健康" } },
+    });
+    const record = created.json<{ id: string; revisionId: string }>();
+
+    const response = await server.inject({
+      method: "POST",
+      url: `/memory-spaces/${space.id}/chat`,
+      payload: {
+        agent: "proposal",
+        messages: [{ role: "user", content: "确认，按刚才说的改。" }],
+        config: { model: "test-model", apiKey: "test-key", baseUrl: "" },
+        proposalSnapshot: {
+          operations: [
+            {
+              mutationId: "M1",
+              op: "update",
+              tableKey: "characters",
+              recordId: record.id,
+              expectedRevisionId: record.revisionId,
+              patch: { current_status: "受伤" },
+            },
+          ],
+        },
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const done = parseSseEvents(response.body).at(-1) as Extract<AgentRunEvent, { type: "done" }>;
+    expect(done).toMatchObject({
+      type: "done",
+      stopReason: "stop",
+      commit: { status: "committed", created: 0, updated: 1, deleted: 0 },
+    });
+    expect("proposal" in done ? done.proposal : undefined).toBeUndefined();
+
+    // 系统提示词携带服务端渲染的待审清单（模型直接陈述与提交，不重新构建）
+    const systemText = streamFn.contexts[0]!.systemPrompt;
+    expect(systemText).toContain("当前待审变更清单");
+    expect(systemText).toContain(`M1 update characters ${record.id}`);
+
+    // 快照操作真实落库（HTTP 记录格式：payload 按字段 id 键控）
+    const recordsResponse = await server.inject({
+      method: "GET",
+      url: `/memory-spaces/${space.id}/tables/${table.id}/records`,
+    });
+    const records = recordsResponse.json() as {
+      records: Array<{ displayText: string; payload: Record<string, string> }>;
+    };
+    const linxia = records.records.find((record) => record.displayText === "林夏");
+    expect(linxia).toMatchObject({ displayText: "林夏", payload: { [status.id]: "受伤" } });
+  });
+
+  it("下发通道：未提交轮（mutate 后待确认）done 携带 proposal 快照，无 commit", async () => {
+    const streamFn = scriptedStreamFn((context) => {
+      if (!lastToolResult(context)) {
+        return assistantMessage(
+          [
+            toolCallMessage("call-1", MUTATE_TOOL_NAME, {
+              op: "create",
+              table: "characters",
+              patch: { name: "云烬" },
+            }),
+          ],
+          "toolUse",
+        );
+      }
+      return assistantMessage([textMessage("我先跟你确认：新增角色「云烬」，可以吗？")], "stop");
+    });
+    const { server, spaces, systemTables } = await createTestApplication(
+      "ste-chat-snapshot-down-",
+      "2026-07-30T01:02:03.000Z",
+      {
+        buildLlmPort: () => ({ streamFn, model: fakeModel() }),
+      },
+    );
+    servers.push(server);
+    const space = await spaces.create("会话");
+    await systemTables.install(space.id);
+
+    const response = await server.inject({
+      method: "POST",
+      url: `/memory-spaces/${space.id}/chat`,
+      payload: {
+        agent: "proposal",
+        messages: [{ role: "user", content: "新增角色云烬。" }],
+        config: { model: "m", apiKey: "k" },
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const done = parseSseEvents(response.body).at(-1) as Extract<AgentRunEvent, { type: "done" }>;
+    expect(done).toMatchObject({ type: "done", stopReason: "stop" });
+    expect("commit" in done ? done.commit : undefined).toBeUndefined();
+    // 快照 = 服务端 state 的 key 级 operations（含引擎分配的 tempId），供客户端回传
+    expect(done.proposal).toEqual({
+      operations: [
+        {
+          mutationId: "M1",
+          op: "create",
+          tableKey: "characters",
+          tempId: "tmp:1",
+          patch: { name: "云烬" },
+        },
+      ],
+    });
+  });
+
+  it("提交失败：done 携带 commit failed 且 proposal 保留待审内容（可重试）", async () => {
+    const streamFn = scriptedInteractiveFillAgent();
+    const { server, spaces, systemTables } = await createTestApplication(
+      "ste-chat-snapshot-fail-",
+      "2026-07-30T01:02:03.000Z",
+      {
+        buildLlmPort: () => ({ streamFn, model: fakeModel() }),
+        commitProposal: async () => {
+          throw new Error("记录已被他人修改，请重试");
+        },
+      },
+    );
+    servers.push(server);
+    const space = await spaces.create("会话");
+    await systemTables.install(space.id);
+
+    const response = await server.inject({
+      method: "POST",
+      url: `/memory-spaces/${space.id}/chat`,
+      payload: {
+        agent: "proposal",
+        messages: [{ role: "user", content: "新增角色云烬，我已同意。" }],
+        config: { model: "m", apiKey: "k" },
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const done = parseSseEvents(response.body).at(-1) as Extract<AgentRunEvent, { type: "done" }>;
+    expect(done).toMatchObject({
+      type: "done",
+      commit: { status: "failed", error: "记录已被他人修改，请重试" },
+    });
+    expect(done.proposal?.operations).toHaveLength(1);
+    expect(done.proposal?.operations[0]).toMatchObject({ op: "create", tableKey: "characters" });
+  });
+
+  it("drop 全部后结束：done 无 commit 且无 proposal（待审已清空）", async () => {
+    const streamFn = scriptedStreamFn((context) => {
+      if (!lastToolResult(context)) {
+        return assistantMessage(
+          [
+            toolCallMessage("call-1", MUTATE_TOOL_NAME, {
+              op: "create",
+              table: "characters",
+              patch: { name: "云烬" },
+            }),
+            toolCallMessage("call-2", DROP_MUTATE_TOOL_NAME, { mutationId: "M1" }),
+          ],
+          "toolUse",
+        );
+      }
+      return assistantMessage([textMessage("好的，那就不改了。")], "stop");
+    });
+    const { server, spaces, systemTables } = await createTestApplication(
+      "ste-chat-snapshot-drop-",
+      "2026-07-30T01:02:03.000Z",
+      {
+        buildLlmPort: () => ({ streamFn, model: fakeModel() }),
+      },
+    );
+    servers.push(server);
+    const space = await spaces.create("会话");
+    await systemTables.install(space.id);
+
+    const response = await server.inject({
+      method: "POST",
+      url: `/memory-spaces/${space.id}/chat`,
+      payload: {
+        agent: "proposal",
+        messages: [{ role: "user", content: "算了，不改了。" }],
+        config: { model: "m", apiKey: "k" },
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const done = parseSseEvents(response.body).at(-1) as Extract<AgentRunEvent, { type: "done" }>;
+    expect(done).toMatchObject({ type: "done", stopReason: "stop" });
+    expect("commit" in done ? done.commit : undefined).toBeUndefined();
+    expect("proposal" in done ? done.proposal : undefined).toBeUndefined();
+  });
+
+  it("proposalSnapshot 形状非法 → 400（对象/operations/op 逐项校验）", async () => {
+    const { server, spaces } = await createTestApplication(
+      "ste-chat-snapshot-shape-",
+      "2026-07-30T01:02:03.000Z",
+    );
+    servers.push(server);
+    const space = await spaces.create("会话");
+    const url = `/memory-spaces/${space.id}/chat`;
+    const config = { model: "m", apiKey: "k" };
+
+    const notObject = await server.inject({
+      method: "POST",
+      url,
+      payload: {
+        messages: [{ role: "user", content: "x" }],
+        config,
+        proposalSnapshot: "not-an-object",
+      },
+    });
+    expect(notObject.statusCode).toBe(400);
+
+    const badOperations = await server.inject({
+      method: "POST",
+      url,
+      payload: {
+        messages: [{ role: "user", content: "x" }],
+        config,
+        proposalSnapshot: { operations: "not-an-array" },
+      },
+    });
+    expect(badOperations.statusCode).toBe(400);
+
+    const badOp = await server.inject({
+      method: "POST",
+      url,
+      payload: {
+        messages: [{ role: "user", content: "x" }],
+        config,
+        proposalSnapshot: {
+          operations: [
+            { mutationId: "M1", op: "bogus", tableKey: "characters", patch: {} },
+          ],
+        },
+      },
+    });
+    expect(badOp.statusCode).toBe(400);
+    expect(badOp.json().message).toContain("op");
   });
 });
 

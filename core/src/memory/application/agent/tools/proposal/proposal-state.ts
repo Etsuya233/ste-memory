@@ -12,6 +12,15 @@ export interface ProposalStateOperation {
   readonly patch: Readonly<Record<string, MemoryFieldValue>>;
 }
 
+/**
+ * 提案状态的可序列化快照（跨请求回传，见 .scratch/proposal-snapshot/spec.md）：
+ * 只含 key 级 operations（纯数据），服务端生成、客户端原样携带、restore 重建；
+ * 提交仍走 compile + validate + preview 同一管线，快照本身无特权。
+ */
+export interface ProposalSnapshot {
+  readonly operations: readonly ProposalStateOperation[];
+}
+
 /** apply 入参：与 StateOperation 同构但无 mutationId（由 State 分配）。 */
 export type ProposalStateOperationInput = Omit<ProposalStateOperation, "mutationId">;
 
@@ -113,6 +122,26 @@ export class ProposalState {
     this.#frozenProposal = proposal;
   }
 
+  /**
+   * 从跨请求快照重建会话 State：operations 原样恢复，计数器按现有最大
+   * mutationId / tempId 续接，初始为未提交态（提交即终态，快照不携带）。
+   */
+  static restore(snapshot: ProposalSnapshot): ProposalState {
+    const state = new ProposalState();
+    state.#operations = [...snapshot.operations];
+    state.#mutationCounter = maxCounter(
+      snapshot.operations.map((operation) => operation.mutationId),
+      /^M(\d+)$/,
+    );
+    state.#tempCounter = maxCounter(
+      snapshot.operations
+        .filter((operation) => operation.op === "create")
+        .map((operation) => operation.tempId ?? ""),
+      /^tmp:(\d+)$/,
+    );
+    return state;
+  }
+
   #assertMutable(): void {
     if (this.#submitted) {
       throw new Error("提案已提交并冻结，不能再修改；请直接结束对话");
@@ -138,4 +167,16 @@ function summarize(operation: ProposalStateOperationInput): string {
     case "delete":
       return `delete ${operation.tableKey} ${operation.recordId}`;
   }
+}
+
+export { summarize };
+
+/** 解析 M<n> / tmp:<n> 形式的 id，取最大值作为计数器续接起点（无法解析按 0）。 */
+function maxCounter(ids: readonly string[], pattern: RegExp): number {
+  let max = 0;
+  for (const id of ids) {
+    const match = pattern.exec(id);
+    if (match) max = Math.max(max, Number(match[1]!));
+  }
+  return max;
 }

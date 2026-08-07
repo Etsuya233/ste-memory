@@ -1,4 +1,5 @@
 import type { MemorySpaceId } from "@ste-memory/core/memory";
+import type { ProposalSnapshot } from "@ste-memory/core/memory/agent";
 import type { AgentRunEvent } from "../agent-events.ts";
 import type { LlmConfigInfo, LlmWebConfig, ResolvedLlmConfig } from "../chat/llm-config.ts";
 
@@ -19,6 +20,8 @@ export interface PreparedChat {
   readonly config: ResolvedLlmConfig;
   /** Agent 预设；缺省 "query"（路由解析时落默认值）。 */
   readonly agent: ChatAgentKind;
+  /** 客户端回传的提案状态快照（跨请求恢复，仅 proposal 预设使用；query 忽略）。 */
+  readonly proposalSnapshot?: ProposalSnapshot;
 }
 
 export interface ChatRunHooks {
@@ -41,6 +44,7 @@ export interface ChatManager {
     readonly messages: readonly ChatMessageInput[];
     readonly config: LlmWebConfig;
     readonly agent: ChatAgentKind;
+    readonly proposalSnapshot?: ProposalSnapshot;
   }): Promise<PreparedChat>;
   /** 执行流式对话：每请求一个 Agent 实例，pi 事件经翻译后逐条送出，终态事件也由本方法发出。 */
   runChat(prepared: PreparedChat, hooks: ChatRunHooks): Promise<void>;

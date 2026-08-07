@@ -116,3 +116,50 @@ describe("ProposalState", () => {
     expect(new ProposalState().frozenProposal).toBeUndefined();
   });
 });
+
+describe("ProposalState.restore", () => {
+  it("从空快照重建：空 state、未提交，mutationId/tempId 重新起算", () => {
+    const state = ProposalState.restore({ operations: [] });
+    expect(state.operations).toEqual([]);
+    expect(state.submitted).toBe(false);
+    expect(state.allocateTempId()).toBe("tmp:1");
+    expect(state.apply(create()).mutationId).toBe("M1");
+  });
+
+  it("原样恢复 operations，计数器按最大值续接（mutationId 与 tempId 各自独立）", () => {
+    const source = new ProposalState();
+    source.apply(create({ tempId: "tmp:1" }));
+    source.apply(create({ tempId: "tmp:2", tableKey: "locations" }));
+    source.apply(update());
+    source.apply(remove());
+    const restored = ProposalState.restore({ operations: source.operations });
+    expect(restored.operations).toEqual(source.operations);
+    // 计数器续接：新记录操作从 M5 起；tempId 从 tmp:3 起（同 identity 仍走覆盖，见下例）
+    expect(restored.apply(update({ recordId: "record-9" })).mutationId).toBe("M5");
+    expect(restored.allocateTempId()).toBe("tmp:3");
+  });
+
+  it("JSON round-trip 后可恢复（快照跨请求传输形态）", () => {
+    const source = new ProposalState();
+    source.apply(create({ tempId: "tmp:1" }));
+    source.apply(update());
+    const roundTripped = JSON.parse(
+      JSON.stringify({ operations: source.operations }),
+    ) as never;
+    const restored = ProposalState.restore(roundTripped);
+    expect(restored.operations).toEqual(source.operations);
+  });
+
+  it("恢复后覆盖/drop/提交语义与新建 State 一致", () => {
+    const source = new ProposalState();
+    source.apply(update());
+    source.apply(remove({ recordId: "record-1" })); // 覆盖 M1
+    const restored = ProposalState.restore({ operations: source.operations });
+    expect(restored.operations[0]!.op).toBe("delete");
+    expect(restored.drop("M1")).toMatchObject({ remaining: 0 });
+    const proposal = { marker: "frozen" } as never;
+    restored.markSubmitted(proposal);
+    expect(restored.submitted).toBe(true);
+    expect(() => restored.apply(update())).toThrow(/已提交并冻结/);
+  });
+});

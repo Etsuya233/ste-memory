@@ -18,6 +18,7 @@ export type {
 } from "./query/query-records-tool.ts";
 export { ProposalState } from "./proposal/proposal-state.ts";
 export type {
+  ProposalSnapshot,
   ProposalStateApplyResult,
   ProposalStateDropResult,
   ProposalStateOperation,

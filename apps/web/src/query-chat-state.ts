@@ -1,8 +1,13 @@
 /**
- * 聊天面板的纯状态变换：消息列表构建 / SSE 事件应用 / 历史收尾。
+ * 聊天面板的纯状态变换：消息列表构建 / SSE 事件应用 / 历史收尾 / 提案快照维护。
  * 与 React 无关，便于单测（见 query-chat-state.test.ts）。
  */
-import type { ChatCommitResult, ChatEvent, ChatHistoryMessage } from "./api/chat.ts";
+import type {
+  ChatCommitResult,
+  ChatEvent,
+  ChatHistoryMessage,
+  ProposalSnapshot,
+} from "./api/chat.ts";
 
 export interface ToolCallCard {
   readonly callId: string;
@@ -82,6 +87,21 @@ export function finalizeInFlight(messages: readonly ChatUiMessage[]): ChatUiMess
       ? { ...message, status: "error", error: "已中断（切换了记忆空间或模式）" }
       : message,
   );
+}
+
+/**
+ * 提案快照维护（跨请求回传，见 .scratch/proposal-snapshot/spec.md）：
+ * 每次 run 结束后用 done 事件整体覆盖本地快照——
+ * - done 携带 proposal：覆盖（待审轮 / 提交失败保留待审内容）；
+ * - done 不携带：清除（提交成功 / drop 全部后无待审操作）；
+ * - 非 done 事件（含 error 终态）不动快照（取消/失败后仍可继续）。
+ */
+export function applyProposalSnapshot(
+  previous: ProposalSnapshot | undefined,
+  event: ChatEvent,
+): ProposalSnapshot | undefined {
+  if (event.type !== "done") return previous;
+  return event.proposal;
 }
 
 /** 回传历史：user 文本 + 正常完成的 assistant 文本（error/streaming 不回传）。 */

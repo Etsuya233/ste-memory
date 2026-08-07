@@ -8,10 +8,12 @@
 import type { AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
 import {
   ProposalAgent,
+  ProposalState,
   QueryAgent,
   composeInteractiveProposalAgentSystemPrompt,
   type LlmPort,
   type MemorySpaceReader,
+  type ProposalSnapshot,
 } from "@ste-memory/core/memory/agent";
 import type { MemoryProposalPorts, MemoryProposalSubmission } from "@ste-memory/core/memory";
 import type { MemorySpaceId } from "@ste-memory/core/memory";
@@ -102,12 +104,19 @@ export class DefaultChatManager implements ChatManager {
     readonly messages: readonly ChatMessageInput[];
     readonly config: LlmWebConfig;
     readonly agent: ChatAgentKind;
+    readonly proposalSnapshot?: ProposalSnapshot;
   }): Promise<PreparedChat> {
     const config = resolveLlmConfig(this.#envConfig, input.config);
     if (!(await this.#spaces.exists(input.spaceId))) {
       throw new ChatSpaceNotFoundError();
     }
-    return { spaceId: input.spaceId, messages: input.messages, config, agent: input.agent };
+    return {
+      spaceId: input.spaceId,
+      messages: input.messages,
+      config,
+      agent: input.agent,
+      proposalSnapshot: input.proposalSnapshot,
+    };
   }
 
   async runChat(prepared: PreparedChat, hooks: ChatRunHooks): Promise<void> {
@@ -144,13 +153,22 @@ export class DefaultChatManager implements ChatManager {
    * 交互式填写预设（ADR 0019）：提案管线 + 自动落库。
    * 用户确认经 prompt 软闸门约束（composeInteractiveProposalAgentSystemPrompt）；
    * run 结束后若冻结提案立即提交，结果随 done 事件送达；提交失败收口为 commit failed。
+   * 跨请求快照（proposalSnapshot）恢复待审 State，确认轮模型直接提交（.scratch/proposal-snapshot）。
    */
   async #runProposalChat(prepared: PreparedChat, llm: LlmPort, hooks: ChatRunHooks): Promise<void> {
+    // 快照恢复：服务端生成（单一事实源）、客户端回传、restore 重建；无快照时新建空 State。
+    const state = prepared.proposalSnapshot
+      ? ProposalState.restore(prepared.proposalSnapshot)
+      : new ProposalState();
+    const pending = state.operations;
     const agent = new ProposalAgent({
       llm,
       reader: this.#reader,
       ports: this.#ports,
-      composeSystemPrompt: composeInteractiveProposalAgentSystemPrompt,
+      initialState: state,
+      // 有待审清单时注入「陈述清单 → 同意直接提交」流程，模型不必重新构建变更
+      composeSystemPrompt: (digest) =>
+        composeInteractiveProposalAgentSystemPrompt(digest, pending),
       timeoutMs: this.#timeoutMs,
     });
     const emittedTextDelta = { fired: false };
@@ -167,8 +185,9 @@ export class DefaultChatManager implements ChatManager {
     );
     if (hooks.signal.aborted) return;
 
-    // 自动落库：冻结提案 → 宿主提交；失败收口为 commit failed（用户可重新发起）。
+    // 自动落库：冻结提案 → 宿主提交；失败收口为 commit failed（快照保留待审内容供重试）。
     let commit: ChatCommitResult | undefined;
+    let proposal: ProposalSnapshot | undefined;
     if (result.proposal) {
       try {
         await this.#commitProposal(prepared.spaceId, result.proposal);
@@ -180,14 +199,18 @@ export class DefaultChatManager implements ChatManager {
         };
       } catch (error) {
         commit = { status: "failed", error: errorMessage(error) };
+        proposal = { operations: state.operations };
       }
+    } else if (state.operations.length > 0) {
+      // 未提交但有待审操作：下发快照，客户端保存供下一轮回传
+      proposal = { operations: state.operations };
     }
-    this.#emitTerminal(result, hooks, emittedTextDelta, commit);
+    this.#emitTerminal(result, hooks, emittedTextDelta, commit, proposal);
   }
 
   /**
    * 终态收尾：兼容不吐 text_delta 的 provider/模型（回答全文一次性补发，
-   * 保证客户端总能收到回答）+ 发送 done/error 终态事件（可携带自动落库结果）。
+   * 保证客户端总能收到回答）+ 发送 done/error 终态事件（可携带自动落库结果与待审快照）。
    */
   #emitTerminal(
     result: {
@@ -198,11 +221,12 @@ export class DefaultChatManager implements ChatManager {
     hooks: ChatRunHooks,
     emittedTextDelta: { fired: boolean },
     commit?: ChatCommitResult,
+    proposal?: ProposalSnapshot,
   ): void {
     if (!emittedTextDelta.fired && result.answer.length > 0) {
       hooks.onEvent({ type: "message_delta", text: result.answer });
     }
-    const terminal = terminalAgentRunEvent(result.stopReason, result.errorMessage, commit);
+    const terminal = terminalAgentRunEvent(result.stopReason, result.errorMessage, commit, proposal);
     if (terminal) hooks.onEvent(terminal);
   }
 

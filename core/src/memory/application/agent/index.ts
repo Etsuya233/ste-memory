@@ -42,6 +42,7 @@ export {
   createSubmitProposalTool,
 } from "./tools/index.ts";
 export type {
+  ProposalSnapshot,
   ProposalStateApplyResult,
   ProposalStateDropResult,
   ProposalStateOperation,
