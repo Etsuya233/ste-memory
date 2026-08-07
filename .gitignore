@@ -74,3 +74,6 @@ build/
 
 # 运行时数据（SQLite）
 data/
+
+### pi 会话工件 ###
+pi-session-*.html
