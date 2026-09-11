@@ -30,7 +30,7 @@ import {
   type MemorySpaceReader,
 } from "@ste-memory/core/memory/agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { runFillAgent } from "../agent/fill-agent-runner.ts";
+import { runFillAgent, systemTextOf } from "../agent/fill-agent-runner.ts";
 import {
   composePresetMessages,
   type AgentPromptSnapshot,
@@ -44,7 +44,7 @@ import {
 } from "./fill-task-block.ts";
 import { applyCleaningRules, type CleaningRule } from "../settings/cleaning-rule-lists.ts";
 import { EVIDENCE_INIT_SOURCE_TYPE } from "../constants.ts";
-import { createFillAgentRecorder } from "./fill-agent-log.ts";
+import { createFillAgentTurnCollector, fillAgentContextLog, type FillAgentContextText } from "./fill-agent-log.ts";
 import {
   fillRunEndLog,
   fillRunStartLog,
@@ -71,6 +71,17 @@ export const DEFAULT_FILL_TASK_BLOCK_SIZE = 20;
 
 /** 单块 Agent run 的总超时（对齐 ProposalAgent 默认 5 分钟）。 */
 const BLOCK_AGENT_TIMEOUT_MS = 5 * 60 * 1000;
+
+/** 本轮输入消息 → 上下文行载荷（文本块拼接为单条文本；runMessages 由本模块构造，必为 user 文本消息）。 */
+function fillAgentInputTextOf(message: AgentMessage): FillAgentContextText {
+  return {
+    role: "user",
+    text: (message as { readonly content: readonly { type: "text"; text: string }[] }).content
+      .filter((block) => block.type === "text")
+      .map((block) => block.text)
+      .join(""),
+  };
+}
 
 /**
  * 填表任务编排上下文（ADR 0024 组装迁移）：**纯数据**，宿主在任务提交时构造
@@ -514,8 +525,8 @@ export class FillTaskService {
       fillRunStartLog({ task, batch, from, to, startedAt }),
       `填表任务 ${task.runId} 批次 ${batch} 开始日志写入失败`,
     );
-    // 请求行记录器（issue 03 / ADR 0016）：每个块一个实例（批内轮次与去重按批重置）。
-    const recorder = createFillAgentRecorder({
+    // turn 采集器（ADR 0016「上下文 + 轮次」形态）：循环每轮 turn_end 事件写一条 turn 行。
+    const collector = createFillAgentTurnCollector({
       task,
       batch,
       from,
@@ -523,11 +534,9 @@ export class FillTaskService {
       appendLog: (input) =>
         this.#appendLog(
           input,
-          `填表任务 ${task.runId} 批次 ${batch} 请求日志写入失败`,
+          `填表任务 ${task.runId} 批次 ${batch} Agent 轮次日志写入失败`,
         ),
     });
-    // 运行结束时仍未落入请求行的消息（工具执行后直接结束）：进本批结束行。
-    let trailingMessages: readonly AgentMessage[] = [];
     try {
       // 输入源：楼层任务 = 对话消息（实时读）；初始化任务 = 合成单条消息
       // （楼层占位 0、名字为空、内容 = initText），无楼层、不进消息流。
@@ -595,10 +604,26 @@ export class FillTaskService {
                 timestamp: Date.now(),
               },
             ];
+      // 上下文行：批输入快照（系统提示词 + 预设 + 本批消息），批开始即写——
+      // 运行中/中断时系统提示词与预设内容仍可复盘。
+      await this.#appendLog(
+        fillAgentContextLog({
+          task,
+          batch,
+          from,
+          to,
+          systemPrompt: systemTextOf(composed),
+          preset: composed.filter(
+            (message): message is ComposedAgentMessage & { role: "user" | "assistant" } =>
+              message.role !== "system",
+          ),
+          input: runMessages.map(fillAgentInputTextOf),
+        }),
+        `填表任务 ${task.runId} 批次 ${batch} Agent 上下文日志写入失败`,
+      );
       // 组装模块 run（每个块一次完整 Agent 循环；result 形状对齐 ProposalAgentRunResult）。
-      // LLM 端口包上请求行记录器：每次 LLM 调用落一条 fill-agent 行。
       const result = await runFillAgent({
-        llm: { ...llm, streamFn: recorder.wrapStreamFn(llm.streamFn) },
+        llm,
         reader: this.#reader,
         ports: this.#ports,
         memorySpaceId: task.memorySpaceId,
@@ -608,8 +633,10 @@ export class FillTaskService {
         messageRange: { from, to },
         evidence,
         timeoutMs: BLOCK_AGENT_TIMEOUT_MS,
+        onEvent: collector.listener,
       });
-      trailingMessages = recorder.trailingMessages(result.messages);
+      // 轮次行已全部入队：批收尾行落库前等写入链清空（行序 = 批内时间序，best-effort 写入不抛）。
+      await collector.flush();
       if (result.errorMessage !== undefined) {
         throw new Error(`Agent 运行失败：${result.errorMessage}`);
       }
@@ -626,7 +653,6 @@ export class FillTaskService {
             errorMessage: null,
             startedAt,
             endedAt: this.#now(),
-            trailingMessages,
           }),
           `填表任务 ${task.runId} 批次 ${batch} 结束日志写入失败`,
         );
@@ -669,13 +695,14 @@ export class FillTaskService {
           errorMessage: null,
           startedAt,
           endedAt: this.#now(),
-          trailingMessages,
         }),
         `填表任务 ${task.runId} 批次 ${batch} 结束日志写入失败`,
       );
     } catch (error) {
       // 出错批结束行：任务已被取消（批中途中断）→ interrupted（warn）；
       // 否则 failed（error 级），携带可读失败原因后向外抛，由调用方收口任务。
+      // 异常发生在 run 中时轮次行可能仍在写：先排空队列再收尾（不阻断报错传播）。
+      await collector.flush();
       const current = await this.#tasks.find(task.runId);
       const interrupted = current !== undefined && current.status === "interrupted";
       await this.#appendLog(
@@ -688,7 +715,6 @@ export class FillTaskService {
           errorMessage: interrupted ? null : (error instanceof Error ? error.message : String(error)),
           startedAt,
           endedAt: this.#now(),
-          trailingMessages,
         }),
         `填表任务 ${task.runId} 批次 ${batch} 结束日志写入失败`,
       );
