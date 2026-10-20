@@ -1,0 +1,1848 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-accent="teal" data-font="system" data-size="normal">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>STE Memory · 表格页原型（索引驾驶舱）</title>
+<style>
+/* ============================================================
+ * 墨灰令牌（与 src/ui/styles/tokens.css 同源）
+ * 改动说明：--stm-fg-3 由 #6f6f78 提到 #8b8b95 —— 12px 辅助文字在
+ * #121215 / #1a1a1f 上实测只有 3.5~3.8:1，达不到 WCAG AA 的 4.5:1。
+ * 这是令牌层的提案，落地时要同步改 tokens.css。
+ * ============================================================ */
+:root {
+  color-scheme: dark;
+  --stm-bg: #09090b;
+  --stm-surface: #121215;
+  --stm-surface-2: #1a1a1f;
+  --stm-surface-3: #27272a;
+  --stm-raised: #0e0e11;
+  --stm-float-bg: #1a1a1f;
+  --stm-border: #24242a;
+  --stm-fg: #fafafa;
+  --stm-fg-2: #a1a1aa;
+  --stm-fg-3: #8b8b95;
+  --stm-hover: rgba(255, 255, 255, 0.06);
+  --stm-pressed: rgba(255, 255, 255, 0.1);
+  --stm-input-bg: rgba(255, 255, 255, 0.04);
+  --stm-switch-track: #2e2e34;
+  --stm-scrim: rgba(0, 0, 0, 0.55);
+  --stm-shadow-pop: 0 10px 30px rgba(0, 0, 0, 0.55);
+  --stm-success: #4ade80;
+  --stm-warning: #fbbf24;
+  --stm-danger: #f87171;
+  --stm-danger-fill: #dc2626;
+  --stm-danger-fg: #ffffff;
+  --stm-radius: 10px;
+  --stm-radius-card: 14px;
+  --stm-control-h: 44px;
+  --stm-font: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --stm-mono: ui-monospace, "SF Mono", "JetBrains Mono", Consolas, monospace;
+  --stm-font-scale: 1;
+  --stm-fs-xs: calc(12px * var(--stm-font-scale));
+  --stm-fs-sm: calc(13px * var(--stm-font-scale));
+  --stm-fs-md: calc(15px * var(--stm-font-scale));
+  --stm-fs-lg: calc(17px * var(--stm-font-scale));
+}
+[data-theme="light"] {
+  color-scheme: light;
+  --stm-bg: #fafafa;
+  --stm-surface: #ffffff;
+  --stm-surface-2: #f4f4f5;
+  --stm-surface-3: #e4e4e7;
+  --stm-raised: #ffffff;
+  --stm-float-bg: #ffffff;
+  --stm-border: #e4e4e7;
+  --stm-fg: #18181b;
+  --stm-fg-2: #5f5f68;
+  --stm-fg-3: #71717a;
+  --stm-hover: rgba(0, 0, 0, 0.04);
+  --stm-pressed: rgba(0, 0, 0, 0.07);
+  --stm-input-bg: rgba(0, 0, 0, 0.03);
+  --stm-switch-track: #d4d4d8;
+  --stm-scrim: rgba(0, 0, 0, 0.35);
+  --stm-shadow-pop: 0 10px 30px rgba(0, 0, 0, 0.18);
+  --stm-success: #16a34a;
+  --stm-warning: #d97706;
+  --stm-danger: #dc2626;
+}
+[data-font="serif"] {
+  --stm-font: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", Georgia, serif;
+}
+[data-size="compact"] { --stm-font-scale: 0.94; }
+[data-size="large"] { --stm-font-scale: 1.08; }
+[data-accent="blue"]   { --ac-fill-dark:#0a84ff; --ac-text-dark:#6cb0ff; --ac-fg-dark:#fff; --ac-fill-light:#2563eb; --ac-text-light:#1d4ed8; --ac-fg-light:#fff; --ac-strong-dark:#1d4ed8; --ac-strong-light:#1d4ed8; }
+[data-accent="indigo"] { --ac-fill-dark:#6366f1; --ac-text-dark:#a5b4fc; --ac-fg-dark:#fff; --ac-fill-light:#4f46e5; --ac-text-light:#4338ca; --ac-fg-light:#fff; --ac-strong-dark:#4338ca; --ac-strong-light:#4338ca; }
+[data-accent="teal"]   { --ac-fill-dark:#0d9488; --ac-text-dark:#5eead4; --ac-fg-dark:#fff; --ac-fill-light:#0d9488; --ac-text-light:#0f766e; --ac-fg-light:#fff; --ac-strong-dark:#0f766e; --ac-strong-light:#0f766e; }
+[data-accent="neutral"]{ --ac-fill-dark:#fafafa; --ac-text-dark:#fafafa; --ac-fg-dark:#09090b; --ac-fill-light:#18181b; --ac-text-light:#18181b; --ac-fg-light:#fff; --ac-strong-dark:#18181b; --ac-strong-light:#18181b; }
+:root {
+  --stm-accent: var(--ac-fill-dark, #0d9488);
+  --stm-accent-text: var(--ac-text-dark, #5eead4);
+  --stm-accent-fg: var(--ac-fg-dark, #ffffff);
+  /* 主按钮底色：压深一档，保证白字对比度 >= 4.5:1 */
+  --stm-accent-strong: var(--ac-strong-dark, #0f766e);
+}
+[data-theme="light"] {
+  --stm-accent: var(--ac-fill-light, #0d9488);
+  --stm-accent-text: var(--ac-text-light, #0f766e);
+  --stm-accent-fg: var(--ac-fg-light, #ffffff);
+  --stm-accent-strong: var(--ac-strong-light, #0f766e);
+}
+:root {
+  --stm-accent-tint: color-mix(in srgb, var(--stm-accent) 14%, transparent);
+  --stm-accent-soft: color-mix(in srgb, var(--stm-accent) 32%, transparent);
+  --stm-ring: color-mix(in srgb, var(--stm-accent) 30%, transparent);
+  --stm-danger-dim: color-mix(in srgb, var(--stm-danger) 14%, transparent);
+  --stm-warning-dim: color-mix(in srgb, var(--stm-warning) 14%, transparent);
+}
+
+/* ============================================================
+ * 基础
+ * ============================================================ */
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: #050506; /* 原型外壳（面板之外），非产品代码 */
+  font-family: var(--stm-font);
+  font-size: var(--stm-fs-md);
+  color: var(--stm-fg);
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font-family: inherit; }
+button { font-size: var(--stm-fs-md); }
+svg { display: block; }
+
+.stage { min-height: 100dvh; display: flex; align-items: center; justify-content: center; }
+.panel {
+  position: relative;
+  display: flex; flex-direction: column;
+  width: 100%; height: 100dvh;
+  background: var(--stm-bg); color: var(--stm-fg);
+  overflow: hidden;
+}
+@media (min-width: 520px) {
+  .stage { padding: 40px; }
+  .panel {
+    width: 720px; height: 680px; max-height: calc(100dvh - 80px);
+    border: 1px solid var(--stm-border); border-radius: 12px;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45);
+  }
+}
+
+/* ---- 顶栏 ---- */
+.topbar {
+  flex: none; display: flex; align-items: center; gap: 4px;
+  height: 56px; padding: 0 6px;
+  border-bottom: 1px solid var(--stm-border); background: var(--stm-bg);
+}
+.topbar-title {
+  flex: 1; min-width: 0; font-size: var(--stm-fs-lg); font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.icon-btn {
+  flex: none; width: 44px; height: 44px;
+  display: grid; place-items: center;
+  border: none; border-radius: var(--stm-radius);
+  background: none; color: var(--stm-fg-2); cursor: pointer;
+}
+.icon-btn:hover { background: var(--stm-hover); color: var(--stm-fg); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--stm-success); flex: none; margin-right: 8px; }
+
+/* ---- 抽屉 ---- */
+.scrim {
+  position: absolute; inset: 0; z-index: 30;
+  background: var(--stm-scrim); opacity: 0; pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+.scrim--open { opacity: 1; pointer-events: auto; }
+.drawer {
+  position: absolute; top: 0; bottom: 0; left: 0; z-index: 40;
+  width: min(78%, 300px);
+  display: flex; flex-direction: column;
+  background: var(--stm-raised); border-right: 1px solid var(--stm-border);
+  transform: translateX(-102%); transition: transform 0.22s ease;
+}
+.drawer--open { transform: none; }
+.drawer-head { display: flex; align-items: flex-start; gap: 8px; padding: calc(20px + env(safe-area-inset-top)) 8px 14px 16px; border-bottom: 1px solid var(--stm-border); }
+.drawer-head-main { flex: 1; min-width: 0; }
+.drawer-title { font-size: var(--stm-fs-lg); font-weight: 600; line-height: 1.35; }
+.drawer-sub { margin-top: 4px; font-size: var(--stm-fs-sm); color: var(--stm-fg-2); }
+.drawer-nav { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 2px; }
+.nav-item {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  min-height: 48px; padding: 0 12px;
+  border: none; border-radius: var(--stm-radius);
+  background: transparent; color: var(--stm-fg-2);
+  font-size: var(--stm-fs-md); text-align: left; cursor: pointer;
+}
+.nav-item:hover { background: var(--stm-hover); color: var(--stm-fg); }
+.nav-item--active { background: var(--stm-accent-tint); color: var(--stm-accent-text); font-weight: 600; }
+.drawer-foot { flex: none; padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); border-top: 1px solid var(--stm-border); font-size: var(--stm-fs-xs); color: var(--stm-fg-3); }
+
+/* ---- 内容区 ---- */
+.content { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+
+/* ============================================================
+ * 共享控件（墨灰）
+ * ============================================================ */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: var(--stm-control-h); padding: 0 16px;
+  border: 1px solid transparent; border-radius: var(--stm-radius);
+  font-size: var(--stm-fs-md); font-weight: 500; cursor: pointer; white-space: nowrap;
+}
+.btn-primary { background: var(--stm-accent-strong); color: var(--stm-accent-fg); }
+.btn-primary:hover { filter: brightness(1.08); }
+.btn-soft { background: var(--stm-accent-tint); border-color: var(--stm-accent-soft); color: var(--stm-accent-text); }
+.btn-soft:hover { background: var(--stm-accent-soft); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn:disabled:hover { filter: none; }
+.btn-secondary { background: var(--stm-surface-3); color: var(--stm-fg); }
+.btn-outline { border-color: var(--stm-border); color: var(--stm-fg); background: transparent; }
+.btn-outline:hover { background: var(--stm-hover); }
+.btn-ghost { color: var(--stm-fg-2); background: transparent; }
+.btn-ghost:hover { background: var(--stm-hover); color: var(--stm-fg); }
+.btn-danger { background: var(--stm-danger-fill); color: var(--stm-danger-fg); }
+.btn-danger:hover { filter: brightness(1.08); }
+.btn-danger-ghost { background: transparent; color: var(--stm-danger); border-color: transparent; }
+.btn-danger-ghost:hover { background: var(--stm-danger-dim); }
+.btn-block { width: 100%; }
+.btn-icon { width: 44px; height: 44px; padding: 0; }
+.btn-row { display: flex; gap: 8px; }
+
+.input, .select, .textarea {
+  width: 100%; min-height: var(--stm-control-h);
+  padding: 10px 12px;
+  background: var(--stm-input-bg);
+  border: 1px solid var(--stm-border);
+  border-radius: var(--stm-radius);
+  color: var(--stm-fg); font-size: var(--stm-fs-md);
+}
+.textarea { line-height: 1.5; resize: vertical; min-height: 88px; }
+.input::placeholder, .textarea::placeholder { color: var(--stm-fg-3); opacity: 1; }
+.input:focus, .select:focus, .textarea:focus {
+  outline: none; border-color: var(--stm-accent); box-shadow: 0 0 0 3px var(--stm-ring);
+}
+.input:disabled, .select:disabled, .textarea:disabled {
+  background: var(--stm-surface-2); color: var(--stm-fg-2); border-color: var(--stm-border); opacity: 1;
+}
+.select {
+  appearance: none; -webkit-appearance: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238b8b95' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
+  background-repeat: no-repeat; background-position: right 12px center; padding-right: 36px;
+}
+.mono { font-family: var(--stm-mono); }
+
+.switch { position: relative; flex: none; width: 52px; height: 44px; cursor: pointer; }
+.switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; font-size: inherit; }
+.switch .track {
+  position: absolute; top: 9px; left: 4px; width: 44px; height: 26px;
+  border-radius: 999px; background: var(--stm-switch-track); transition: background 0.15s ease;
+}
+.switch .track::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px;
+  border-radius: 50%; background: var(--stm-accent-fg); box-shadow: 0 1px 2px rgba(0,0,0,0.35);
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+.switch input:checked + .track { background: var(--stm-accent); }
+.switch input:checked + .track::after { transform: translateX(18px); }
+.switch input:focus-visible + .track { box-shadow: 0 0 0 3px var(--stm-ring); }
+.switch input:disabled + .track { opacity: 0.4; }
+
+/* 分段控件：控件 44px（设计系统的 36px 只适用于桌面鼠标场景） */
+.segmented { display: flex; gap: 2px; padding: 3px; background: var(--stm-surface-2); border-radius: 11px; }
+.segmented button {
+  flex: 1; height: 44px; border: none; border-radius: 9px; background: transparent;
+  color: var(--stm-fg-2); font-size: var(--stm-fs-sm); cursor: pointer;
+}
+.segmented button[aria-pressed="true"] {
+  background: var(--stm-raised); color: var(--stm-fg); font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.section { display: flex; flex-direction: column; gap: 8px; }
+.section-label { padding: 0 4px; font-size: var(--stm-fs-xs); font-weight: 600; letter-spacing: 0.05em; color: var(--stm-fg-3); }
+.card { background: var(--stm-surface); border: 1px solid var(--stm-border); border-radius: var(--stm-radius-card); overflow: hidden; }
+.card--pad { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.card--danger { border-color: color-mix(in srgb, var(--stm-danger) 40%, var(--stm-border)); }
+.divider { height: 1px; background: var(--stm-border); }
+
+.empty { padding: 36px 20px; text-align: center; color: var(--stm-fg-2); }
+.empty-title { margin-bottom: 6px; font-size: var(--stm-fs-md); color: var(--stm-fg); font-weight: 600; }
+.empty-hint { font-size: var(--stm-fs-sm); line-height: 1.6; }
+.empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 18px; }
+
+.banner {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 12px 14px;
+  background: var(--stm-danger-dim);
+  border: 1px solid color-mix(in srgb, var(--stm-danger) 40%, var(--stm-border));
+  border-radius: var(--stm-radius-card);
+  font-size: var(--stm-fs-sm); line-height: 1.5;
+}
+.banner-text { flex: 1; min-width: 0; }
+
+.skeleton { background: var(--stm-surface-2); border-radius: var(--stm-radius); animation: sk 1.4s ease-in-out infinite; }
+@keyframes sk { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+
+/* ============================================================
+ * 表格页：索引（方向 A）
+ * ============================================================ */
+.page { display: flex; flex-direction: column; gap: 14px; padding: 14px 14px calc(24px + env(safe-area-inset-bottom)); }
+.page-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 0 4px; }
+.page-title { font-size: var(--stm-fs-lg); font-weight: 600; }
+.page-sub { font-size: var(--stm-fs-sm); color: var(--stm-fg-3); }
+
+.sticky {
+  position: sticky; top: 0; z-index: 5;
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 0;
+  background: var(--stm-bg); border-bottom: 1px solid var(--stm-border);
+}
+.toolbar { display: flex; gap: 8px; align-items: center; }
+.search { position: relative; flex: 1; min-width: 0; }
+.search svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--stm-fg-3); pointer-events: none; }
+.search .input { padding-left: 36px; padding-right: 32px; }
+.chips-row { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+.chips-row::-webkit-scrollbar { display: none; }
+
+/* 筛选胶囊：44px 命中盒 + 36px 视觉 */
+.chip {
+  display: inline-flex; align-items: center;
+  height: 44px; padding: 0; border: none; background: none; cursor: pointer;
+  font-size: var(--stm-fs-sm);
+}
+.chip > span {
+  display: inline-flex; align-items: center;
+  height: 36px; padding: 0 14px;
+  border: 1px solid var(--stm-border); border-radius: 999px;
+  background: transparent; color: var(--stm-fg-2); white-space: nowrap;
+}
+.chip--active > span {
+  background: var(--stm-accent-tint); border-color: var(--stm-accent-soft);
+  color: var(--stm-accent-text); font-weight: 500;
+}
+
+.tb-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.tb-row {
+  scroll-margin-top: 124px;
+  background: var(--stm-surface); border: 1px solid var(--stm-border);
+  border-radius: var(--stm-radius-card);
+  padding: 4px 12px 8px;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.tb-row--off { background: var(--stm-surface-2); border-color: var(--stm-border); }
+.tb-row--off .tb-title { color: var(--stm-fg-2); }
+
+.tb-head { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.tb-title {
+  flex: 1 1 auto; min-width: 5em; min-height: 44px;
+  display: flex; align-items: center;
+  text-align: left;
+  background: none; border: none; padding: 0;
+  font-size: var(--stm-fs-md); font-weight: 600; color: var(--stm-fg);
+  cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tb-title:hover { color: var(--stm-accent-text); }
+.tb-aside { flex: none; display: flex; align-items: center; gap: 2px; }
+
+/* meta 行：Key / 计数 / 显示策略 */
+.tb-meta {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  min-height: 20px; padding-left: 2px;
+  font-size: var(--stm-fs-xs); color: var(--stm-fg-2);
+}
+.tb-meta .mono { color: var(--stm-fg-3); }
+.tb-meta-sep { color: var(--stm-fg-3); }
+
+/* 策略胶囊：44px 命中盒 + 32px 视觉 */
+.tb-strategy {
+  display: inline-flex; align-items: center;
+  height: 44px; padding: 0; border: none; background: none; cursor: pointer;
+}
+.tb-strategy > span {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 32px; max-width: 190px; padding: 0 10px;
+  border: 1px solid var(--stm-border); border-radius: 999px;
+  color: var(--stm-fg-2); font-size: var(--stm-fs-xs); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.tb-strategy--compact > span { max-width: 116px; }
+.tb-strategy:hover > span { border-color: var(--stm-accent-soft); color: var(--stm-accent-text); }
+.tb-strategy--set > span { color: var(--stm-accent-text); border-color: var(--stm-accent-soft); background: var(--stm-accent-tint); }
+.tb-strategy--miss > span { color: var(--stm-fg-2); border-color: color-mix(in srgb, var(--stm-warning) 40%, var(--stm-border)); }
+.tb-strategy--miss svg { color: var(--stm-warning); flex: none; }
+
+/* 字段胶囊：44px 命中盒 + 32px 视觉 */
+.tb-chips { display: flex; flex-wrap: wrap; gap: 0 4px; }
+.fchip {
+  display: inline-flex; align-items: center;
+  height: 44px; padding: 0; border: none; background: none; cursor: pointer;
+}
+.fchip > span {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 32px; padding: 0 10px;
+  border: 1px solid var(--stm-border); border-radius: var(--stm-radius);
+  background: var(--stm-surface-2); color: var(--stm-fg-2);
+  font-size: var(--stm-fs-xs); white-space: nowrap;
+}
+.fchip:hover > span { border-color: var(--stm-accent-soft); color: var(--stm-fg); }
+.fchip--path > span { border-color: var(--stm-accent-soft); background: var(--stm-accent-tint); color: var(--stm-accent-text); }
+.fchip--off > span { background: transparent; color: var(--stm-fg-2); border-style: dashed; border-color: color-mix(in srgb, var(--stm-fg-3) 45%, var(--stm-border)); }
+.fchip-star { color: var(--stm-fg-2); }
+.fchip-ref { color: var(--stm-fg-2); }
+.fchip-more > span { background: transparent; border-style: dashed; color: var(--stm-fg-2); }
+
+/* ---- 单表详情 ---- */
+.detail { display: flex; flex-direction: column; gap: 14px; padding: 14px 14px calc(24px + env(safe-area-inset-bottom)); }
+.hero { display: flex; flex-direction: column; gap: 8px; }
+.hero-top { display: flex; align-items: center; gap: 10px; }
+.hero-name { flex: 1; min-width: 0; font-size: var(--stm-fs-lg); font-weight: 600; }
+.hero-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--stm-fs-xs); color: var(--stm-fg-2); }
+.hero-meta .mono { color: var(--stm-fg-3); }
+.hero-desc { font-size: var(--stm-fs-sm); color: var(--stm-fg-2); line-height: 1.55; }
+
+.frow {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 56px; padding: 6px 14px;
+  width: 100%; text-align: left;
+  background: none; border: none; border-bottom: 1px solid var(--stm-border);
+  color: inherit; cursor: pointer;
+}
+.frow:last-child { border-bottom: none; }
+.frow:hover { background: var(--stm-hover); }
+.frow-main { flex: 1; min-width: 0; }
+.frow-name { font-size: var(--stm-fs-md); display: flex; align-items: center; gap: 6px; }
+.frow-sub { margin-top: 2px; font-size: var(--stm-fs-xs); color: var(--stm-fg-3); font-family: var(--stm-mono); }
+.frow--off .frow-name { color: var(--stm-fg-2); }
+
+.badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 8px; border-radius: 999px;
+  border: 1px solid var(--stm-border); color: var(--stm-fg-2);
+  font-size: var(--stm-fs-xs); white-space: nowrap;
+}
+.badge--path { border-color: var(--stm-accent-soft); color: var(--stm-accent-text); background: var(--stm-accent-tint); }
+.badge--lock { color: var(--stm-fg-3); }
+
+.preview-list { display: flex; flex-direction: column; gap: 6px; }
+.preview-row {
+  padding: 8px 10px;
+  background: var(--stm-surface-2); border: 1px solid var(--stm-border);
+  border-radius: var(--stm-radius); font-size: var(--stm-fs-sm);
+}
+.preview-label { font-size: var(--stm-fs-xs); color: var(--stm-fg-3); margin-bottom: 2px; }
+
+.kv { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; }
+.kv + .kv { border-top: 1px solid var(--stm-border); }
+.kv-label { flex: none; width: 92px; font-size: var(--stm-fs-sm); color: var(--stm-fg-2); }
+.kv-value { flex: 1; min-width: 0; font-size: var(--stm-fs-sm); line-height: 1.5; word-break: break-word; }
+.kv-value .mono { color: var(--stm-fg-2); }
+
+/* ============================================================
+ * 浮层：移动端底部弹层 / 桌面居中对话框
+ * ============================================================ */
+.sheet-host { position: absolute; inset: 0; z-index: 60; display: none; }
+.sheet-host--open { display: block; }
+.sheet-scrim { position: absolute; inset: 0; background: var(--stm-scrim); animation: fade 0.2s ease; }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+.sheet {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  max-height: 88%;
+  display: flex; flex-direction: column;
+  background: var(--stm-float-bg);
+  border-top: 1px solid var(--stm-border);
+  border-radius: var(--stm-radius-card) var(--stm-radius-card) 0 0;
+  box-shadow: var(--stm-shadow-pop);
+  animation: sheet-up 0.24s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+@keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
+.sheet-handle { width: 36px; height: 4px; border-radius: 999px; background: var(--stm-surface-3); margin: 8px auto 0; flex: none; }
+.sheet-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 8px 10px 14px; }
+.sheet-title { flex: 1; min-width: 0; font-size: var(--stm-fs-md); font-weight: 600; }
+.sheet-sub { padding: 0 14px 6px; font-size: var(--stm-fs-xs); color: var(--stm-fg-3); }
+.sheet-body {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: 0 14px calc(28px + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; gap: 12px;
+  /* 底部渐隐：提示下面还有内容 */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent 100%);
+}
+/* 弹层内容是纵向 flex：禁止子项被压扁（否则按钮会被挤到 21px 高） */
+.sheet-body > * { flex: none; }
+.sheet-foot {
+  flex: none; display: flex; gap: 8px;
+  padding: 12px 14px calc(14px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--stm-border); background: var(--stm-float-bg);
+}
+.sheet-foot .btn { flex: 1; }
+.sheet-foot .btn--icon { flex: none; width: 44px; padding: 0; }
+@media (min-width: 520px) {
+  .sheet {
+    left: 50%; right: auto; bottom: auto; top: 50%;
+    width: 520px; max-height: 84%;
+    transform: translate(-50%, -50%);
+    border: 1px solid var(--stm-border); border-radius: var(--stm-radius-card);
+    animation: sheet-in 0.2s ease;
+  }
+  @keyframes sheet-in { from { opacity: 0; transform: translate(-50%, -46%); } to { opacity: 1; transform: translate(-50%, -50%); } }
+  .sheet-handle { display: none; }
+  .sheet-foot { padding-bottom: 12px; }
+  .sheet--menu { width: 280px; left: auto; right: 16px; top: 16px; transform: none; }
+  .sheet--menu .sheet-body { padding: 0 0 6px; }
+}
+/* 移动端弹层打开时收起顶栏，避免出现"看得见点不动"的幽灵返回键 */
+@media (max-width: 519px) {
+  .panel--sheet .topbar { visibility: hidden; }
+}
+
+.field-group { display: flex; flex-direction: column; gap: 6px; }
+.field-label { font-size: var(--stm-fs-xs); color: var(--stm-fg-2); }
+.field-hint { font-size: var(--stm-fs-xs); color: var(--stm-fg-3); line-height: 1.5; }
+.switch-row { display: flex; align-items: center; gap: 12px; min-height: var(--stm-control-h); }
+.switch-row .switch-row-main { flex: 1; min-width: 0; }
+.switch-row-title { font-size: var(--stm-fs-sm); }
+.switch-row-hint { margin-top: 2px; font-size: var(--stm-fs-xs); color: var(--stm-fg-3); line-height: 1.45; }
+.switch-row--stacked { flex-direction: column; align-items: stretch; gap: 0; }
+
+/* 状态开关：两块并排的开关卡（比两行带说明的省高度） */
+.switch-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.switch-tile {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--stm-border); border-radius: var(--stm-radius);
+  background: var(--stm-surface-2);
+  cursor: pointer;
+}
+.switch-tile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.switch-tile-title { font-size: var(--stm-fs-sm); }
+.switch-tile-hint { font-size: var(--stm-fs-xs); color: var(--stm-fg-3); line-height: 1.4; }
+.switch-tile--locked { border-color: color-mix(in srgb, var(--stm-fg-3) 45%, var(--stm-border)); }
+.switch-tile--locked .switch-tile-title { color: var(--stm-fg-2); display: flex; align-items: center; gap: 4px; }
+
+.ref-chips { display: flex; flex-wrap: wrap; gap: 0 4px; }
+.ref-chip {
+  display: inline-flex; align-items: center;
+  height: 44px; padding: 0; border: none; background: none; cursor: pointer;
+}
+.ref-chip > span {
+  display: inline-flex; align-items: center; height: 32px; padding: 0 10px;
+  border: 1px solid var(--stm-border); border-radius: var(--stm-radius);
+  background: var(--stm-surface-2); color: var(--stm-fg-2);
+  font-family: var(--stm-mono); font-size: var(--stm-fs-xs);
+}
+.ref-chip:hover > span { border-color: var(--stm-accent-soft); color: var(--stm-accent-text); }
+
+.menu-list { list-style: none; margin: 0; padding: 0; }
+.menu-item {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  min-height: 52px; padding: 0 14px;
+  background: none; border: none; border-bottom: 1px solid var(--stm-border);
+  color: var(--stm-fg); font-size: var(--stm-fs-md); text-align: left; cursor: pointer;
+}
+.menu-item:last-child { border-bottom: none; }
+.menu-item:hover { background: var(--stm-hover); }
+.menu-item--danger { color: var(--stm-danger); }
+.menu-sep { height: 1px; background: var(--stm-border); margin: 6px 0; }
+
+.warn-note {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 10px 12px; border-radius: var(--stm-radius);
+  background: var(--stm-warning-dim);
+  border: 1px solid color-mix(in srgb, var(--stm-warning) 36%, var(--stm-border));
+  font-size: var(--stm-fs-xs); line-height: 1.55; color: var(--stm-fg-2);
+}
+.warn-note svg { flex: none; margin-top: 1px; color: var(--stm-warning); }
+
+.toast {
+  position: absolute; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom));
+  transform: translateX(-50%); z-index: 80;
+  padding: 10px 16px; max-width: 80%;
+  background: var(--stm-float-bg); border: 1px solid var(--stm-border);
+  border-radius: 999px; box-shadow: var(--stm-shadow-pop);
+  font-size: var(--stm-fs-sm); text-align: center;
+  animation: toast-in 0.18s ease;
+}
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+/* ============================================================
+ * 外观面板（原型工具，不属于产品设计）
+ * ============================================================ */
+.appearance { position: fixed; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 200; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.appearance-toggle { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: #1b1b20; border: 1px solid #2c2c34; color: #d4d4d8; box-shadow: 0 8px 24px rgba(0,0,0,0.5); cursor: pointer; }
+.appearance-panel[hidden] { display: none; }
+.appearance-panel { width: 264px; padding: 12px; display: flex; flex-direction: column; gap: 10px; background: rgba(23,23,27,0.96); border: 1px solid #2c2c34; border-radius: 16px; box-shadow: 0 16px 40px rgba(0,0,0,0.55); color: #e4e4e7; }
+.ap-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ap-label { font-size: 13px; color: #a1a1aa; flex: none; }
+.ap-seg { display: flex; gap: 2px; padding: 2px; background: #101013; border-radius: 9px; }
+.ap-seg button { height: 30px; padding: 0 10px; border: none; border-radius: 7px; background: transparent; color: #a1a1aa; font-size: 13px; font-family: inherit; cursor: pointer; }
+.ap-seg button.ap-active { background: #2b2b31; color: #fafafa; }
+.ap-swatches { display: flex; gap: 8px; }
+.ap-swatch { width: 24px; height: 24px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.25); background: var(--c); cursor: pointer; padding: 0; }
+.ap-swatch.ap-active { box-shadow: 0 0 0 2px #17171b, 0 0 0 4px var(--c); }
+body.bare .appearance { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet, .sheet-scrim, .drawer, .scrim, .toast { animation: none; transition: none; }
+}
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="panel" id="panel">
+    <header class="topbar">
+      <button class="icon-btn" id="navBtn" aria-label="打开导航"></button>
+      <div class="topbar-title" id="topTitle">表格</div>
+      <span class="dot" title="空间已就绪"></span>
+      <button class="icon-btn" id="closeBtn" aria-label="关闭面板"></button>
+    </header>
+
+    <div class="scrim" id="drawerScrim"></div>
+    <nav class="drawer" id="drawer" aria-hidden="true">
+      <div class="drawer-head">
+        <div class="drawer-head-main">
+          <div class="drawer-title">星河挽歌</div>
+          <div class="drawer-sub" id="drawerSub">记忆空间 · 已保存</div>
+        </div>
+        <button class="icon-btn" id="drawerClose" aria-label="关闭导航"></button>
+      </div>
+      <div class="drawer-nav" id="drawerNav"></div>
+      <div class="drawer-foot">STE Memory · 表格页原型</div>
+    </nav>
+
+    <main class="content" id="content"></main>
+    <div class="sheet-host" id="sheetHost"></div>
+  </div>
+</div>
+
+<div class="appearance">
+  <div class="appearance-panel" id="apPanel" hidden>
+    <div class="ap-row"><span class="ap-label">主题</span>
+      <div class="ap-seg" data-ap="theme">
+        <button data-value="dark">深</button><button data-value="light">浅</button>
+      </div>
+    </div>
+    <div class="ap-row"><span class="ap-label">强调色</span>
+      <div class="ap-swatches" data-ap="accent">
+        <button class="ap-swatch" style="--c:#14b8a6" data-value="teal"></button>
+        <button class="ap-swatch" style="--c:#0a84ff" data-value="blue"></button>
+        <button class="ap-swatch" style="--c:#6366f1" data-value="indigo"></button>
+        <button class="ap-swatch" style="--c:#fafafa" data-value="neutral"></button>
+      </div>
+    </div>
+    <div class="ap-row"><span class="ap-label">字体</span>
+      <div class="ap-seg" data-ap="font">
+        <button data-value="system">系统</button><button data-value="serif">衬线</button>
+      </div>
+    </div>
+    <div class="ap-row"><span class="ap-label">字号</span>
+      <div class="ap-seg" data-ap="size">
+        <button data-value="compact">紧凑</button><button data-value="normal">标准</button><button data-value="large">大</button>
+      </div>
+    </div>
+  </div>
+  <button class="appearance-toggle" id="apToggle" aria-label="外观">◐</button>
+</div>
+
+<script>
+/* ============================================================
+ * 图标
+ * ============================================================ */
+const ICONS = {
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  right: '<path d="M9 5l7 7-7 7"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  more: '<circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/>',
+  trash: '<path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/>',
+  pencil: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/>',
+  alert: '<path d="M12 4l9 16H3l9-16z"/><path d="M12 10v4M12 17h.01"/>',
+  check: '<path d="M5 13l4 4L19 7"/>',
+  up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  down: '<path d="M12 5v14M18 13l-6 6-6-6"/>',
+};
+function icon(name, size = 20) {
+  const body = ICONS[name] || '';
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+}
+
+/* ============================================================
+ * Mock 数据
+ * ============================================================ */
+const FIELD_TYPES = {
+  short_text: '短文本', long_text: '长文本', short_text_list: '短文本列表',
+  integer: '整数', decimal: '小数', boolean: '布尔', date: '日期', datetime: '日期时间',
+  single_select: '单选', multi_select: '多选', single_reference: '单引用', multi_reference: '多引用',
+};
+const SYSTEM_TABLES = new Set([
+  'characters', 'relationships', 'locations', 'items', 'plots', 'foreshadowing', 'todos', 'story_state',
+]);
+const TABLE_NAMES = {
+  characters: '人物', relationships: '人际关系', locations: '地点', items: '物品',
+  plots: '剧情', foreshadowing: '伏笔', todos: '待办', story_state: '世界状态',
+  factions: '势力', promises: '承诺', timeline: '事件时间线', senses: '感官细节', notes: '备注',
+};
+
+const TABLES = [
+  {
+    key: 'characters', name: '人物', enabled: true, records: 42,
+    description: '持续维护人物身份、特征、经历与当前状态。',
+    strategy: { type: 'field', field: 'name' },
+    samples: [
+      { name: '林深', aliases: '阿深', role: '同班同学', location: '旧城书院' },
+      { name: '白砚', aliases: '砚哥', role: '学长', location: '临江渡口' },
+      { name: '沈知微', aliases: '', role: '图书馆管理员', location: '钟楼顶层' },
+    ],
+    fields: [
+      { key: 'name', name: '名称', type: 'short_text', required: true, enabled: true, maxChars: 30 },
+      { key: 'aliases', name: '别名', type: 'short_text_list', required: false, enabled: true, maxChars: 30 },
+      { key: 'role', name: '身份/定位', type: 'short_text', required: false, enabled: true, maxChars: 50, prompt: '一句话身份（如：学长/学生、发小/同班）' },
+      { key: 'personality', name: '性格特征', type: 'long_text', required: false, enabled: true, maxChars: 300 },
+      { key: 'appearance', name: '外貌特征', type: 'long_text', required: false, enabled: false, maxChars: 300 },
+      { key: 'current_status', name: '当前状态', type: 'long_text', required: false, enabled: true, maxChars: 300 },
+      { key: 'location', name: '所在地', type: 'single_reference', required: false, enabled: true, ref: 'locations' },
+    ],
+  },
+  {
+    key: 'relationships', name: '人际关系', enabled: true, records: 87,
+    description: '人物之间的关系与立场，记录双方与亲疏。',
+    strategy: { type: 'template', template: '{name_a} → {name_b}' },
+    samples: [
+      { name_a: '林深', name_b: '白砚', relation: '朋友' },
+      { name_a: '白砚', name_b: '沈知微', relation: '同事' },
+      { name_a: '沈知微', name_b: '老周', relation: '师徒' },
+    ],
+    fields: [
+      { key: 'name_a', name: '甲方', type: 'single_reference', required: true, enabled: true, ref: 'characters' },
+      { key: 'name_b', name: '乙方', type: 'single_reference', required: true, enabled: true, ref: 'characters' },
+      { key: 'relation', name: '关系类型', type: 'single_select', required: false, enabled: true, options: ['家人', '朋友', '同事', '敌对', '师徒'] },
+      { key: 'oneway', name: '单向关系', type: 'boolean', required: false, enabled: true },
+      { key: 'favor', name: '好感度', type: 'integer', required: false, enabled: true },
+      { key: 'notes', name: '备注', type: 'long_text', required: false, enabled: true, maxChars: 200 },
+    ],
+  },
+  {
+    key: 'locations', name: '地点', enabled: true, records: 19,
+    description: '出现过的场景与地点，当前所在位置。',
+    strategy: { type: 'field', field: 'name' },
+    samples: [
+      { name: '旧城书院', kind: '室内', area: '旧城' },
+      { name: '临江渡口', kind: '室外', area: '江畔' },
+      { name: '钟楼顶层', kind: '室内', area: '旧城' },
+    ],
+    fields: [
+      { key: 'name', name: '名称', type: 'short_text', required: true, enabled: true, maxChars: 30 },
+      { key: 'kind', name: '类型', type: 'single_select', required: false, enabled: true, options: ['室内', '室外', '城市场景'] },
+      { key: 'area', name: '所属区域', type: 'short_text', required: false, enabled: true, maxChars: 30 },
+      { key: 'desc', name: '描述', type: 'long_text', required: false, enabled: true, maxChars: 300 },
+      { key: 'current', name: '当前状态', type: 'short_text_list', required: false, enabled: false },
+      { key: 'chars', name: '在此人物', type: 'multi_reference', required: false, enabled: true, ref: 'characters' },
+    ],
+  },
+  {
+    key: 'items', name: '物品', enabled: true, records: 26,
+    description: '剧情中出现过的重要物品与其归属。',
+    strategy: { type: 'field', field: 'name' },
+    samples: [
+      { name: '断刃短刀', kind: '兵器', status: '损坏' },
+      { name: '未寄出的信', kind: '文书', status: '完好' },
+      { name: '铜制怀表', kind: '日常', status: '完好' },
+    ],
+    fields: [
+      { key: 'name', name: '名称', type: 'short_text', required: true, enabled: true, maxChars: 30 },
+      { key: 'aliases', name: '别名', type: 'short_text_list', required: false, enabled: true },
+      { key: 'kind', name: '类别', type: 'single_select', required: false, enabled: true, options: ['兵器', '信物', '文书', '日常'] },
+      { key: 'status', name: '状态', type: 'single_select', required: false, enabled: true, options: ['完好', '损坏', '丢失'] },
+      { key: 'owner', name: '持有者', type: 'single_reference', required: false, enabled: true, ref: 'characters' },
+      { key: 'desc', name: '描述', type: 'long_text', required: false, enabled: true, maxChars: 300 },
+    ],
+  },
+  {
+    key: 'plots', name: '剧情', enabled: true, records: 33,
+    description: '一条条发生过的剧情事件，保留细节摘要。',
+    strategy: { type: 'field', field: 'title' },
+    samples: [
+      { title: '雨夜初见', time_hint: '第一天·夜' },
+      { title: '钟楼对峙', time_hint: '第三天·黄昏' },
+      { title: '渡口送别', time_hint: '第五天·清晨' },
+    ],
+    fields: [
+      { key: 'title', name: '标题', type: 'short_text', required: true, enabled: true, maxChars: 40 },
+      { key: 'time_hint', name: '时间坐标', type: 'short_text', required: false, enabled: true, maxChars: 40, prompt: '2025年5月14日 傍晚至23:10，或「第 N 天·时段」' },
+      { key: 'details', name: '细节摘要', type: 'long_text', required: false, enabled: true, maxChars: 800 },
+      { key: 'participants', name: '参与者', type: 'multi_reference', required: false, enabled: true, ref: 'characters' },
+      { key: 'related', name: '关联伏笔', type: 'multi_reference', required: false, enabled: false, ref: 'foreshadowing' },
+      { key: 'progress', name: '进度', type: 'single_select', required: false, enabled: true, options: ['进行中', '已完结', '已搁置'] },
+    ],
+  },
+  {
+    key: 'foreshadowing', name: '伏笔', enabled: true, records: 11,
+    description: '埋下与回收的伏笔。',
+    strategy: { type: 'field', field: 'title' },
+    samples: [
+      { title: '半张船票', status: '未回收' },
+      { title: '钟楼第三格', status: '已回收' },
+      { title: '油纸伞柄', status: '未回收' },
+    ],
+    fields: [
+      { key: 'title', name: '标题', type: 'short_text', required: true, enabled: true, maxChars: 40 },
+      { key: 'planted_at', name: '埋设于', type: 'short_text', required: false, enabled: true, maxChars: 40 },
+      { key: 'hint', name: '线索', type: 'long_text', required: false, enabled: true, maxChars: 300 },
+      { key: 'payoff', name: '回收于', type: 'short_text', required: false, enabled: true, maxChars: 40 },
+      { key: 'status', name: '状态', type: 'single_select', required: false, enabled: true, options: ['未回收', '已回收'] },
+    ],
+  },
+  {
+    key: 'todos', name: '待办', enabled: true, records: 8,
+    description: '角色尚未完成的事项。',
+    strategy: { type: 'field', field: 'title' },
+    samples: [
+      { title: '把信送出去', priority: '高' },
+      { title: '查清钟楼钥匙', priority: '中' },
+      { title: '还老周一个人情', priority: '低' },
+    ],
+    fields: [
+      { key: 'title', name: '事项', type: 'short_text', required: true, enabled: true, maxChars: 60 },
+      { key: 'owner', name: '负责人', type: 'single_reference', required: false, enabled: true, ref: 'characters' },
+      { key: 'due', name: '截止', type: 'date', required: false, enabled: true },
+      { key: 'priority', name: '优先级', type: 'single_select', required: false, enabled: true, options: ['高', '中', '低'] },
+      { key: 'done', name: '已完成', type: 'boolean', required: false, enabled: true },
+    ],
+  },
+  {
+    key: 'story_state', name: '世界状态', enabled: true, records: 1,
+    description: '剧情时钟与当前世界状态，全局仅一条。',
+    strategy: { type: 'field', field: 'name' },
+    samples: [{ name: '世界状态', current_time: '第三天·黄昏' }],
+    fields: [
+      { key: 'name', name: '名称', type: 'short_text', required: true, enabled: true, maxChars: 30 },
+      { key: 'current_time', name: '当前时间', type: 'short_text', required: false, enabled: true, maxChars: 40 },
+      { key: 'location', name: '当前地点', type: 'single_reference', required: false, enabled: true, ref: 'locations' },
+      { key: 'weather', name: '天气', type: 'single_select', required: false, enabled: true, options: ['晴', '雨', '雪', '雾'] },
+      { key: 'outfit', name: '当日着装', type: 'long_text', required: false, enabled: true, maxChars: 200 },
+    ],
+  },
+  {
+    key: 'factions', name: '势力', enabled: true, records: 6,
+    description: '阵营、据点与影响力。',
+    strategy: { type: 'field', field: 'name' },
+    samples: [
+      { name: '巡河司', influence: '60' },
+      { name: '听雨楼', influence: '45' },
+      { name: '北营旧部', influence: '30' },
+    ],
+    fields: [
+      { key: 'name', name: '名称', type: 'short_text', required: true, enabled: true, maxChars: 30 },
+      { key: 'leader', name: '首领', type: 'single_reference', required: false, enabled: true, ref: 'characters' },
+      { key: 'base', name: '据点', type: 'single_reference', required: false, enabled: true, ref: 'locations' },
+      { key: 'influence', name: '影响力', type: 'integer', required: false, enabled: true },
+      { key: 'motto', name: '口号', type: 'long_text', required: false, enabled: true, maxChars: 120 },
+    ],
+  },
+  {
+    key: 'promises', name: '承诺', enabled: true, records: 14,
+    description: '许下的承诺与兑现状态。',
+    strategy: { type: 'template', template: '{name} · {what}' },
+    samples: [
+      { name: '林深', what: '带你回家', status: '未兑现' },
+      { name: '白砚', what: '不再骗你', status: '已兑现' },
+    ],
+    fields: [
+      { key: 'name', name: '承诺人', type: 'single_reference', required: true, enabled: true, ref: 'characters' },
+      { key: 'what', name: '承诺内容', type: 'long_text', required: true, enabled: true, maxChars: 120 },
+      { key: 'to', name: '对谁', type: 'single_reference', required: false, enabled: true, ref: 'characters' },
+      { key: 'when', name: '时间', type: 'short_text', required: false, enabled: true, maxChars: 40 },
+      { key: 'status', name: '状态', type: 'single_select', required: false, enabled: true, options: ['未兑现', '已兑现', '撕毁'] },
+    ],
+  },
+  {
+    key: 'timeline', name: '事件时间线', enabled: true, records: 23,
+    description: '按时间坐标排列的事件。',
+    strategy: { type: 'field', field: 'title' },
+    samples: [
+      { title: '渡口初遇', at: '第一天·傍晚' },
+      { title: '书院换课', at: '第二天·上午' },
+      { title: '钟楼夜谈', at: '第三天·夜' },
+    ],
+    fields: [
+      { key: 'title', name: '标题', type: 'short_text', required: true, enabled: true, maxChars: 40 },
+      { key: 'at', name: '时间坐标', type: 'short_text', required: false, enabled: true, maxChars: 40 },
+      { key: 'place', name: '地点', type: 'single_reference', required: false, enabled: true, ref: 'locations' },
+      { key: 'who', name: '在场者', type: 'multi_reference', required: false, enabled: true, ref: 'characters' },
+      { key: 'note', name: '备注', type: 'long_text', required: false, enabled: true, maxChars: 200 },
+    ],
+  },
+  {
+    key: 'senses', name: '感官细节', enabled: false, records: 0,
+    description: '氛围与感官描写。尚未启用，也没有显示策略。',
+    strategy: null,
+    samples: [],
+    fields: [
+      { key: 'name', name: '名称', type: 'short_text', required: false, enabled: true, maxChars: 30 },
+      { key: 'scene', name: '画面', type: 'long_text', required: false, enabled: false, maxChars: 200 },
+      { key: 'sound', name: '声音', type: 'long_text', required: false, enabled: false, maxChars: 200 },
+    ],
+  },
+  {
+    key: 'notes', name: '备注', enabled: true, records: 0,
+    description: '还没有任何字段的空表。',
+    strategy: null,
+    samples: [],
+    fields: [],
+  },
+];
+
+/* ============================================================
+ * 状态与路由
+ * ============================================================ */
+const state = {
+  tables: TABLES.map((t) => ({ ...t, fields: t.fields.map((f) => ({ ...f })) })),
+  query: '',
+  filter: 'all',
+  expanded: new Set(),
+  drawerOpen: false,
+  scrollMemo: {},
+};
+
+/* 路由：#catalog[/状态|/浮层/表/字段] · #table/表[/浮层/字段] · #new · #presets */
+function parseHash() {
+  const raw = location.hash.replace(/^#/, '').replace(/-(430|720)$/, '');
+  const parts = raw.split('/').filter(Boolean);
+  const view = parts[0] || 'catalog';
+  if (view === 'catalog') {
+    const second = parts[1] || '';
+    if (['loading', 'empty', 'error'].includes(second)) {
+      return { view: 'catalog', state: second, sheet: '', table: '', extra: '' };
+    }
+    if (second) {
+      return { view: 'catalog', state: '', sheet: second, table: parts[2] || '', extra: parts[3] || '' };
+    }
+    return { view: 'catalog', state: '', sheet: '', table: '', extra: '' };
+  }
+  if (view === 'table') {
+    return { view: 'table', state: '', sheet: parts[2] || '', table: parts[1] || '', extra: parts[3] || '' };
+  }
+  return { view, state: '', sheet: '', table: '', extra: '' };
+}
+function baseHash(route) {
+  return route.view === 'table' ? `#table/${route.table}` : '#catalog';
+}
+function go(hash) {
+  const content = document.getElementById('content');
+  const route = parseHash();
+  if (route.view === 'catalog') state.scrollMemo.catalog = content.scrollTop;
+  if (route.view === 'table') state.scrollMemo.table = content.scrollTop;
+  if (location.hash === hash) { render(); return; }
+  location.hash = hash;
+}
+
+const tableByKey = (key) => state.tables.find((t) => t.key === key);
+const fieldByKey = (table, key) => table.fields.find((f) => f.key === key);
+const enabledFields = (table) => table.fields.filter((f) => f.enabled);
+const strategyFieldKeys = (table) => {
+  if (!table.strategy) return new Set();
+  if (table.strategy.type === 'field') return new Set([table.strategy.field]);
+  const keys = new Set();
+  const re = /\{([^}]+)\}/g;
+  let m;
+  while ((m = re.exec(table.strategy.template)) !== null) keys.add(m[1]);
+  return keys;
+};
+/** 策略摘要：显示字段名 / 模板字段数 / 未配置 —— 不暴露模板原文（索引层） */
+function strategySummary(table) {
+  if (!table.strategy) return { text: '未配置', miss: true };
+  if (table.strategy.type === 'field') {
+    const f = fieldByKey(table, table.strategy.field);
+    return { text: f ? `显示「${f.name}」` : '显示 未知字段', miss: !f };
+  }
+  const count = strategyFieldKeys(table).size;
+  return { text: `模板 · ${count} 字段`, miss: false };
+}
+/** 按策略渲染一条样本记录 */
+function renderDisplay(table, strategy, sample) {
+  if (!strategy) return '（未配置显示策略）';
+  if (strategy.type === 'field') return sample[strategy.field] ?? '—';
+  return strategy.template.replace(/\{([^}]+)\}/g, (_, key) => sample[key] ?? '—');
+}
+
+/* ============================================================
+ * 渲染：索引
+ * ============================================================ */
+function renderCatalog(route) {
+  const total = state.tables.length;
+  const totalFields = state.tables.reduce((n, t) => n + t.fields.length, 0);
+  const noStrategy = state.tables.filter((t) => !t.strategy).length;
+  const offCount = state.tables.filter((t) => !t.enabled).length;
+
+  const chips = [
+    { id: 'all', label: `全部 ${total}` },
+    { id: 'on', label: `启用 ${total - offCount}` },
+    { id: 'off', label: `停用 ${offCount}` },
+    { id: 'nostrategy', label: `缺策略 ${noStrategy}` },
+  ];
+
+  const head = `<div class="page-head">
+      <div class="page-title">表格结构</div>
+      <div class="page-sub">${total} 张表 · ${totalFields} 字段</div>
+    </div>`;
+
+  const toolbar = (list) => `<div class="sticky">
+      <div class="toolbar">
+        <div class="search">${icon('search', 18)}<input class="input" id="q" type="search" placeholder="搜索表名或 Key" value="${state.query.replace(/"/g, '&quot;')}"></div>
+        <button class="btn btn-primary" data-act="new-table">${icon('plus', 18)}<span class="btn-label">新建表格</span></button>
+      </div>
+      <div class="chips-row">
+        ${chips.map((c) => `<button class="chip ${state.filter === c.id ? 'chip--active' : ''}" data-filter="${c.id}"><span>${c.label}</span></button>`).join('')}
+      </div>
+    </div>`;
+
+  // 加载骨架：结构与真实行一致（标题条 + meta 条 + 胶囊条），行高对齐
+  if (route.state === 'loading') {
+    return `<div class="page">
+      ${head}
+      ${toolbar([])}
+      ${Array.from({ length: 4 }, () => `<div class="tb-row">
+        <div class="tb-head"><div class="skeleton" style="height:16px;width:38%"></div></div>
+        <div class="tb-meta"><div class="skeleton" style="height:12px;width:62%"></div></div>
+        <div class="tb-chips">
+          <span class="fchip"><span class="skeleton" style="height:32px;width:72px"></span></span>
+          <span class="fchip"><span class="skeleton" style="height:32px;width:96px"></span></span>
+          <span class="fchip"><span class="skeleton" style="height:32px;width:60px"></span></span>
+        </div>
+      </div>`).join('')}
+    </div>`;
+  }
+
+  if (route.state === 'empty') {
+    return `<div class="page">
+      <div class="page-head">
+        <div class="page-title">表格结构</div>
+        <div class="page-sub">0 张表</div>
+      </div>
+      <div class="card">
+        <div class="empty">
+          <div class="empty-title">这个记忆空间还没有表格</div>
+          <div class="empty-hint">表格是一张表该记什么、怎么显示的约定。<br>先建一张，或者从表格预设初始化整个空间。</div>
+          <div class="empty-actions">
+            <button class="btn btn-primary" data-act="new-table">${icon('plus', 18)}新建表格</button>
+            <button class="btn btn-outline" data-act="presets">从表格预设应用</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  if (route.state === 'error') {
+    return `<div class="page">
+      <div class="page-head">
+        <div class="page-title">表格结构</div>
+        <div class="page-sub">读取失败</div>
+      </div>
+      <div class="banner">${icon('alert', 16)}<div class="banner-text">读取记忆空间失败：IndexedDB 不可用或数据被占用。</div></div>
+      <div class="card"><div class="empty">
+        <div class="empty-title">没能读到表格结构</div>
+        <div class="empty-hint">重试一次通常能恢复。<br>如果反复失败，去设置里检查浏览器存储权限。</div>
+        <div class="empty-actions">
+          <button class="btn btn-outline" data-act="retry">重试</button>
+          <button class="btn btn-ghost" data-act="presets">打开设置</button>
+        </div>
+      </div></div>
+    </div>`;
+  }
+
+  const q = state.query.trim().toLowerCase();
+  const list = state.tables.filter((t) => {
+    if (state.filter === 'on' && !t.enabled) return false;
+    if (state.filter === 'off' && t.enabled) return false;
+    if (state.filter === 'nostrategy' && t.strategy) return false;
+    if (!q) return true;
+    return t.name.toLowerCase().includes(q) || t.key.toLowerCase().includes(q);
+  });
+
+  const filtered = state.filter !== 'all' || q.length > 0;
+  const sub = filtered ? `当前 ${list.length} / 共 ${total} 张表` : `${total} 张表 · ${totalFields} 字段`;
+  const head2 = `<div class="page-head">
+      <div class="page-title">表格结构</div>
+      <div class="page-sub">${sub}</div>
+    </div>`;
+
+  if (list.length === 0) {
+    const reason = state.filter !== 'all' ? '当前筛选条件下没有表格。' : '没有找到匹配「' + state.query + '」的表格。';
+    return `<div class="page">${head2}${toolbar(list)}
+      <div class="card"><div class="empty">
+        <div class="empty-title">没有匹配的表格</div>
+        <div class="empty-hint">${reason}<br>换个关键词，或者清掉筛选条件再看一遍。</div>
+        <div class="empty-actions"><button class="btn btn-outline" data-act="clear-filter">清除筛选</button></div>
+      </div></div>
+    </div>`;
+  }
+
+  const rows = list.map((t) => renderTableRow(t)).join('');
+  return `<div class="page">${head2}${toolbar(list)}<ul class="tb-list">${rows}</ul></div>`;
+}
+
+function renderTableRow(t) {
+  const path = strategyFieldKeys(t);
+  const on = enabledFields(t).length;
+  const expanded = state.expanded.has(t.key);
+  const shown = expanded ? t.fields : t.fields.slice(0, 3);
+
+  const chips = shown.map((f) => {
+    const cls = ['fchip'];
+    if (path.has(f.key)) cls.push('fchip--path');
+    if (!f.enabled) cls.push('fchip--off');
+    const ref = f.ref ? `<span class="fchip-ref">→${TABLE_NAMES[f.ref] || f.ref}</span>` : '';
+    const star = f.required ? `<span class="fchip-star">*</span>` : '';
+    return `<button class="${cls.join(' ')}" data-act="field" data-table="${t.key}" data-field="${f.key}"><span>${f.name}${star}${ref}</span></button>`;
+  }).join('');
+  const more = t.fields.length > 3
+    ? `<button class="fchip fchip-more" data-act="expand" data-table="${t.key}" aria-expanded="${expanded}"><span>${expanded ? '收起' : `+${t.fields.length - 3}`}</span></button>`
+    : '';
+
+  const s = strategySummary(t);
+  const strategyCls = ['tb-strategy', 'tb-strategy--compact', s.miss ? 'tb-strategy--miss' : 'tb-strategy--set'];
+
+  return `<li class="tb-row ${t.enabled ? '' : 'tb-row--off'}" data-table="${t.key}">
+    <div class="tb-head">
+      <button class="tb-title" data-act="open-table" data-table="${t.key}">${t.name}</button>
+      <button class="${strategyCls.join(' ')}" data-act="strategy" data-table="${t.key}" aria-label="编辑 ${t.name} 的显示策略"><span>${s.miss ? icon('alert', 13) : icon('check', 13)}${s.text}</span></button>
+      <div class="tb-aside">
+        <label class="switch">
+          <input type="checkbox" data-act="toggle-table" data-table="${t.key}" aria-label="启用 ${t.name}" ${t.enabled ? 'checked' : ''}>
+          <span class="track"></span>
+        </label>
+        <button class="icon-btn" data-act="row-menu" data-table="${t.key}" aria-label="${t.name} 的更多操作">${icon('more', 18)}</button>
+      </div>
+    </div>
+    <div class="tb-meta">
+      <span class="mono">${t.key}</span>
+      <span class="tb-meta-sep">·</span>
+      <span>${t.fields.length} 字段 · ${on} 启用</span>
+      <span class="tb-meta-sep">·</span>
+      <span>${t.records} 条记录</span>
+    </div>
+    <div class="tb-chips">${chips}${more}</div>
+  </li>`;
+}
+
+/* ============================================================
+ * 渲染：单表详情
+ * ============================================================ */
+function renderDetail(tableKey) {
+  const t = tableByKey(tableKey);
+  if (!t) {
+    return `<div class="page"><div class="card"><div class="empty">
+      <div class="empty-title">这张表不存在</div>
+      <div class="empty-hint">它可能已经被删除。</div>
+      <div class="empty-actions"><button class="btn btn-outline" data-act="back-catalog">返回表格列表</button></div>
+    </div></div></div>`;
+  }
+  const path = strategyFieldKeys(t);
+  const on = enabledFields(t).length;
+  const s = strategySummary(t);
+
+  const fields = t.fields.length === 0
+    ? `<div class="empty" style="padding:24px 16px">
+        <div class="empty-title">这张表还没有字段</div>
+        <div class="empty-hint">字段决定这张表记什么。加第一个字段，表就能开始记录。</div>
+        <div class="empty-actions"><button class="btn btn-primary" data-act="new-field" data-table="${t.key}">${icon('plus', 18)}新增字段</button></div>
+      </div>`
+    : t.fields.map((f) => {
+        const locked = path.has(f.key);
+        const badges = [];
+        if (locked) badges.push(`<span class="badge badge--path">${icon('check', 12)}显示策略</span>`);
+        if (f.required) badges.push(`<span class="badge">必填</span>`);
+        return `<div class="frow ${f.enabled ? '' : 'frow--off'}" role="button" tabindex="0" data-act="field" data-table="${t.key}" data-field="${f.key}">
+          <div class="frow-main">
+            <div class="frow-name">${f.name}</div>
+            <div class="frow-sub">${f.key} · ${FIELD_TYPES[f.type]}${f.ref ? ` · →${TABLE_NAMES[f.ref] || f.ref}` : ''}${f.maxChars ? ` · ≤${f.maxChars}` : ''}</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex:none">
+            ${badges.join('')}
+            ${locked
+              ? `<span class="badge badge--lock">${icon('lock', 12)}</span>`
+              : `<label class="switch"><input type="checkbox" data-act="toggle-field" data-table="${t.key}" data-field="${f.key}" aria-label="启用字段 ${f.name}" ${f.enabled ? 'checked' : ''}><span class="track"></span></label>`}
+          </div>
+        </div>`;
+      }).join('');
+
+  const preview = t.samples.length
+    ? t.samples.slice(0, 3).map((sample) => `<div class="preview-row">${renderDisplay(t, t.strategy, sample)}</div>`).join('')
+    : `<div class="preview-row" style="color:var(--stm-fg-3)">还没有记录可以预览</div>`;
+
+  const strategyCard = `
+    <div class="section">
+      <div class="section-label">显示策略</div>
+      <div class="card card--pad">
+        ${t.strategy
+          ? `<div class="kv"><div class="kv-label">类型</div><div class="kv-value">${t.strategy.type === 'field' ? '显示字段' : '显示模板'}</div></div>
+             <div class="kv"><div class="kv-label">内容</div><div class="kv-value mono">${t.strategy.type === 'field' ? t.strategy.field : t.strategy.template}</div></div>`
+          : `<div class="warn-note">${icon('alert', 14)}<span>这张表还没有显示策略。记录在宏和视图里会缺少可读的名字。</span></div>`}
+        <div>
+          <div class="preview-label">记录会这样显示</div>
+          <div class="preview-list">${preview}</div>
+        </div>
+        <button class="btn btn-soft" data-act="strategy" data-table="${t.key}">编辑显示策略</button>
+      </div>
+    </div>`;
+
+  const fieldsSection = `
+    <div class="section">
+      <div class="section-label">字段 ${t.fields.length}</div>
+      <div class="card">${fields}</div>
+      ${t.fields.length === 0 ? '' : `<button class="btn btn-outline" data-act="new-field" data-table="${t.key}">${icon('plus', 16)}新增字段</button>`}
+    </div>`;
+
+  const infoCard = `
+    <div class="section">
+      <div class="section-label">表信息</div>
+      <div class="card card--pad">
+        <div class="kv"><div class="kv-label">Key</div><div class="kv-value mono">${t.key}</div></div>
+        <div class="kv"><div class="kv-label">描述</div><div class="kv-value">${t.description || '（未填写）'}</div></div>
+        <div class="kv"><div class="kv-label">初始化来源</div><div class="kv-value">${SYSTEM_TABLES.has(t.key) ? '系统默认预设' : '用户预设'}</div></div>
+      </div>
+    </div>`;
+
+  const dangerCard = `
+    <div class="section">
+      <div class="section-label">危险操作</div>
+      <div class="card card--pad card--danger">
+        <div class="switch-row">
+          <div class="switch-row-main">
+            <div class="switch-row-title">删除这张表</div>
+            <div class="switch-row-hint">会同时删掉 ${t.fields.length} 个字段、${t.records} 条记录与相关修订历史，且不可恢复。</div>
+          </div>
+        </div>
+        <button class="btn btn-danger btn-block" data-act="delete-table" data-table="${t.key}">${icon('trash', 16)}删除「${t.name}」</button>
+      </div>
+    </div>`;
+
+  return `<div class="detail">
+    <div class="hero">
+      <div class="hero-top">
+        <div class="hero-name">${t.name}</div>
+        <button class="tb-strategy ${s.miss ? 'tb-strategy--miss' : 'tb-strategy--set'}" data-act="strategy" data-table="${t.key}" aria-label="编辑 ${t.name} 的显示策略"><span>${s.miss ? icon('alert', 13) : icon('check', 13)}${s.text}</span></button>
+        <label class="switch">
+          <input type="checkbox" data-act="toggle-table" data-table="${t.key}" aria-label="启用 ${t.name}" ${t.enabled ? 'checked' : ''}>
+          <span class="track"></span>
+        </label>
+      </div>
+      <div class="hero-meta"><span class="mono">${t.key}</span><span>·</span><span>${t.fields.length} 字段 · ${on} 启用</span><span>·</span><span>${t.records} 条记录</span></div>
+      <div class="hero-desc">${t.description || '（未填写描述）'}</div>
+      ${t.enabled ? '' : `<div class="warn-note">${icon('alert', 14)}<span>这张表已停用。它不会出现在宏展开里，这里的修改会在重新启用后生效。</span></div>`}
+    </div>
+
+    ${strategyCard}
+    ${fieldsSection}
+    ${infoCard}
+    ${dangerCard}
+  </div>`;
+}
+
+/* ============================================================
+ * 渲染：浮层
+ * ============================================================ */
+function sheetShell(title, sub, bodyHtml, footHtml, opts = {}) {
+  return `<div class="sheet-scrim" data-act="close-sheet"></div>
+    <div class="sheet ${opts.variant ? 'sheet--' + opts.variant : ''}" role="dialog" aria-modal="true" aria-label="${title}">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <div class="sheet-title">${title}</div>
+        <button class="icon-btn" data-act="close-sheet" aria-label="关闭">${icon('close', 18)}</button>
+      </div>
+      ${sub ? `<div class="sheet-sub">${sub}</div>` : ''}
+      <div class="sheet-body">${bodyHtml}</div>
+      ${footHtml ? `<div class="sheet-foot">${footHtml}</div>` : ''}
+    </div>`;
+}
+
+function fieldSheet(tableKey, fieldKey) {
+  const t = tableByKey(tableKey);
+  const existing = fieldByKey(t, fieldKey);
+  const isNew = !existing;
+  const f = existing || { key: '', name: '', type: 'short_text', required: false, enabled: true, prompt: '', maxChars: null, ref: null, options: [] };
+  const path = strategyFieldKeys(t);
+  const locked = path.has(fieldKey);
+  const isRef = f.type === 'single_reference' || f.type === 'multi_reference';
+  const isSelect = f.type === 'single_select' || f.type === 'multi_select';
+  const isText = f.type === 'short_text' || f.type === 'long_text' || f.type === 'short_text_list';
+  const idx = t.fields.findIndex((x) => x.key === fieldKey);
+
+  const body = `
+    ${locked ? `<div class="warn-note">${icon('lock', 14)}<span>显示策略正在引用「${f.name}」，它不能被停用或删除。先改显示策略。</span></div>` : ''}
+    <div class="field-group">
+      <label class="field-label" for="f-name">字段名称</label>
+      <input class="input" id="f-name" value="${f.name}">
+    </div>
+    <div class="field-group">
+      <label class="field-label" for="f-key">Key</label>
+      <input class="input mono" id="f-key" value="${f.key}">
+      <div class="field-hint">表内唯一，宏与模板按 Key 引用它。</div>
+    </div>
+    <div class="field-group">
+      <label class="field-label" for="f-type">类型${isNew ? '' : '（建表后不可改）'}</label>
+      <select class="select" id="f-type" ${isNew ? '' : 'disabled'}>
+        ${Object.entries(FIELD_TYPES).map(([k, v]) => `<option value="${k}" ${k === f.type ? 'selected' : ''}>${v}</option>`).join('')}
+      </select>
+    </div>
+    <div class="switch-grid">
+      <label class="switch-tile">
+        <span class="switch-tile-head">
+          <span class="switch-tile-title">必填</span>
+          <span class="switch"><input type="checkbox" id="f-required" ${f.required ? 'checked' : ''}><span class="track"></span></span>
+        </span>
+        <span class="switch-tile-hint">Agent 提交时必填</span>
+      </label>
+      <label class="switch-tile ${locked ? 'switch-tile--locked' : ''}">
+        <span class="switch-tile-head">
+          <span class="switch-tile-title">${locked ? icon('lock', 12) + '启用' : '启用'}</span>
+          <span class="switch"><input type="checkbox" id="f-enabled" ${f.enabled ? 'checked' : ''} ${locked ? 'disabled' : ''}><span class="track"></span></span>
+        </span>
+        <span class="switch-tile-hint">${locked ? '被显示策略引用' : '参与填表与宏展开'}</span>
+      </label>
+    </div>
+
+    ${isSelect ? `<div class="field-group">
+      <label class="field-label" for="f-options">固定选项</label>
+      <textarea class="textarea" id="f-options" placeholder="每行一个">${(f.options || []).join('\n')}</textarea>
+    </div>` : ''}
+    ${isRef ? `<div class="field-group">
+      <label class="field-label" for="f-ref">引用目标表</label>
+      <select class="select" id="f-ref">
+        ${state.tables.filter((x) => x.key !== t.key).map((x) => `<option value="${x.key}" ${x.key === f.ref ? 'selected' : ''}>${x.name}</option>`).join('')}
+      </select>
+    </div>` : ''}
+    ${isText ? `<div class="field-group">
+      <label class="field-label" for="f-max">长度上限</label>
+      <input class="input mono" id="f-max" type="number" min="0" placeholder="不限" value="${f.maxChars || ''}">
+    </div>` : ''}
+    <div class="field-group">
+      <label class="field-label" for="f-prompt">填写提示</label>
+      <textarea class="textarea" id="f-prompt" placeholder="给表格填写 Agent 的说明">${f.prompt || ''}</textarea>
+    </div>
+    ${isNew ? '' : `<div class="divider"></div>
+    <div class="field-group">
+      <label class="field-label">位置 ${idx + 1} / ${t.fields.length}（顺序决定记录里的列序）</label>
+      <div class="btn-row">
+        <button class="btn btn-outline btn-icon" data-act="move-field" data-table="${t.key}" data-field="${f.key}" data-dir="-1" aria-label="上移字段" ${idx === 0 ? 'disabled' : ''}>${icon('up', 16)}</button>
+        <button class="btn btn-outline btn-icon" data-act="move-field" data-table="${t.key}" data-field="${f.key}" data-dir="1" aria-label="下移字段" ${idx === t.fields.length - 1 ? 'disabled' : ''}>${icon('down', 16)}</button>
+      </div>
+    </div>
+    <button class="btn btn-danger-ghost btn-block" data-act="delete-field" data-table="${t.key}" data-field="${f.key}" ${locked ? 'disabled' : ''}>${icon('trash', 16)}${locked ? '被显示策略引用，不能删除' : '删除字段'}</button>`}`;
+
+  const foot = `<button class="btn btn-outline" data-act="close-sheet">取消</button>
+    <button class="btn btn-primary" data-act="save-field" data-table="${tableKey}" data-field="${fieldKey}">保存</button>`;
+
+  return sheetShell(isNew ? '新增字段' : '编辑字段', `在「${t.name}」表中`, body, foot);
+}
+
+function strategySheet(tableKey) {
+  const t = tableByKey(tableKey);
+  const s = t.strategy || { type: 'field', field: '' };
+  const candidates = enabledFields(t).filter((f) => f.type === 'short_text');
+  const refFields = enabledFields(t);
+
+  const body = `
+    <div class="segmented" id="sg-type">
+      <button data-act="sg-type" data-value="field" aria-pressed="${s.type === 'field'}">显示字段</button>
+      <button data-act="sg-type" data-value="template" aria-pressed="${s.type === 'template'}">显示模板</button>
+    </div>
+    <div id="sg-field" ${s.type === 'field' ? '' : 'hidden'}>
+      <div class="field-group">
+        <label class="field-label" for="sg-select">用哪个字段做显示值</label>
+        <select class="select" id="sg-select">
+          <option value="">请选择</option>
+          ${candidates.map((f) => `<option value="${f.key}" ${s.type === 'field' && s.field === f.key ? 'selected' : ''}>${f.name}（${f.key}）</option>`).join('')}
+        </select>
+        <div class="field-hint">只有已启用的短文本字段可以作为显示字段。</div>
+      </div>
+    </div>
+    <div id="sg-template" ${s.type === 'template' ? '' : 'hidden'}>
+      <div class="field-group">
+        <label class="field-label" for="sg-text">模板</label>
+        <textarea class="textarea mono" id="sg-text" placeholder="{name} · {role}">${s.type === 'template' ? s.template || '' : ''}</textarea>
+        <div class="field-hint">用 {字段 Key} 引用字段，渲染时替换成该字段的值。</div>
+      </div>
+      <div class="field-group">
+        <div class="field-label">插入字段引用</div>
+        <div class="ref-chips">
+          ${refFields.map((f) => `<button class="ref-chip" data-act="insert-ref" data-field="${f.key}"><span>{${f.key}}</span></button>`).join('')}
+        </div>
+      </div>
+    </div>
+    <div class="field-group">
+      <div class="field-label">记录会这样显示</div>
+      <div class="preview-list" id="sg-preview"></div>
+    </div>`;
+
+  const foot = `<button class="btn btn-outline" data-act="close-sheet">取消</button>
+    <button class="btn btn-primary" data-act="save-strategy" data-table="${tableKey}">保存策略</button>`;
+
+  return sheetShell('显示策略', `「${t.name}」的记录怎么被看见`, body, foot);
+}
+
+function deleteSheet(tableKey) {
+  const t = tableByKey(tableKey);
+  const body = `
+    <div style="font-size:var(--stm-fs-md);line-height:1.6">确定删除表格「<strong>${t.name}</strong>」吗？</div>
+    <div class="card card--pad" style="background:var(--stm-surface)">
+      <div class="kv" style="padding:0"><div class="kv-label">连带删除</div><div class="kv-value">${t.fields.length} 个字段 · ${t.records} 条记录 · 相关修订历史</div></div>
+      <div class="kv" style="padding:0"><div class="kv-label">不可恢复</div><div class="kv-value">删除后无法从面板恢复，只能靠备份还原。</div></div>
+    </div>
+    ${t.enabled ? '' : `<div class="warn-note">${icon('alert', 14)}<span>这张表已经停用，删除不会影响正在展开的宏。</span></div>`}`;
+  const foot = `<button class="btn btn-outline" data-act="close-sheet">取消</button>
+    <button class="btn btn-danger" data-act="confirm-delete" data-table="${tableKey}">${icon('trash', 16)}删除</button>`;
+  return sheetShell('删除表格', '', body, foot);
+}
+
+function newTableSheet() {
+  const body = `
+    <div class="field-group">
+      <label class="field-label" for="t-name">表格名称</label>
+      <input class="input" id="t-name" placeholder="如：人物">
+    </div>
+    <div class="field-group">
+      <label class="field-label" for="t-key">Key</label>
+      <input class="input mono" id="t-key" placeholder="如：characters">
+      <div class="field-hint">空间内唯一。宏与预设按 Key 引用这张表。</div>
+    </div>
+    <div class="field-group">
+      <label class="field-label" for="t-desc">描述</label>
+      <textarea class="textarea" id="t-desc" placeholder="这张表记什么"></textarea>
+    </div>
+    <div class="field-group">
+      <label class="field-label" for="t-prompt">填写意图</label>
+      <textarea class="textarea" id="t-prompt" placeholder="给表格填写 Agent 的说明"></textarea>
+    </div>
+    <div class="field-hint">创建后可以继续加字段。空表不会参与宏展开，直到它有启用的字段。</div>`;
+  const foot = `<button class="btn btn-outline" data-act="close-sheet">取消</button>
+    <button class="btn btn-primary" data-act="create-table">创建表格</button>`;
+  return sheetShell('新建表格', '', body, foot);
+}
+
+function rowMenuSheet(tableKey) {
+  const t = tableByKey(tableKey);
+  const body = `<ul class="menu-list">
+    <li><button class="menu-item" data-act="open-table" data-table="${t.key}">${icon('right', 18)}查看表结构</button></li>
+    <li><button class="menu-item" data-act="strategy" data-table="${t.key}">${icon('check', 18)}编辑显示策略</button></li>
+    <li><button class="menu-item" data-act="new-field" data-table="${t.key}">${icon('plus', 18)}新增字段</button></li>
+    <li><div class="menu-sep"></div></li>
+    <li><button class="menu-item menu-item--danger" data-act="delete-table" data-table="${t.key}">${icon('trash', 18)}删除这张表</button></li>
+  </ul>`;
+  return sheetShell(t.name, `${t.fields.length} 字段 · ${t.records} 条记录`, body, '', { variant: 'menu' });
+}
+
+function presetsSheet() {
+  const body = `
+    <div class="card card--pad" style="background:var(--stm-surface)">
+      <div class="kv" style="padding:0"><div class="kv-label">系统默认</div><div class="kv-value">8 张表 · 人物 / 人际关系 / 地点 / 物品 / 剧情 / 伏笔 / 待办 / 世界状态</div></div>
+    </div>
+    <div class="warn-note">${icon('alert', 14)}<span>应用预设会清空当前空间的表、字段与记录，只保留空间身份。本原型不实现真实写入。</span></div>
+    <button class="btn btn-outline btn-block" data-act="noop">确认应用「系统默认」</button>`;
+  return sheetShell('表格预设', '选择一个预设初始化这个空间', body, '');
+}
+
+/* ============================================================
+ * 渲染入口
+ * ============================================================ */
+const NAV_ITEMS = ['表格', '记录', '任务', '问答', '日志', '设置'];
+function renderDrawer() {
+  document.getElementById('drawerNav').innerHTML = NAV_ITEMS.map((n) => `
+    <button class="nav-item ${n === '表格' ? 'nav-item--active' : ''}">${icon(n === '表格' ? 'menu' : 'right', 18)}<span>${n}</span></button>
+  `).join('');
+}
+
+function strategyPreviewInto(table, strategy) {
+  const box = document.getElementById('sg-preview');
+  if (!box) return;
+  const rows = t_samples(table, strategy);
+  box.innerHTML = rows.length
+    ? rows.map((text) => `<div class="preview-row">${text}</div>`).join('')
+    : `<div class="preview-row" style="color:var(--stm-fg-3)">还没有记录可以预览</div>`;
+}
+function t_samples(table, strategy) {
+  if (!table.samples.length) return [];
+  return table.samples.map((sample) => renderDisplay(table, strategy, sample));
+}
+
+function render() {
+  const route = parseHash();
+  const content = document.getElementById('content');
+  const restoreScroll = state.scrollMemo[route.view];
+  const host = document.getElementById('sheetHost');
+  const topTitle = document.getElementById('topTitle');
+  const navBtn = document.getElementById('navBtn');
+  const panel = document.getElementById('panel');
+
+  if (route.view === 'table') {
+    const t = tableByKey(route.table);
+    topTitle.textContent = t ? `表格 · ${t.name}` : '表格';
+    navBtn.innerHTML = icon('back', 20);
+    navBtn.dataset.act = 'back-catalog';
+    navBtn.setAttribute('aria-label', '返回表格列表');
+    content.innerHTML = renderDetail(route.table);
+  } else if (route.view === 'presets') {
+    topTitle.textContent = '表格预设';
+    navBtn.innerHTML = icon('back', 20);
+    navBtn.dataset.act = 'back-catalog';
+    navBtn.setAttribute('aria-label', '返回表格列表');
+    content.innerHTML = renderCatalog({ state: '' });
+  } else {
+    topTitle.textContent = '表格';
+    navBtn.innerHTML = icon('menu', 20);
+    navBtn.dataset.act = 'toggle-drawer';
+    navBtn.setAttribute('aria-label', '打开导航');
+    content.innerHTML = renderCatalog(route);
+  }
+
+  // 浮层
+  let sheet = '';
+  if (route.view === 'new') sheet = newTableSheet();
+  else if (route.view === 'presets') sheet = presetsSheet();
+  else if (route.sheet === 'field') sheet = fieldSheet(route.table, route.extra || 'new');
+  else if (route.sheet === 'strategy') sheet = strategySheet(route.table);
+  else if (route.sheet === 'delete') sheet = deleteSheet(route.table);
+  else if (route.sheet === 'menu') sheet = rowMenuSheet(route.table);
+
+  host.className = sheet ? 'sheet-host sheet-host--open' : 'sheet-host';
+  host.innerHTML = sheet;
+  panel.classList.toggle('panel--sheet', Boolean(sheet));
+
+  if (route.sheet === 'strategy') {
+    const t = tableByKey(route.table);
+    const mode = document.querySelector('#sg-type button[aria-pressed="true"]').dataset.value;
+    let strategy = null;
+    if (mode === 'field') {
+      const v = document.getElementById('sg-select').value;
+      strategy = v ? { type: 'field', field: v } : null;
+    } else {
+      const v = document.getElementById('sg-text').value.trim();
+      strategy = v ? { type: 'template', template: v } : null;
+    }
+    strategyPreviewInto(t, strategy);
+  }
+
+  document.getElementById('drawer').classList.toggle('drawer--open', state.drawerOpen);
+  document.getElementById('drawerScrim').classList.toggle('scrim--open', state.drawerOpen);
+  document.getElementById('drawer').setAttribute('aria-hidden', String(!state.drawerOpen));
+
+  if (typeof restoreScroll === 'number') {
+    content.scrollTop = restoreScroll;
+  }
+}
+
+/* ============================================================
+ * 交互
+ * ============================================================ */
+let toastTimer = null;
+function toast(text) {
+  const old = document.querySelector('.toast');
+  if (old) old.remove();
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = text;
+  document.getElementById('panel').appendChild(el);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.remove(), 2000);
+}
+
+document.getElementById('navBtn').addEventListener('click', (e) => {
+  const act = e.currentTarget.dataset.act;
+  if (act === 'toggle-drawer') { state.drawerOpen = !state.drawerOpen; render(); }
+  else go('#catalog');
+});
+document.getElementById('drawerScrim').addEventListener('click', () => { state.drawerOpen = false; render(); });
+document.getElementById('closeBtn').innerHTML = icon('close', 18);
+document.getElementById('drawerClose').innerHTML = icon('close', 18);
+document.getElementById('drawerClose').addEventListener('click', () => { state.drawerOpen = false; render(); });
+
+document.getElementById('content').addEventListener('click', (e) => {
+  if (e.target.closest('.switch')) return; // 开关自己处理
+  const target = e.target.closest('[data-act],[data-filter]');
+  if (!target) return;
+  if (target.dataset.filter) { state.filter = target.dataset.filter; render(); return; }
+  const act = target.dataset.act;
+  const tableKey = target.dataset.table;
+  const fieldKey = target.dataset.field;
+  const route = parseHash();
+  // 浮层挂在当前视图之上：目录页的浮层用 #catalog/…，详情页的用 #table/表/…
+  const overlay = (kind, extra) => (route.view === 'table'
+    ? `#table/${tableKey}/${kind}${extra ? '/' + extra : ''}`
+    : `#catalog/${kind}/${tableKey}${extra ? '/' + extra : ''}`);
+
+  switch (act) {
+    case 'open-table':
+      state.drawerOpen = false;
+      go(`#table/${tableKey}`);
+      break;
+    case 'back-catalog':
+      go('#catalog');
+      break;
+    case 'field':
+      go(overlay('field', fieldKey));
+      break;
+    case 'strategy':
+      go(overlay('strategy'));
+      break;
+    case 'delete-table':
+      go(overlay('delete'));
+      break;
+    case 'row-menu':
+      go(overlay('menu'));
+      break;
+    case 'new-field':
+      go(overlay('field', 'new'));
+      break;
+    case 'new-table':
+      go('#new');
+      break;
+    case 'expand': {
+      const key = target.dataset.table;
+      if (state.expanded.has(key)) state.expanded.delete(key); else state.expanded.add(key);
+      render();
+      break;
+    }
+    case 'clear-filter':
+      state.filter = 'all'; state.query = ''; render();
+      break;
+    case 'presets':
+      go('#presets');
+      break;
+    case 'retry':
+      go('#catalog');
+      break;
+    case 'noop':
+      toast('原型不实现真实写入');
+      break;
+    default:
+      break;
+  }
+});
+
+document.getElementById('content').addEventListener('change', (e) => {
+  const t = e.target.closest('[data-act]');
+  if (!t) return;
+  if (t.dataset.act === 'toggle-table') {
+    const table = tableByKey(t.dataset.table);
+    table.enabled = t.checked;
+    render();
+    toast(table.enabled ? `已启用「${table.name}」` : `已停用「${table.name}」`);
+  } else if (t.dataset.act === 'toggle-field') {
+    const table = tableByKey(t.dataset.table);
+    const field = fieldByKey(table, t.dataset.field);
+    field.enabled = t.checked;
+    render();
+  }
+});
+
+document.getElementById('content').addEventListener('input', (e) => {
+  if (e.target.id === 'q') {
+    state.query = e.target.value;
+    const pos = e.target.selectionStart;
+    render();
+    const q = document.getElementById('q');
+    if (q) { q.focus(); q.setSelectionRange(pos, pos); }
+  }
+});
+
+/* ---- 浮层交互 ---- */
+document.getElementById('sheetHost').addEventListener('click', (e) => {
+  const target = e.target.closest('[data-act]');
+  if (!target) return;
+  const act = target.dataset.act;
+  const tableKey = target.dataset.table;
+  const fieldKey = target.dataset.field;
+
+  if (act === 'close-sheet') { go(baseHash(parseHash())); return; }
+
+  if (act === 'sg-type') {
+    const value = target.dataset.value;
+    document.querySelectorAll('#sg-type button').forEach((b) => b.setAttribute('aria-pressed', String(b === target)));
+    document.getElementById('sg-field').hidden = value !== 'field';
+    document.getElementById('sg-template').hidden = value !== 'template';
+    refreshStrategyPreview();
+    return;
+  }
+
+  if (act === 'insert-ref') {
+    const ta = document.getElementById('sg-text');
+    const t = tableByKey(parseHash().table);
+    const f = fieldByKey(t, target.dataset.field);
+    const ref = `{${f.key}}`;
+    const start = ta ? ta.selectionStart : 0;
+    const end = ta ? ta.selectionEnd : 0;
+    if (ta) {
+      ta.value = ta.value.slice(0, start) + ref + ta.value.slice(end);
+      ta.focus();
+      ta.setSelectionRange(start + ref.length, start + ref.length);
+      refreshStrategyPreview();
+    }
+    return;
+  }
+
+  if (act === 'move-field') {
+    const t = tableByKey(tableKey);
+    const idx = t.fields.findIndex((x) => x.key === fieldKey);
+    const to = idx + Number(target.dataset.dir);
+    if (to < 0 || to >= t.fields.length) return;
+    const [item] = t.fields.splice(idx, 1);
+    t.fields.splice(to, 0, item);
+    go(baseHash(parseHash()));
+    toast(`「${item.name}」移到第 ${to + 1} 位`);
+    return;
+  }
+
+  if (act === 'delete-field') {
+    const t = tableByKey(tableKey);
+    const f = fieldByKey(t, fieldKey);
+    t.fields = t.fields.filter((x) => x.key !== fieldKey);
+    go(baseHash(parseHash()));
+    toast(`已删除字段「${f.name}」`);
+    return;
+  }
+
+  if (act === 'save-field') {
+    const t = tableByKey(tableKey);
+    const isNew = fieldKey === 'new';
+    const name = document.getElementById('f-name').value.trim() || '新字段';
+    const key = document.getElementById('f-key').value.trim() || `field_${t.fields.length + 1}`;
+    const type = document.getElementById('f-type').value;
+    const required = document.getElementById('f-required').checked;
+    const enabled = document.getElementById('f-enabled').checked;
+    const prompt = document.getElementById('f-prompt').value;
+    const maxEl = document.getElementById('f-max');
+    const maxChars = maxEl ? (Number(maxEl.value) || null) : (fieldByKey(t, fieldKey)?.maxChars || null);
+    const refEl = document.getElementById('f-ref');
+    const ref = refEl ? refEl.value : (fieldByKey(t, fieldKey)?.ref || null);
+    const optEl = document.getElementById('f-options');
+    const options = optEl ? optEl.value.split('\n').map((x) => x.trim()).filter(Boolean) : [];
+    if (isNew) {
+      t.fields.push({ key, name, type, required, enabled, prompt, maxChars, ref, options });
+    } else {
+      Object.assign(fieldByKey(t, fieldKey), { name, key, required, enabled, prompt, maxChars, ref, options });
+    }
+    go(baseHash(parseHash()));
+    toast(isNew ? `已新增字段「${name}」` : `已保存字段「${name}」`);
+    return;
+  }
+
+  if (act === 'save-strategy') {
+    const t = tableByKey(tableKey);
+    const type = document.querySelector('#sg-type button[aria-pressed="true"]').dataset.value;
+    if (type === 'field') {
+      const field = document.getElementById('sg-select').value;
+      t.strategy = field ? { type: 'field', field } : null;
+    } else {
+      const text = document.getElementById('sg-text').value.trim();
+      t.strategy = text ? { type: 'template', template: text } : null;
+    }
+    go(baseHash(parseHash()));
+    toast(t.strategy ? '显示策略已保存' : '已清空显示策略');
+    return;
+  }
+
+  if (act === 'confirm-delete') {
+    const t = tableByKey(tableKey);
+    const idx = state.tables.findIndex((x) => x.key === tableKey);
+    if (idx >= 0) state.tables.splice(idx, 1);
+    go('#catalog');
+    toast(`已删除「${t.name}」`);
+    return;
+  }
+
+  if (act === 'create-table') {
+    const name = document.getElementById('t-name').value.trim() || '新表格';
+    const key = document.getElementById('t-key').value.trim() || `table_${state.tables.length + 1}`;
+    state.tables.push({
+      key, name, enabled: true, records: 0,
+      description: document.getElementById('t-desc').value,
+      strategy: null, samples: [], fields: [],
+    });
+    go(baseHash(parseHash()));
+    toast(`已创建「${name}」`);
+  }
+});
+
+/** 策略预览：随当前选择实时重算 */
+function refreshStrategyPreview() {
+  const route = parseHash();
+  const t = tableByKey(route.table);
+  if (!t) return;
+  const type = document.querySelector('#sg-type button[aria-pressed="true"]');
+  const mode = type ? type.dataset.value : 'field';
+  let strategy = null;
+  if (mode === 'field') {
+    const v = document.getElementById('sg-select').value;
+    strategy = v ? { type: 'field', field: v } : null;
+  } else {
+    const v = document.getElementById('sg-text').value.trim();
+    strategy = v ? { type: 'template', template: v } : null;
+  }
+  strategyPreviewInto(t, strategy);
+}
+
+document.getElementById('sheetHost').addEventListener('change', (e) => {
+  const t = e.target.closest('#sg-type button');
+  if (t) {
+    const value = t.dataset.value;
+    document.querySelectorAll('#sg-type button').forEach((b) => b.setAttribute('aria-pressed', String(b === t)));
+    document.getElementById('sg-field').hidden = value !== 'field';
+    document.getElementById('sg-template').hidden = value !== 'template';
+    refreshStrategyPreview();
+    return;
+  }
+  if (e.target.id === 'sg-select' || e.target.id === 'sg-text') refreshStrategyPreview();
+});
+document.getElementById('sheetHost').addEventListener('input', (e) => {
+  if (e.target.id === 'sg-select' || e.target.id === 'sg-text') refreshStrategyPreview();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const host = document.getElementById('sheetHost');
+    if (host.classList.contains('sheet-host--open')) { go('#catalog'); }
+    else if (state.drawerOpen) { state.drawerOpen = false; render(); }
+  }
+});
+
+window.addEventListener('popstate', render);
+window.addEventListener('hashchange', render);
+
+/* ============================================================
+ * 外观旋钮（原型工具）
+ * ============================================================ */
+document.getElementById('apToggle').addEventListener('click', () => {
+  const panel = document.getElementById('apPanel');
+  panel.hidden = !panel.hidden;
+});
+document.getElementById('apPanel').addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  const group = btn.closest('[data-ap]');
+  const kind = group.dataset.ap;
+  document.documentElement.setAttribute(`data-${kind}`, btn.dataset.value);
+  group.querySelectorAll('button').forEach((b) => b.classList.toggle('ap-active', b === btn));
+});
+function syncAppearance() {
+  document.querySelectorAll('[data-ap]').forEach((group) => {
+    const kind = group.dataset.ap;
+    const current = document.documentElement.getAttribute(`data-${kind}`);
+    group.querySelectorAll('button').forEach((b) => b.classList.toggle('ap-active', b.dataset.value === current));
+  });
+}
+
+if (new URLSearchParams(location.search).has('bare')) document.body.classList.add('bare');
+
+renderDrawer();
+syncAppearance();
+render();
+</script>
+</body>
+</html>
