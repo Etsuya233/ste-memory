@@ -16,6 +16,8 @@ export interface MemoryViewCondition {
 }
 
 export interface MemoryView {
+  readonly selection?: "recent" | "semantic";
+  readonly semantic?: SemanticViewOptions;
   /** 视图名（全局唯一；ST 宏参数语法约束内，中文可用） */
   readonly name: string;
   /** 表 Key（经 digest 校验映射为表 id） */
@@ -26,6 +28,14 @@ export interface MemoryView {
   readonly limit: number | null;
   /** 显示字段投影（字段 Key 列表）；空 = 无投影（沿用显示文本） */
   readonly projection: readonly string[];
+}
+
+export interface SemanticViewOptions {
+  readonly querySource: "recent" | "fixed";
+  readonly recentMessages: number;
+  readonly fixedText: string;
+  readonly minimumScore: number | null;
+  readonly characterBudget: number;
 }
 
 /** 视图条数上限：契约 pageSize 上限（memory-record-query-contract，超限拒绝查询） */
@@ -104,7 +114,27 @@ function mergeMemoryView(raw: Record<string, unknown>): MemoryView | undefined {
     }
     projection = [...raw.projection];
   }
-  return { name: raw.name, tableKey: raw.tableKey, condition, limit, projection };
+  const base = { name: raw.name, tableKey: raw.tableKey, condition, limit, projection };
+  if (raw.selection === undefined || raw.selection === "recent") return base;
+  if (raw.selection !== "semantic" || !isRecord(raw.semantic)) throw new Error("语义视图配置无效");
+  const options = raw.semantic;
+  if (
+    (options.querySource !== "recent" && options.querySource !== "fixed") ||
+    typeof options.fixedText !== "string" ||
+    !Number.isInteger(options.recentMessages) ||
+    (options.recentMessages as number) < 1 ||
+    (options.recentMessages as number) > 100 ||
+    typeof options.characterBudget !== "number" ||
+    !Number.isInteger(options.characterBudget) ||
+    options.characterBudget < 1 ||
+    (options.minimumScore !== null &&
+      (typeof options.minimumScore !== "number" ||
+        !Number.isFinite(options.minimumScore) ||
+        options.minimumScore < -1 ||
+        options.minimumScore > 1))
+  )
+    throw new Error("语义视图参数无效");
+  return { ...base, selection: "semantic", semantic: options as unknown as SemanticViewOptions };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -12,6 +12,19 @@ export const STORY_MEMORY_PRESET: ResolvedTablePreset = {
   tables: [
     {
       key: "characters",
+      semanticIndex: {
+        enabled: false,
+        mode: "preset",
+        includeTitle: true,
+        contextFieldKeys: [],
+        groups: [
+          { name: "身份与别名", fieldKeys: ["aliases", "role"], split: "whole" },
+          { name: "性格", fieldKeys: ["personality"], split: "whole" },
+          { name: "外貌", fieldKeys: ["appearance"], split: "whole" },
+          { name: "经历", fieldKeys: ["background"], split: "paragraph" },
+          { name: "近况", fieldKeys: ["current_status"], split: "paragraph" },
+        ],
+      },
       name: "人物",
       description: "",
       prompt:
@@ -122,6 +135,16 @@ export const STORY_MEMORY_PRESET: ResolvedTablePreset = {
     },
     {
       key: "relationships",
+      semanticIndex: {
+        enabled: false,
+        mode: "preset",
+        includeTitle: true,
+        contextFieldKeys: ["character_a", "character_b"],
+        groups: [
+          { name: "关系概述", fieldKeys: ["summary"], split: "whole" },
+          { name: "关系经历", fieldKeys: ["key_facts"], split: "paragraph" },
+        ],
+      },
       name: "人际关系",
       description: "",
       prompt:
@@ -189,6 +212,13 @@ export const STORY_MEMORY_PRESET: ResolvedTablePreset = {
     },
     {
       key: "locations",
+      semanticIndex: {
+        enabled: false,
+        mode: "preset",
+        includeTitle: true,
+        contextFieldKeys: [],
+        groups: [{ name: "地点", fieldKeys: ["position", "details"], split: "paragraph" }],
+      },
       name: "地点",
       description: "",
       prompt:
@@ -242,6 +272,13 @@ export const STORY_MEMORY_PRESET: ResolvedTablePreset = {
     },
     {
       key: "items",
+      semanticIndex: {
+        enabled: false,
+        mode: "preset",
+        includeTitle: true,
+        contextFieldKeys: ["owner", "current_location"],
+        groups: [{ name: "物品", fieldKeys: ["status", "key_attributes"], split: "paragraph" }],
+      },
       name: "物品",
       description: "",
       prompt:
@@ -325,6 +362,23 @@ export const STORY_MEMORY_PRESET: ResolvedTablePreset = {
     },
     {
       key: "chronicle",
+      semanticIndex: {
+        enabled: false,
+        mode: "preset",
+        includeTitle: true,
+        contextFieldKeys: [
+          "start_time",
+          "end_time",
+          "related_characters",
+          "related_locations",
+          "plot_summary",
+        ],
+        groups: [
+          { name: "摘要", fieldKeys: ["summary"], split: "whole" },
+          { name: "详情", fieldKeys: ["details"], split: "paragraph" },
+          { name: "关键对话", fieldKeys: ["key_dialogue"], split: "paragraph" },
+        ],
+      },
       name: "纪要",
       description: "",
       prompt:
@@ -448,6 +502,13 @@ export const STORY_MEMORY_PRESET: ResolvedTablePreset = {
     },
     {
       key: "important_events",
+      semanticIndex: {
+        enabled: false,
+        mode: "preset",
+        includeTitle: true,
+        contextFieldKeys: ["related_characters", "related_locations", "start_time", "end_time"],
+        groups: [{ name: "事件", fieldKeys: ["details", "outcome"], split: "paragraph" }],
+      },
       name: "重要事件",
       description: "",
       prompt:
@@ -555,6 +616,13 @@ export const STORY_MEMORY_PRESET: ResolvedTablePreset = {
     },
     {
       key: "story_state",
+      semanticIndex: {
+        enabled: false,
+        mode: "preset",
+        includeTitle: true,
+        contextFieldKeys: [],
+        groups: [],
+      },
       name: "世界状态",
       description: "",
       prompt:
@@ -651,6 +719,16 @@ export const STORY_MEMORY_PRESET: ResolvedTablePreset = {
     },
     {
       key: "plot_summaries",
+      semanticIndex: {
+        enabled: false,
+        mode: "preset",
+        includeTitle: true,
+        contextFieldKeys: ["start_time", "end_time"],
+        groups: [
+          { name: "概述", fieldKeys: ["summary"], split: "whole" },
+          { name: "详情", fieldKeys: ["details"], split: "paragraph" },
+        ],
+      },
       name: "剧情总结",
       description: "",
       prompt:

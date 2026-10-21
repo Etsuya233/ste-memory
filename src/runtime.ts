@@ -74,6 +74,13 @@ import {
   type AgentConnectionTarget,
 } from "./features/settings/agent-connections.ts";
 import type { PluginLog } from "./bootstrap.ts";
+import { SemanticRetrievalService } from "./features/semantic-retrieval/semantic-retrieval-service.ts";
+import { DexieSemanticVectorStore } from "./infrastructure/indexeddb/semantic-vector-store.ts";
+import { requestEmbeddings } from "./infrastructure/sillytavern/embedding-client.ts";
+import {
+  installSemanticGeneration,
+  type SemanticGenerationMessage,
+} from "./infrastructure/sillytavern/semantic-generation.ts";
 
 /** 插件运行时（UI 与后续 ticket 的访问点） */
 export interface SteMemoryRuntime {
@@ -104,6 +111,7 @@ export interface SteMemoryRuntime {
   readonly logs: LogRepository;
   /** 记忆宏（ticket 15）：设置变化 kick（宏名/上限/开关即时生效）；快照按指纹轮询重建 */
   readonly macro: MemoryMacroService;
+  readonly semantic: SemanticRetrievalService;
   /** Agent 预设宏（ticket 17）：{{tablesDigest}}/{{systemDefaultPrompt}} 注册 + 快照轮询 */
   readonly agentMacro: AgentMacroService;
   /**
@@ -132,6 +140,8 @@ export interface SteMemoryRuntime {
     readonly readRecentMessages: (count: number) => readonly FillSourceMessage[];
     readonly readChatScopeMacros: () => readonly MemoryView[];
     readonly writeChatScopeMacros: (macros: readonly MemoryView[]) => void;
+    readonly readSemanticViews: () => readonly string[];
+    readonly writeSemanticViews: (names: readonly string[]) => void;
   };
   /** 插件版本（构建时注入，设置面板展示） */
   readonly version: string;
@@ -321,6 +331,8 @@ export async function startSteMemory(
     getChat: () => adapter.getChatSnapshot(),
     bindingStore: adapter.bindingStore,
     mirrorStore: adapter.mirrorStore,
+    chatScopeMacroStore: adapter.chatScopeMacroStore,
+    semanticViewStore: adapter.semanticViewStore,
     backup,
     changes: new DexieMemoryChangeSource(db),
     isEnabled: () => settings.read().enabled && settings.read().mirror.enabled,
@@ -342,7 +354,10 @@ export async function startSteMemory(
     defaultPreset: () =>
       resolveDefaultTablePreset(settings.read().tablePresets, SYSTEM_TABLE_PRESET),
     currentChatIdentity: () => chatIdentityKey(adapter.getChatSnapshot()),
-    clearChatScopeMacros: () => adapter.chatScopeMacroStore.write([]),
+    clearChatScopeMacros: () => {
+      adapter.chatScopeMacroStore.write([]);
+      adapter.semanticViewStore.write([]);
+    },
     createIds: {
       table: () => createId("table") as MemoryTableId,
       field: () => createId("field") as MemoryFieldId,
@@ -402,6 +417,68 @@ export async function startSteMemory(
   // 镜像同步启动：本地变更在轮询中回填进对话文件（文件自洽）
   await mirror.start();
 
+  const currentSpaceId = () => {
+    const status = manager.getStatus();
+    return status?.kind === "active" ? status.space.id : undefined;
+  };
+  const semantic = new SemanticRetrievalService({
+    reader,
+    candidates: (spaceId, query) =>
+      new MemoryRecordQueryService(tableRepository, fieldRepository, recordRepository).candidates(
+        spaceId,
+        query,
+      ),
+    listRecords: (spaceId, tableId) => recordRepository.list(spaceId, tableId),
+    store: new DexieSemanticVectorStore(db),
+    embed: requestEmbeddings,
+    readConnection: () => settings.read().embeddingConnection,
+    readViews: () => settings.read().memoryViews,
+    readChatViews: () => adapter.chatScopeMacroStore.read(),
+    readEnabledNames: () => adapter.semanticViewStore.read(),
+    getSpaceId: currentSpaceId,
+    getChatId: () => chatIdentityKey(adapter.getChatSnapshot()),
+    macroLimit: () => settings.read().macroLimit,
+  });
+
+  installSemanticGeneration({
+    context: () => getContext() as StContext,
+    enabled: () => settings.read().enabled && adapter.semanticViewStore.read().length > 0,
+    chatKey: () => chatIdentityKey(adapter.getChatSnapshot()),
+    configurationKey: () =>
+      JSON.stringify([
+        settings.read().enabled,
+        settings.read().embeddingConnection,
+        settings.read().memoryViews,
+        settings.read().macroLimit,
+        adapter.chatScopeMacroStore.read(),
+        adapter.semanticViewStore.read(),
+      ]),
+    messages: () =>
+      ((getContext() as StContext).chat ?? []) as readonly SemanticGenerationMessage[],
+    pendingInput: () =>
+      typeof document === "undefined"
+        ? ""
+        : (document.querySelector<HTMLTextAreaElement>("#send_textarea")?.value ?? ""),
+    userName: () => (getContext() as StContext).name1 ?? "用户",
+    prepare: async (requestId, messages) => {
+      await manager.syncToCurrentChat();
+      const spaceId = currentSpaceId();
+      if (!spaceId) throw new Error("当前聊天没有可用的记忆空间");
+      await semantic.prepare(
+        requestId,
+        spaceId,
+        messages.map(({ name, mes }) => ({ name, text: mes })),
+      );
+    },
+    cancel: () => semantic.cancel(),
+    finish: () => semantic.finish(),
+    reportError: (message) => {
+      log.error(`[${PLUGIN_DISPLAY_NAME}] ${message}`);
+      const notification = (globalThis as { toastr?: { error(message: string): void } }).toastr;
+      notification?.error(message);
+    },
+  });
+
   // 记忆宏（ticket 15 / ADR 0004 + ticket 02 / ADR 0025）：注册由设置面板配置的宏名
   // （带可选视图名参数），预计算快照（默认 + 每视图）随变更指纹/视图设置重建
   // （与镜像同机制）；handler 同步返回快照（ST 宏引擎同步约束）
@@ -428,6 +505,7 @@ export async function startSteMemory(
     registerMacro: adapter.macroRegistration,
     changes: new DexieMemoryChangeSource(db),
     readChatScopeMacros: () => adapter.chatScopeMacroStore.read(),
+    readSemanticSnapshot: (name) => semantic.readMacro(name),
     log: {
       info: (message) => log.info(`[${PLUGIN_DISPLAY_NAME}] ${message}`),
       warn: (message) => log.warn(`[${PLUGIN_DISPLAY_NAME}] ${message}`),
@@ -473,9 +551,29 @@ export async function startSteMemory(
   // 活动空间就绪后立即展开的就是最新记忆，而非等第一轮轮询
   await macro.start();
   await agentMacro.start();
+  let indexActivation: string | undefined;
+  const activateSemanticIndex = () => {
+    const spaceId = currentSpaceId();
+    const configuration = settings.read();
+    const activation = JSON.stringify([
+      spaceId,
+      configuration.enabled,
+      configuration.embeddingConnection,
+    ]);
+    if (activation === indexActivation) return;
+    indexActivation = activation;
+    semantic.stop();
+    if (!configuration.enabled) semantic.cancel();
+    if (!spaceId || !configuration.enabled || !configuration.embeddingConnection) return;
+    void semantic.scan(spaceId).catch((error) => {
+      log.error(`[${PLUGIN_DISPLAY_NAME}] 扫描语义索引失败`, error);
+    });
+  };
+  activateSemanticIndex();
   // 空间切换（打开对话/切对话）立即重建快照：宏服务本身靠指纹轮询收敛，
   // 状态变化事件让它不等下一轮轮询（打开对话后马上生成也要展开当前空间记忆）
   manager.onStatusChange(() => {
+    activateSemanticIndex();
     void macro.kick().catch((error) => {
       log.error(`[${PLUGIN_DISPLAY_NAME}] 记忆宏快照重建失败`, error);
     });
@@ -486,7 +584,10 @@ export async function startSteMemory(
   const settingsService = new SettingsService({
     store: settings,
     syncToCurrentChat: () => manager.syncToCurrentChat(),
-    refreshMemoryMacros: () => macro.kick(),
+    refreshMemoryMacros: () => {
+      activateSemanticIndex();
+      return macro.kick();
+    },
     refreshAgentMacros: () => agentMacro.kick(),
     refreshMirror: () => mirror.kick(),
     writeChatScopeMacros: (macros) => adapter.chatScopeMacroStore.write(macros),
@@ -508,6 +609,7 @@ export async function startSteMemory(
     presetApply,
     logs,
     macro,
+    semantic,
     agentMacro,
     // Agent 预设预览（issue 01）：端口装配在所属功能，runtime 只接线
     presetPreview: createPresetPreviewPorts({
@@ -528,9 +630,16 @@ export async function startSteMemory(
       }),
       resolveRegistrationName: resolveMacroRegistrationName,
       readDefaultSnapshot: () => macro.getSnapshot(),
-      readViewSnapshot: (viewName) => macro.getViewSnapshot(viewName),
+      readViewSnapshot: (viewName) =>
+        settings.read().memoryViews.find((view) => view.name === viewName)?.selection === "semantic"
+          ? (semantic.readSnapshot(viewName)?.result?.text ?? "")
+          : macro.getViewSnapshot(viewName),
       readChannelScopeMacros: () => adapter.chatScopeMacroStore.read(),
-      readChatScopeSnapshot: (name) => macro.getChatScopeSnapshot(name),
+      readChatScopeSnapshot: (name) =>
+        adapter.chatScopeMacroStore.read().find((view) => view.name === name)?.selection ===
+        "semantic"
+          ? (semantic.readSnapshot(name)?.result?.text ?? "")
+          : macro.getChatScopeSnapshot(name),
       readBuiltinNames: () => macro.builtinSnapshotNames(),
       readBuiltinSnapshot: (name) => macro.getBuiltinSnapshot(name),
       readAgentMacros: () => {
@@ -553,6 +662,11 @@ export async function startSteMemory(
       readRecentMessages: (count) => adapter.recentMessages(count),
       readChatScopeMacros: () => adapter.chatScopeMacroStore.read(),
       writeChatScopeMacros: (macros) => adapter.chatScopeMacroStore.write(macros),
+      readSemanticViews: () => adapter.semanticViewStore.read(),
+      writeSemanticViews: (names) => {
+        adapter.semanticViewStore.write(names);
+        semantic.cancel();
+      },
     },
     // 弹窗 API（分支检测等需要用户交互的场景）
     popup: {

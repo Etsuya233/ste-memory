@@ -31,6 +31,7 @@ export interface SpaceImportExecutionDeps {
    * 对话级宏，导入到当前对话时恢复）；文件缺省该键时不调用（保持当前对话的宏）。
    */
   readonly writeChatScopeMacros?: (macros: readonly MemoryView[]) => void;
+  readonly writeSemanticViewNames?: (names: readonly string[]) => void;
 }
 
 interface SpaceImportManager {
@@ -106,6 +107,9 @@ export async function executeSpaceImport(
   // 文件携带对话级宏时写回当前对话（缺省 = 保持当前对话的宏）
   if (plan.action.unit.chatScopeMacros !== undefined) {
     deps.writeChatScopeMacros?.(plan.action.unit.chatScopeMacros);
+  }
+  if (plan.action.unit.semanticViewNames !== undefined) {
+    deps.writeSemanticViewNames?.(plan.action.unit.semanticViewNames);
   }
   deps.onDataChanged();
   deps.kickMacros();

@@ -60,6 +60,16 @@ export function instantiateTablePreset(
   for (const [position, table] of preset.tables.entries()) {
     const tableId = tableIdByKey.get(table.key)!;
     const fieldIdByKey = fieldIdByKeyByTable.get(table.key)!;
+    const semanticFieldId = (key: string): MemoryFieldId => {
+      const id = fieldIdByKey.get(key);
+      if (!id)
+        throw new DomainError({
+          type: "table_preset_display_strategy_invalid",
+          param: { tableKey: table.key, fieldKey: key },
+          humanMsg: `预设表「${table.key}」的片段配置引用了不存在的字段「${key}」`,
+        });
+      return id;
+    };
     tables.push({
       id: tableId,
       memorySpaceId,
@@ -75,6 +85,23 @@ export function instantiateTablePreset(
         table.fields,
         fieldIdByKey,
       ),
+      ...(table.semanticIndex === undefined
+        ? {}
+        : {
+            semanticIndex: {
+              enabled: table.semanticIndex.enabled,
+              mode: table.semanticIndex.mode,
+              includeTitle: table.semanticIndex.includeTitle,
+              contextFieldIds: table.semanticIndex.contextFieldKeys.map((key) =>
+                semanticFieldId(key),
+              ),
+              groups: table.semanticIndex.groups.map(({ name, fieldKeys, split }) => ({
+                name,
+                split,
+                fieldIds: fieldKeys.map((key) => semanticFieldId(key)),
+              })),
+            },
+          }),
       createdAt: now,
       updatedAt: now,
     });

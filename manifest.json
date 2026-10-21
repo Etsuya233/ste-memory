@@ -4,6 +4,7 @@
   "requires": [],
   "optional": [],
   "js": "index.js",
+  "generate_interceptor": "steMemorySemanticGenerationInterceptor",
   "css": "style.css",
   "author": "ste-memory",
   "version": "0.1.5",

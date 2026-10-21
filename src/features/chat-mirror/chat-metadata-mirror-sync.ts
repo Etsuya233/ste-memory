@@ -1,3 +1,4 @@
+import type { MemoryView } from "../macros/memory-views.ts";
 import type { ChatMirrorFile } from "./index.ts";
 import { createChatMirrorFile, decodeChatMirrorFile } from "./index.ts";
 import type { MemoryBackupRepository } from "../backup/index.ts";
@@ -59,6 +60,11 @@ export interface ChatMetadataMirrorSyncPorts {
   readonly bindingStore: ChatBindingStore;
   readonly mirrorStore: ChatMirrorStore;
   readonly backup: MemoryBackupRepository;
+  readonly chatScopeMacroStore?: {
+    read(): readonly MemoryView[];
+    write(views: readonly MemoryView[]): void;
+  };
+  readonly semanticViewStore?: { read(): readonly string[]; write(names: readonly string[]): void };
   readonly changes: MemoryChangeSource;
   /** 同步开关：插件总开关 && 镜像设置开关（宿主 = settings 读取） */
   readonly isEnabled: () => boolean;
@@ -123,6 +129,7 @@ function compareMirrorUpdatedAt(
  * 不需要字节比较：信封含 updatedAt（指纹键），指纹变化 ⇒ 信封必变 ⇒ 字节必变。 */
 interface PushedMirror {
   readonly fingerprint: MemoryChangeFingerprint;
+  readonly configuration?: string;
 }
 
 export class ChatMetadataMirrorSync {
@@ -213,6 +220,10 @@ export class ChatMetadataMirrorSync {
     if (read.file.spaceId !== binding.spaceId) return false;
     try {
       await this.#ports.backup.restoreSpace(read.file.data);
+      if (read.file.data.chatScopeMacros !== undefined)
+        this.#ports.chatScopeMacroStore?.write(read.file.data.chatScopeMacros);
+      if (read.file.data.semanticViewNames !== undefined)
+        this.#ports.semanticViewStore?.write(read.file.data.semanticViewNames);
       this.#ports.log?.info(
         `已从对话文件镜像恢复记忆空间「${read.file.data.space.name}」（${read.file.spaceId}）`,
       );
@@ -259,12 +270,26 @@ export class ChatMetadataMirrorSync {
       const fingerprint = await this.#ports.changes.fingerprint(spaceId);
       // 空指纹 = 该空间在本地库无任何行（绑定在、待恢复/待创建）：无可镜像内容
       if (fingerprint.updatedAt === "") {
-        this.#pushed.set(identity, { fingerprint });
+        this.#pushed.set(identity, {
+          fingerprint,
+          configuration: JSON.stringify([
+            this.#ports.chatScopeMacroStore?.read(),
+            this.#ports.semanticViewStore?.read(),
+          ]),
+        });
         this.#setIdle();
         return;
       }
       const pushed = this.#pushed.get(identity);
-      if (pushed !== undefined && memoryChangesEqual(pushed.fingerprint, fingerprint)) {
+      const configuration = JSON.stringify([
+        this.#ports.chatScopeMacroStore?.read(),
+        this.#ports.semanticViewStore?.read(),
+      ]);
+      if (
+        pushed !== undefined &&
+        memoryChangesEqual(pushed.fingerprint, fingerprint) &&
+        pushed.configuration === configuration
+      ) {
         this.#setIdle();
         return;
       }
@@ -300,19 +325,40 @@ export class ChatMetadataMirrorSync {
       if (rebuilt) throw new Error("对话文件中的记忆镜像无法识别");
       // 文件里已有无法识别的镜像（未来版本/损坏）：原样保留，绝不覆盖
       this.#ports.log?.warn("对话文件中的记忆镜像无法识别（可能来自更新版本），已原样保留未覆盖");
-      this.#pushed.set(identity, { fingerprint });
+      this.#pushed.set(identity, {
+        fingerprint,
+        configuration: JSON.stringify([
+          this.#ports.chatScopeMacroStore?.read(),
+          this.#ports.semanticViewStore?.read(),
+        ]),
+      });
       return;
     }
     if (fileRead.kind === "mirror" && !rebuilt) {
       // LWW：本地不比文件新 → 不写（较新版本胜出；相等也不写）
       const decision = compareMirrorUpdatedAt(fingerprint.updatedAt, fileRead.file.updatedAt);
-      if (decision !== "local") {
+      const metadataChanged =
+        JSON.stringify([
+          fileRead.file.data.chatScopeMacros,
+          fileRead.file.data.semanticViewNames,
+        ]) !==
+        JSON.stringify([
+          this.#ports.chatScopeMacroStore?.read(),
+          this.#ports.semanticViewStore?.read(),
+        ]);
+      if (decision !== "local" && !(decision === "equal" && metadataChanged)) {
         if (decision === "file") {
           this.#ports.log?.warn(
             `对话文件镜像比本地数据新（${fileRead.file.updatedAt} > ${fingerprint.updatedAt}），未覆盖`,
           );
         }
-        this.#pushed.set(identity, { fingerprint });
+        this.#pushed.set(identity, {
+          fingerprint,
+          configuration: JSON.stringify([
+            this.#ports.chatScopeMacroStore?.read(),
+            this.#ports.semanticViewStore?.read(),
+          ]),
+        });
         return;
       }
     }
@@ -324,7 +370,11 @@ export class ChatMetadataMirrorSync {
       return; // 空间已被删除：无可镜像内容（下轮指纹为空会收敛）
     }
     const file = createChatMirrorFile(
-      unit,
+      {
+        ...unit,
+        chatScopeMacros: this.#ports.chatScopeMacroStore?.read(),
+        semanticViewNames: this.#ports.semanticViewStore?.read(),
+      },
       spaceId,
       fingerprint.updatedAt,
       this.#ports.appVersion(),
@@ -335,7 +385,13 @@ export class ChatMetadataMirrorSync {
     if (rebuilt) this.#assertTarget(spaceId, identity);
     else if (chatIdentityKey(this.#ports.getChat()) !== identity) return;
     this.#ports.mirrorStore.write(file);
-    this.#pushed.set(identity, { fingerprint });
+    this.#pushed.set(identity, {
+      fingerprint,
+      configuration: JSON.stringify([
+        this.#ports.chatScopeMacroStore?.read(),
+        this.#ports.semanticViewStore?.read(),
+      ]),
+    });
     this.#lastWrittenAt = this.#nowIso();
     this.#sizeBytes = bytes.length;
     this.#setIdle();

@@ -12,6 +12,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import type { MemoryField, MemoryTable } from "../../features/memory/index.ts";
+import { SemanticViewTools, type SemanticViewToolsPorts } from "./semantic-view-tools.tsx";
 import type { MemoryView } from "../../features/macros/memory-views.ts";
 import { splitListText } from "../memory/record-form-model.ts";
 import { copyText, reportError, reportSuccess, reportWarning } from "../shell/ui-helpers.tsx";
@@ -28,6 +29,7 @@ import {
 } from "./memory-views-manager-model.ts";
 
 export function MemoryViewsManager(props: {
+  readonly semanticTools?: SemanticViewToolsPorts;
   /** 全局前缀（裸标识符，如 ste；预览宏名用） */
   readonly prefix: string;
   /** 活动空间 id；undefined = 无活动空间（列表可看，编辑禁用） */
@@ -121,7 +123,10 @@ export function MemoryViewsManager(props: {
 
   function beginEdit(view: MemoryView): void {
     setEditing({ kind: "edit", name: view.name });
-    setDraft(memoryViewDraftFromView(view));
+    setDraft({
+      ...memoryViewDraftFromView(view),
+      enableForChat: props.semanticTools?.readEnabledNames().includes(view.name),
+    });
     setError(undefined);
   }
 
@@ -148,6 +153,15 @@ export function MemoryViewsManager(props: {
         ? props.views.map((candidate) => (candidate.name === editing.name ? view : candidate))
         : [...props.views, view];
     props.onChange(next);
+    if (props.semanticTools) {
+      const oldName = editing?.kind === "edit" ? editing.name : undefined;
+      const names = props.semanticTools
+        .readEnabledNames()
+        .filter((name) => name !== oldName && name !== view.name);
+      props.semanticTools.writeEnabledNames(
+        view.selection === "semantic" && draft.enableForChat ? [...names, view.name] : names,
+      );
+    }
     cancelEdit();
     reportSuccess(editing.kind === "edit" ? "视图已保存" : "视图已创建");
   }
@@ -155,6 +169,10 @@ export function MemoryViewsManager(props: {
   function deleteView(view: MemoryView): void {
     if (!window.confirm(`删除视图「${view.name}」？引用它的宏将展开为空串。`)) return;
     props.onChange(props.views.filter((candidate) => candidate.name !== view.name));
+    if (props.semanticTools)
+      props.semanticTools.writeEnabledNames(
+        props.semanticTools.readEnabledNames().filter((name) => name !== view.name),
+      );
     if (editing?.kind === "edit" && editing.name === view.name) cancelEdit();
     reportSuccess("视图已删除");
   }
@@ -198,9 +216,13 @@ export function MemoryViewsManager(props: {
         <MemoryViewRow
           key={view.name}
           view={view}
+          prefix={props.prefix}
           errors={rowConfigErrors(view)}
           onBeginEdit={() => beginEdit(view)}
           onPreview={() => openPreview(view)}
+          semanticTools={props.semanticTools}
+          spaceId={props.spaceId}
+          table={tables?.find((table) => table.key === view.tableKey)}
           onDelete={() => deleteView(view)}
         />
       ))}
@@ -218,6 +240,8 @@ export function MemoryViewsManager(props: {
       {editing && draft && (
         <MemoryViewEditor
           draft={draft}
+          semanticTools={props.semanticTools}
+          spaceId={props.spaceId}
           tables={tables ?? []}
           fields={editingDraftFields}
           error={error}
@@ -240,6 +264,10 @@ export function MemoryViewsManager(props: {
 
 /** 视图折叠行：名称 + 摘要 + 配置错误徽标 + 预览/编辑/删除 */
 function MemoryViewRow(props: {
+  readonly prefix: string;
+  readonly semanticTools?: SemanticViewToolsPorts;
+  readonly spaceId?: string;
+  readonly table?: MemoryTable;
   readonly view: MemoryView;
   readonly errors: readonly string[];
   readonly onBeginEdit: () => void;
@@ -281,6 +309,30 @@ function MemoryViewRow(props: {
           ✕
         </button>
       </div>
+      <code className="stm-mono">{`{{${props.prefix}::${props.view.name}}}`}</code>
+      <button
+        type="button"
+        className="stm-button"
+        data-action="copy-memory-macro"
+        onClick={() => {
+          void copyText(`{{${props.prefix}::${props.view.name}}}`).then((ok) => {
+            if (ok) reportSuccess("已复制宏");
+            else reportWarning("复制失败：浏览器不支持剪贴板写入");
+          });
+        }}
+      >
+        复制宏
+      </button>
+      {props.view.selection === "semantic" && props.semanticTools && props.spaceId ? (
+        <SemanticViewTools
+          key={`${props.spaceId}:${props.view.name}`}
+          spaceId={props.spaceId}
+          view={props.view}
+          table={props.table}
+          ports={props.semanticTools}
+          saved
+        />
+      ) : null}
       {props.errors.length > 0 && (
         <div className="stm-preset-warning" data-stm-field="memory-view-config-error">
           配置错误：{props.errors.join("；")}
@@ -292,6 +344,8 @@ function MemoryViewRow(props: {
 
 /** 视图编辑器（新建/编辑共用表单；保存校验由父组件执行） */
 export function MemoryViewEditor(props: {
+  readonly semanticTools?: SemanticViewToolsPorts;
+  readonly spaceId?: string;
   readonly draft: MemoryViewDraft;
   readonly tables: readonly MemoryTable[];
   /** 当前所选表的字段（编辑器选项 + 值输入形态判断的数据源） */
@@ -436,10 +490,155 @@ export function MemoryViewEditor(props: {
           )}
         </div>
       )}
+      <label className="stm-setting-row">
+        <span className="stm-setting-label">选取方式</span>
+        <select
+          className="stm-input"
+          data-stm-field="memory-view-selection"
+          value={draft.selection ?? "recent"}
+          onChange={(event) =>
+            props.onDraftChange({
+              ...draft,
+              selection: event.target.value as "recent" | "semantic",
+              semantic: draft.semantic ?? {
+                querySource: "recent",
+                recentMessages: 6,
+                fixedText: "",
+                minimumScore: null,
+                characterBudget: 2000,
+              },
+            })
+          }
+        >
+          <option value="recent">按更新时间</option>
+          <option value="semantic">按语义相关度</option>
+        </select>
+      </label>
+      {draft.selection === "semantic" && draft.semantic ? (
+        <>
+          <label className="stm-setting-row">
+            <span className="stm-setting-label">查询来源</span>
+            <select
+              className="stm-input"
+              data-stm-field="semantic-query-source"
+              value={draft.semantic.querySource}
+              onChange={(event) =>
+                props.onDraftChange({
+                  ...draft,
+                  semantic: {
+                    ...draft.semantic!,
+                    querySource: event.target.value as "recent" | "fixed",
+                  },
+                })
+              }
+            >
+              <option value="recent">最近对话</option>
+              <option value="fixed">固定检索文本</option>
+            </select>
+          </label>
+          {draft.semantic.querySource === "fixed" ? (
+            <label className="stm-form-row">
+              <span className="stm-form-label">固定检索文本</span>
+              <textarea
+                className="stm-textarea"
+                rows={3}
+                value={draft.semantic.fixedText}
+                data-stm-field="semantic-fixed-text"
+                onChange={(event) =>
+                  props.onDraftChange({
+                    ...draft,
+                    semantic: { ...draft.semantic!, fixedText: event.target.value },
+                  })
+                }
+              />
+            </label>
+          ) : (
+            <label className="stm-setting-row">
+              <span className="stm-setting-label">最近消息数</span>
+              <input
+                className="stm-input"
+                type="number"
+                min="1"
+                max="100"
+                value={draft.semantic.recentMessages}
+                data-stm-field="semantic-recent-messages"
+                onChange={(event) =>
+                  props.onDraftChange({
+                    ...draft,
+                    semantic: { ...draft.semantic!, recentMessages: Number(event.target.value) },
+                  })
+                }
+              />
+            </label>
+          )}
+          <label className="stm-setting-row">
+            <span className="stm-setting-label">视图字符预算</span>
+            <input
+              className="stm-input"
+              type="number"
+              min="1"
+              value={draft.semantic.characterBudget}
+              data-stm-field="semantic-budget"
+              onChange={(event) =>
+                props.onDraftChange({
+                  ...draft,
+                  semantic: { ...draft.semantic!, characterBudget: Number(event.target.value) },
+                })
+              }
+            />
+          </label>
+          <label className="stm-setting-row">
+            <span className="stm-setting-label">最低相似度（可留空）</span>
+            <input
+              className="stm-input"
+              type="number"
+              min="-1"
+              max="1"
+              step="0.01"
+              value={draft.semantic.minimumScore ?? ""}
+              data-stm-field="semantic-min-score"
+              onChange={(event) =>
+                props.onDraftChange({
+                  ...draft,
+                  semantic: {
+                    ...draft.semantic!,
+                    minimumScore: event.target.value === "" ? null : Number(event.target.value),
+                  },
+                })
+              }
+            />
+          </label>
+          {props.semanticTools ? (
+            <label className="stm-checkbox-label">
+              <input
+                type="checkbox"
+                data-stm-field="semantic-enable-on-save"
+                checked={draft.enableForChat ?? false}
+                onChange={(event) =>
+                  props.onDraftChange({ ...draft, enableForChat: event.target.checked })
+                }
+              />
+              保存后在本聊天启用
+            </label>
+          ) : null}
+          {props.semanticTools && props.spaceId && draft.tableKey ? (
+            <SemanticViewTools
+              spaceId={props.spaceId}
+              view={memoryViewFromDraft(draft)}
+              table={props.tables.find((table) => table.key === draft.tableKey)}
+              ports={props.semanticTools}
+              saved={false}
+            />
+          ) : null}
+          <p className="stm-setting-hint">
+            相似度用于排序，不代表置信概率。预算按完整记录计算，超出预算的记录会跳过。保存后勾选「本聊天启用」才会在生成前检索。
+          </p>
+        </>
+      ) : null}
       <div className="stm-setting-row">
         <div className="stm-setting-label">
           <div className="stm-setting-name">条数上限</div>
-          <div className="stm-setting-hint">留空 = 最多 100 条（按更新时间倒序）</div>
+          <div className="stm-setting-hint">留空 = 最多 100 条；语义选取按不同记录计数</div>
         </div>
         <input
           type="number"

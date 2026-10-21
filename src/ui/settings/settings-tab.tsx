@@ -8,7 +8,12 @@ import {
   spaceExportFilename,
 } from "../../features/backup/space-transfer.ts";
 import { downloadTextFile, saveTextFile } from "../../infrastructure/browser/download.ts";
-import type { MemorySpaceId, MemoryTableId } from "../../features/memory/index.ts";
+import type {
+  MemorySpaceId,
+  MemoryTableId,
+  MemoryTable,
+  MemoryRecordService,
+} from "../../features/memory/index.ts";
 import type { ChatMirrorStatus } from "../../features/chat-mirror/chat-metadata-mirror-sync.ts";
 import type { EntryPlacement, PluginSettings } from "../../features/settings/plugin-settings.ts";
 import type { SpaceContextStatus } from "../../features/chat-binding/chat-space-manager.ts";
@@ -61,6 +66,11 @@ import { mirrorStatusSummary, runtimeStatusLabel } from "../shell/space-info.ts"
 import { AgentPresetManager } from "./agent-preset-manager.tsx";
 import { AgentConnectionManager } from "./agent-connection-manager.tsx";
 import { CleaningRulesManager } from "./cleaning-rules-manager.tsx";
+import {
+  automaticSemanticConfig,
+  type SemanticRetrievalService,
+} from "../../features/semantic-retrieval/semantic-retrieval-service.ts";
+import { EmbeddingConnectionEditor } from "./embedding-connection-editor.tsx";
 import { MemoryViewsManager } from "./memory-views-manager.tsx";
 import { ChatScopeMacrosManager } from "./chat-scope-macros-manager.tsx";
 import { BuiltinMacrosList } from "./builtin-macros-list.tsx";
@@ -129,14 +139,16 @@ export function MacroSettingsFields(props: {
         前缀放入提示词预设（角色卡/系统提示/作者注释）或世界书条目内容后，生成时展开 当前记忆：
         {"{{前缀}}"} = 全部启用表分组快照；{"{{前缀::名字}}"} = 内置宏 （full / 表
         Key）、全局视图或对话级宏（同名优先级 对话 &gt; 全局 &gt; 内置）；
-        超过上方字符上限从尾部截断并附「……（已截断）」标记；不填前缀则不注入
+        普通宏超过上方字符上限从尾部截断并附「……（已截断）」标记；语义视图按完整记录控制预算；不填前缀则不注入
       </div>
     </div>
   );
 }
 export function SettingsTab(props: {
+  readonly semantic?: SemanticRetrievalService;
+  readonly records?: Pick<MemoryRecordService, "list">;
   readonly settingsService: SettingsService;
-  readonly tables: Pick<MemoryTableService, "list">;
+  readonly tables: Pick<MemoryTableService, "list"> & Partial<Pick<MemoryTableService, "update">>;
   readonly fields: Pick<MemoryFieldService, "list">;
   readonly manager: Pick<ChatSpaceManager, "getStatus" | "syncToCurrentChat" | "importSpace">;
   readonly backup: Pick<
@@ -152,6 +164,8 @@ export function SettingsTab(props: {
     "stopSpaceWrites" | "applyPreset" | "assertCurrentChat"
   >;
   readonly cleaning: {
+    readonly readSemanticViews?: () => readonly string[];
+    readonly writeSemanticViews?: (names: readonly string[]) => void;
     readonly readSelection: () => string | undefined;
     readonly writeSelection: (listId: string | undefined) => void;
     readonly readStRegexEntries: () => readonly StRegexEntry[];
@@ -174,6 +188,45 @@ export function SettingsTab(props: {
   /** 整库数据变更（导入备份成功）后的通知：触发依赖数据的区块重取 */
   readonly onDataChanged: () => void;
 }) {
+  const [, refreshSemanticSelection] = useState(0);
+  const semanticTools =
+    props.semantic &&
+    props.cleaning.readSemanticViews &&
+    props.cleaning.writeSemanticViews &&
+    props.tables.update
+      ? {
+          service: props.semantic,
+          readEnabledNames: props.cleaning.readSemanticViews,
+          writeEnabledNames: (names: readonly string[]) => {
+            props.cleaning.writeSemanticViews!(names);
+            refreshSemanticSelection((version) => version + 1);
+          },
+          readMessages: (count: number) =>
+            props.cleaning
+              .readRecentMessages(count)
+              .map((message) => ({ name: message.name, text: message.content })),
+          previewIndex: props.records
+            ? async (spaceId: MemorySpaceId, table: MemoryTable) => {
+                const page = await props.records!.list(spaceId, table.id, { page: 1, pageSize: 1 });
+                const record = page?.records[0];
+                if (!record) throw new Error("此表暂无可预览的记录，请先保存一条记忆记录");
+                return {
+                  recordName: record.displayText,
+                  chunks: await props.semantic!.preview(spaceId, table.id, record.id),
+                };
+              }
+            : undefined,
+          enableIndex: async (spaceId: MemorySpaceId, table: MemoryTable) => {
+            await props.tables.update!(spaceId, table.id, {
+              semanticIndex: {
+                ...(table.semanticIndex ?? automaticSemanticConfig()),
+                enabled: true,
+              },
+            });
+            await props.semantic!.scan(spaceId, [table.id]);
+          },
+        }
+      : undefined;
   // 当前对话的清洗列表选择（ticket 22）：本地态 = chatMetadata 小指针的镜像，
   // 变更即写 chatMetadata（防抖持久化）；对话切换（status 变化）后重新读取。
   const [chatCleaningListId, setChatCleaningListId] = useState<string | undefined>(() =>
@@ -315,6 +368,7 @@ export function SettingsTab(props: {
         kickMirror: () => void props.mirror.kick().catch(reportError),
         onDataChanged: props.onDataChanged,
         // 文件携带对话级宏时写回当前对话（缺省 = 保持当前对话的宏）
+        writeSemanticViewNames: props.cleaning.writeSemanticViews,
         writeChatScopeMacros: (macros) => {
           void changeSettings(() => props.settingsService.setChatScopeMacros(macros));
           setChatScopeMacros(macros);
@@ -357,7 +411,13 @@ export function SettingsTab(props: {
     macros: readonly MemoryView[],
   ): Promise<string> {
     const snapshot = await props.backup.loadSnapshot();
-    const unit = buildSpaceExportUnit(snapshot, spaceId, includeHistory, macros);
+    const unit = buildSpaceExportUnit(
+      snapshot,
+      spaceId,
+      includeHistory,
+      macros,
+      props.cleaning.readSemanticViews?.(),
+    );
     if (!unit) throw new Error("未找到目标记忆空间的数据，无法备份");
     return serializeBackupFile(
       createBackupFile({ spaces: [unit] }, props.version, new Date().toISOString()),
@@ -553,6 +613,32 @@ export function SettingsTab(props: {
         </button>
         {isSettingsGroupExpanded(expandedGroups, "macro") && (
           <div className="stm-setting-group-body">
+            {semanticTools ? (
+              <div className="stm-setting-subgroup" data-stm-section="chat-semantic-selection">
+                <div className="stm-setting-name">本聊天启用的语义视图</div>
+                {semanticTools.readEnabledNames().length ? (
+                  semanticTools.readEnabledNames().map((name) => (
+                    <label key={name} className="stm-checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked
+                        data-action="disable-chat-semantic-view"
+                        onChange={() =>
+                          semanticTools.writeEnabledNames(
+                            semanticTools.readEnabledNames().filter((item) => item !== name),
+                          )
+                        }
+                      />
+                      {name}
+                    </label>
+                  ))
+                ) : (
+                  <p className="stm-setting-hint">
+                    尚未启用；在语义视图中勾选后，生成时准备对应宏。
+                  </p>
+                )}
+              </div>
+            ) : null}
             {/* 作用域分区：内置宏（只读）/ 全局宏 / 对话级宏 */}
             <div className="stm-macro-scope-tabs" role="tablist" aria-label="记忆宏作用域">
               {MACRO_SCOPE_TABS.map((tab) => (
@@ -586,6 +672,7 @@ export function SettingsTab(props: {
             {macroScopeTab === "global" && (
               <>
                 <MemoryViewsManager
+                  semanticTools={semanticTools}
                   prefix={props.settings.macroName.replace(/[{}]/g, "")}
                   spaceId={props.status?.kind === "active" ? props.status.space.id : undefined}
                   readTables={(spaceId) => props.tables.list(spaceId as MemorySpaceId)}
@@ -604,6 +691,7 @@ export function SettingsTab(props: {
             {/* 对话级宏：聊天 Scope 宏 CRUD（随对话文件走） */}
             {macroScopeTab === "chat" && (
               <ChatScopeMacrosManager
+                semanticTools={semanticTools}
                 prefix={props.settings.macroName.replace(/[{}]/g, "")}
                 spaceId={props.status?.kind === "active" ? props.status.space.id : undefined}
                 readTables={(spaceId) => props.tables.list(spaceId as MemorySpaceId)}
@@ -674,6 +762,13 @@ export function SettingsTab(props: {
           </div>
         )}
       </div>
+
+      <EmbeddingConnectionEditor
+        connection={props.settings.embeddingConnection}
+        onSave={(connection) =>
+          saveSettings({ ...props.settings, embeddingConnection: connection })
+        }
+      />
 
       {/* Agent 连接 */}
       <div

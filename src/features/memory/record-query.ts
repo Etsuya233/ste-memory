@@ -50,7 +50,22 @@ export class MemoryRecordQueryService {
     this.#records = records;
   }
 
+  async candidates(
+    memorySpaceId: MemorySpaceId,
+    input: QueryRecordsInput,
+  ): Promise<readonly MemoryRecord[]> {
+    return (await this.#execute(memorySpaceId, input, true)).records;
+  }
+
   async query(memorySpaceId: MemorySpaceId, input: QueryRecordsInput): Promise<QueryRecordsPage> {
+    return this.#execute(memorySpaceId, input, false);
+  }
+
+  async #execute(
+    memorySpaceId: MemorySpaceId,
+    input: QueryRecordsInput,
+    all: boolean,
+  ): Promise<QueryRecordsPage> {
     this.#validateShape(input);
     const table = await this.#tables.find(memorySpaceId, input.tableId);
     if (!table) this.#invalid(input, "table_not_found");
@@ -98,7 +113,9 @@ export class MemoryRecordQueryService {
     matches.sort((left, right) => this.#compareRecords(left, right, input));
 
     const offset = (input.paging.page - 1) * input.paging.pageSize;
-    const pageRecords = await freshen(matches.slice(offset, offset + input.paging.pageSize));
+    const pageRecords = await freshen(
+      all ? matches : matches.slice(offset, offset + input.paging.pageSize),
+    );
     return {
       records: pageRecords.map((record) => this.#project(record, input.fieldIds)),
       page: input.paging.page,

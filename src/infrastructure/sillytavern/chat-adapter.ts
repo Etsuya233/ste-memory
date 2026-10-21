@@ -351,6 +351,25 @@ export class StChatAdapter {
    * 聊天 Scope 宏读写端口（双 Scope 宏系统，Phase 1）：独立键，随对话文件走。
    * 读取 = mergeChatScopeMacros（损坏数据逐项丢弃）；写入 = 覆盖整个对象 + 防抖持久化。
    */
+  get semanticViewStore(): { read(): readonly string[]; write(names: readonly string[]): void } {
+    return {
+      read: () => {
+        const value = this.#getContext().chatMetadata?.steMemorySemanticViews;
+        if (value === undefined) return [];
+        if (!Array.isArray(value) || !value.every((name) => typeof name === "string")) {
+          throw new Error("本聊天语义视图列表无效");
+        }
+        return [...value];
+      },
+      write: (names) => {
+        const context = this.#getContext();
+        if (!context.chatMetadata) throw new Error("当前没有可保存语义视图的聊天");
+        context.chatMetadata.steMemorySemanticViews = [...new Set(names)];
+        context.saveMetadataDebounced?.();
+      },
+    };
+  }
+
   get chatScopeMacroStore(): {
     read(): readonly MemoryView[];
     write(macros: readonly MemoryView[]): void;
@@ -364,7 +383,7 @@ export class StChatAdapter {
         const context = this.#getContext();
         const metadata = context.chatMetadata;
         if (!metadata) return;
-        const store: ChatScopeMacroStore = { version: 1, macros };
+        const store: ChatScopeMacroStore = { version: 2, macros };
         metadata[CHAT_METADATA_CHAT_SCOPE_MACROS_KEY] = store;
         context.saveMetadataDebounced?.();
       },

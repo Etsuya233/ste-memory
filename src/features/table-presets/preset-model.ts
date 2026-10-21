@@ -1,3 +1,5 @@
+import { Type } from "typebox";
+import { Value } from "typebox/value";
 import { STORY_MEMORY_PRESET } from "./story-memory-preset.ts";
 import { DomainError, type MemoryFieldType } from "../memory/index.ts";
 
@@ -27,8 +29,35 @@ export interface TablePresetTable {
   readonly prompt: string;
   readonly enabled: boolean;
   readonly displayStrategy: TablePresetDisplayStrategy | null;
+  readonly semanticIndex?: TablePresetSemanticIndex;
   readonly fields: readonly TablePresetField[];
 }
+
+export interface TablePresetSemanticIndex {
+  readonly enabled: boolean;
+  readonly mode: "auto" | "preset" | "custom";
+  readonly includeTitle: boolean;
+  readonly contextFieldKeys: readonly string[];
+  readonly groups: readonly {
+    readonly name: string;
+    readonly fieldKeys: readonly string[];
+    readonly split: "whole" | "paragraph";
+  }[];
+}
+
+export const tablePresetSemanticIndexSchema = Type.Object({
+  enabled: Type.Boolean(),
+  mode: Type.Enum(["auto", "preset", "custom"]),
+  includeTitle: Type.Boolean(),
+  contextFieldKeys: Type.Array(Type.String()),
+  groups: Type.Array(
+    Type.Object({
+      name: Type.String(),
+      fieldKeys: Type.Array(Type.String()),
+      split: Type.Enum(["whole", "paragraph"]),
+    }),
+  ),
+});
 
 /** 预设显示策略：字段与模板都写预设内字段 Key（实例化时换成空间内字段 ID）。 */
 export type TablePresetDisplayStrategy =
@@ -239,6 +268,12 @@ function mergePresetTable(raw: unknown): TablePresetTable | undefined {
     const field = mergePresetField(item);
     if (field) fields.push(field);
   }
+  if (
+    raw.semanticIndex !== undefined &&
+    !Value.Check(tablePresetSemanticIndexSchema, raw.semanticIndex)
+  ) {
+    throw new Error(`表格预设「${raw.key}」的语义片段配置无效`);
+  }
   return {
     key: raw.key,
     name: raw.name,
@@ -246,6 +281,9 @@ function mergePresetTable(raw: unknown): TablePresetTable | undefined {
     prompt: typeof raw.prompt === "string" ? raw.prompt : "",
     enabled: raw.enabled !== false,
     displayStrategy: mergePresetDisplayStrategy(raw.displayStrategy, fields),
+    ...(raw.semanticIndex === undefined
+      ? {}
+      : { semanticIndex: raw.semanticIndex as TablePresetSemanticIndex }),
     fields,
   };
 }
@@ -258,6 +296,12 @@ function mergePresetField(raw: unknown): TablePresetField | undefined {
     typeof raw.type !== "string"
   ) {
     return undefined;
+  }
+  if (
+    raw.semanticIndex !== undefined &&
+    !Value.Check(tablePresetSemanticIndexSchema, raw.semanticIndex)
+  ) {
+    throw new Error(`表格预设「${raw.key}」的语义片段配置无效`);
   }
   return {
     key: raw.key,

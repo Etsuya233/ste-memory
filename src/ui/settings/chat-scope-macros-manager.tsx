@@ -22,9 +22,11 @@ import {
   type MemoryViewDraft,
 } from "./memory-views-manager-model.ts";
 import { MemoryViewEditor } from "./memory-views-manager.tsx";
+import { SemanticViewTools, type SemanticViewToolsPorts } from "./semantic-view-tools.tsx";
 import type { MemoryView } from "../../features/macros/memory-views.ts";
 
 export function ChatScopeMacrosManager(props: {
+  readonly semanticTools?: SemanticViewToolsPorts;
   /** 全局前缀（裸标识符，如 ste；提示文案用） */
   readonly prefix: string;
   /** 活动空间 id；undefined = 无活动空间（列表可看，编辑禁用） */
@@ -113,7 +115,10 @@ export function ChatScopeMacrosManager(props: {
 
   function beginEdit(macro: MemoryView): void {
     setEditing({ kind: "edit", name: macro.name });
-    setDraft(memoryViewDraftFromView(macro));
+    setDraft({
+      ...memoryViewDraftFromView(macro),
+      enableForChat: props.semanticTools?.readEnabledNames().includes(macro.name),
+    });
     setError(undefined);
   }
 
@@ -151,6 +156,15 @@ export function ChatScopeMacrosManager(props: {
         ? props.macros.map((candidate) => (candidate.name === editing.name ? macro : candidate))
         : [...props.macros, macro];
     props.onChange(next);
+    if (props.semanticTools) {
+      const oldName = editing?.kind === "edit" ? editing.name : undefined;
+      const names = props.semanticTools
+        .readEnabledNames()
+        .filter((name) => name !== oldName && name !== macro.name);
+      props.semanticTools.writeEnabledNames(
+        macro.selection === "semantic" && draft.enableForChat ? [...names, macro.name] : names,
+      );
+    }
     cancelEdit();
     reportSuccess(editing?.kind === "edit" ? "宏已更新" : "宏已创建");
   }
@@ -159,6 +173,10 @@ export function ChatScopeMacrosManager(props: {
   function deleteMacro(name: string): void {
     if (!window.confirm(`删除宏「${name}」？`)) return;
     props.onChange(props.macros.filter((candidate) => candidate.name !== name));
+    if (props.semanticTools)
+      props.semanticTools.writeEnabledNames(
+        props.semanticTools.readEnabledNames().filter((item) => item !== name),
+      );
     if (editing?.kind === "edit" && editing.name === name) cancelEdit();
     reportSuccess("宏已删除");
   }
@@ -239,6 +257,30 @@ export function ChatScopeMacrosManager(props: {
               ✕
             </button>
           </div>
+          <code className="stm-mono">{`{{${props.prefix}::${macro.name}}}`}</code>
+          <button
+            type="button"
+            className="stm-button"
+            data-action="copy-memory-macro"
+            onClick={() => {
+              void copyText(`{{${props.prefix}::${macro.name}}}`).then((ok) => {
+                if (ok) reportSuccess("已复制宏");
+                else reportWarning("复制失败：浏览器不支持剪贴板写入");
+              });
+            }}
+          >
+            复制宏
+          </button>
+          {macro.selection === "semantic" && props.semanticTools && props.spaceId ? (
+            <SemanticViewTools
+              key={`${props.spaceId}:${macro.name}`}
+              spaceId={props.spaceId}
+              view={macro}
+              table={tables?.find((table) => table.key === macro.tableKey)}
+              ports={props.semanticTools}
+              saved
+            />
+          ) : null}
           {rowConfigErrors(macro).length > 0 && (
             <div className="stm-preset-warning" data-stm-field="chat-macro-config-error">
               配置错误：{rowConfigErrors(macro).join("；")}
@@ -265,6 +307,8 @@ export function ChatScopeMacrosManager(props: {
       {editing && draft && (
         <MemoryViewEditor
           draft={draft}
+          semanticTools={props.semanticTools}
+          spaceId={props.spaceId}
           tables={tables ?? []}
           fields={editingDraftFields}
           error={error}

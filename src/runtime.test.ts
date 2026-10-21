@@ -195,7 +195,7 @@ describe("startSteMemory（组合根：持久层 + 事件桥 + 首次同步）",
       presetId: "systemDefault",
       presetName: "系统默认",
     });
-    expect(chatMetadata[CHAT_METADATA_CHAT_SCOPE_MACROS_KEY]).toEqual({ version: 1, macros: [] });
+    expect(chatMetadata[CHAT_METADATA_CHAT_SCOPE_MACROS_KEY]).toEqual({ version: 2, macros: [] });
   });
 
   it("CHAT_CHANGED 切换空间上下文；消息事件已注册但无消费方", async () => {
@@ -485,11 +485,27 @@ describe("startSteMemory（组合根：持久层 + 事件桥 + 首次同步）",
     );
 
     // 插件总开关关闭：注销（无注入）
+    const stopIndex = vi.spyOn(runtime.semantic, "stop");
+    const cancelSemantic = vi.spyOn(runtime.semantic, "cancel");
+    const scanIndex = vi.spyOn(runtime.semantic, "scan").mockResolvedValue();
     await runtime.settingsService.setPluginEnabled(false);
     expect(registered.size).toBe(0);
     expect(runtime.mirror.getStatus().kind).toBe("disabled");
+    expect(stopIndex).toHaveBeenCalledOnce();
+    expect(cancelSemantic).toHaveBeenCalledOnce();
 
+    runtime.settingsService.save({
+      ...runtime.settingsService.read(),
+      embeddingConnection: {
+        baseUrl: "https://example.test/v1",
+        apiKey: "",
+        model: "test",
+        dimensions: 3,
+        maxInputChars: 1000,
+      },
+    });
     await runtime.settingsService.setPluginEnabled(true);
+    expect(scanIndex).toHaveBeenCalledWith(status.space.id);
     expect([...registered.keys()].sort()).toEqual(
       ["myMemory", "tablesDigest", "systemDefaultPrompt"].sort(),
     );

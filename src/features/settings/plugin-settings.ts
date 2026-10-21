@@ -37,6 +37,7 @@ export interface ChatMirrorSettings {
 export type EntryPlacement = "top" | "wand" | "both";
 
 export interface PluginSettings {
+  readonly embeddingConnection?: EmbeddingConnection;
   /** 每批填写 Agent 总时限（秒）；缺省十分钟，保留已有显式设置。 */
   readonly fillAgentTimeoutSeconds: number;
   /** 插件总开关：关闭后不建空间/不同步/事件桥不响应（设置面板开关） */
@@ -64,6 +65,15 @@ export interface PluginSettings {
   readonly tablePresets: TablePresetSettings;
   /** 面板入口位置（面板入口）：顶部导航栏 / 底部魔法棒 / 两者；默认顶部（老用户零感知） */
   readonly entryPlacement: EntryPlacement;
+}
+
+export interface EmbeddingConnection {
+  readonly baseUrl: string;
+  readonly apiKey: string;
+  readonly model: string;
+  readonly dimensions: number;
+  /** Unicode 字符上限；长度估算不保证服务的 token 限制。 */
+  readonly maxInputChars: number;
 }
 
 /** extension_settings 命名空间键（ST 全局设置对象上的插件私有键，不与其他扩展冲突） */
@@ -108,6 +118,7 @@ export function mergeSettings(raw: unknown): PluginSettings {
     throw new Error("每批填写超时须为 30–1800 秒的整数");
   }
   return {
+    embeddingConnection: mergeEmbeddingConnection(source.embeddingConnection),
     fillAgentTimeoutSeconds:
       source.fillAgentTimeoutSeconds === undefined
         ? DEFAULT_SETTINGS.fillAgentTimeoutSeconds
@@ -133,6 +144,22 @@ export function mergeSettings(raw: unknown): PluginSettings {
       ? source.entryPlacement
       : DEFAULT_SETTINGS.entryPlacement,
   };
+}
+
+function mergeEmbeddingConnection(raw: unknown): EmbeddingConnection | undefined {
+  if (raw === undefined) return undefined;
+  if (
+    !isRecord(raw) ||
+    typeof raw.baseUrl !== "string" ||
+    typeof raw.apiKey !== "string" ||
+    typeof raw.model !== "string" ||
+    !Number.isInteger(raw.dimensions) ||
+    (raw.dimensions as number) < 1 ||
+    !Number.isInteger(raw.maxInputChars) ||
+    (raw.maxInputChars as number) < 256
+  )
+    throw new Error("Embedding 连接配置无效");
+  return raw as unknown as EmbeddingConnection;
 }
 
 function isEntryPlacement(value: unknown): value is EntryPlacement {

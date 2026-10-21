@@ -25,6 +25,7 @@ import { remapMemoryTableDisplayStrategy } from "../../../features/memory/index.
 import type { FillTask } from "../../../features/fill-tasks/fill-task.ts";
 import { isFillTaskTerminal } from "../../../features/fill-tasks/fill-task.ts";
 import type { SteMemoryDatabase, MemoryEvidenceRow } from "../database.ts";
+import { DexieSemanticVectorStore } from "../semantic-vector-store.ts";
 import { normalizeTaskRow } from "../fill-tasks/fill-task-repository.ts";
 import { toDomainEvidence, toEvidenceRow } from "../memory/evidence-conversion.ts";
 
@@ -125,6 +126,18 @@ export class DexieMemoryBackupRepository implements MemoryBackupRepository {
         }
       },
     );
+    try {
+      await this.#db.transaction(
+        "rw",
+        [this.#db.memoryVectorRecords, this.#db.memoryVectorIndexes],
+        async () => {
+          await this.#db.memoryVectorRecords.clear();
+          await this.#db.memoryVectorIndexes.clear();
+        },
+      );
+    } catch (cause) {
+      throw new Error("记忆已恢复，但语义索引清理失败，请清除索引后重新同步", { cause });
+    }
   }
 
   /**
@@ -165,6 +178,11 @@ export class DexieMemoryBackupRepository implements MemoryBackupRepository {
         await this.#writeUnit(unit);
       },
     );
+    try {
+      await new DexieSemanticVectorStore(this.#db).clear(spaceId);
+    } catch (cause) {
+      throw new Error("记忆空间已恢复，但语义索引清理失败，请清除索引后重新同步", { cause });
+    }
   }
 
   /**
@@ -372,6 +390,26 @@ export class DexieMemoryBackupRepository implements MemoryBackupRepository {
               id: tableIdMap.get(table.id)!,
               memorySpaceId: newSpaceId,
               displayStrategy: remapMemoryTableDisplayStrategy(table.displayStrategy, fieldIdMap),
+              ...(table.semanticIndex === undefined
+                ? {}
+                : {
+                    semanticIndex: {
+                      ...table.semanticIndex,
+                      contextFieldIds: table.semanticIndex.contextFieldIds.map((id) => {
+                        const next = fieldIdMap.get(id);
+                        if (!next) throw new Error(`片段配置字段不存在：${id}`);
+                        return next;
+                      }),
+                      groups: table.semanticIndex.groups.map((group) => ({
+                        ...group,
+                        fieldIds: group.fieldIds.map((id) => {
+                          const next = fieldIdMap.get(id);
+                          if (!next) throw new Error(`片段配置字段不存在：${id}`);
+                          return next;
+                        }),
+                      })),
+                    },
+                  }),
             })),
           );
         }

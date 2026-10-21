@@ -128,6 +128,7 @@ export interface DisplayTextLookups {
  */
 export function createReadTimeDisplayTextResolver(
   lookups: DisplayTextLookups,
+  strict = false,
 ): MemoryRecordDisplayResolver {
   const tables = new Map<MemoryTableId, MemoryTable | undefined>();
   const fieldsByTable = new Map<MemoryTableId, readonly MemoryField[]>();
@@ -153,6 +154,17 @@ export function createReadTimeDisplayTextResolver(
   ): Promise<string> => {
     const table = await loadTable(record.tableId);
     const strategy = table?.displayStrategy;
+    if (strict) {
+      if (!table?.enabled || !strategy) throw new Error("索引记录的显示策略缺失或表已停用");
+      const fields = await loadFields(record.tableId);
+      const ids =
+        strategy.type === "field"
+          ? [strategy.fieldId]
+          : derivedDisplayTemplate(strategy.template).fieldIds;
+      if (ids.some((id) => !fields.some((field) => field.id === id && field.enabled)))
+        throw new Error("显示策略引用了失效字段");
+      if (strategy.type === "field") return String(record.payload[strategy.fieldId] ?? "");
+    }
     if (!strategy || strategy.type !== "template") return record.displayText;
     return renderMemoryRecordDisplayTemplate(
       strategy.template,
@@ -171,9 +183,13 @@ export function createReadTimeDisplayTextResolver(
     const key = `${tableId}:${recordId}`;
     const cached = displayByText.get(key);
     if (cached !== undefined) return cached;
-    if (ancestry.has(key)) return ""; // 引用环：该链路无解，按未找到渲染
+    if (ancestry.has(key)) {
+      if (strict) throw new Error("索引显示文本存在循环引用");
+      return "";
+    }
     const record = await lookups.findRecord(tableId, recordId);
     if (!record) {
+      if (strict) throw new Error("索引显示文本引用的记录不存在");
       displayByText.set(key, ""); // 未找到与解析路径无关，可安全缓存
       return "";
     }
@@ -181,7 +197,8 @@ export function createReadTimeDisplayTextResolver(
       const text = await renderRecord(record, new Set([...ancestry, key]));
       displayByText.set(key, text);
       return text;
-    } catch {
+    } catch (error) {
+      if (strict) throw error;
       displayByText.set(key, "");
       return "";
     }
@@ -195,7 +212,8 @@ export function createReadTimeDisplayTextResolver(
       const text = await renderRecord(record, new Set([key]));
       displayByText.set(key, text);
       return text;
-    } catch {
+    } catch (error) {
+      if (strict) throw error;
       return record.displayText; // 渲染异常：回退存储值（显示是辅助信息，不阻断查询）
     }
   };

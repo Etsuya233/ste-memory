@@ -6,7 +6,7 @@ import { memorySpaceBackupSchema } from "../backup/backup-file.ts";
  * 对话文件镜像格式（ADR 0023）：随聊天文件（chat_metadata.steMemoryMirror）走的
  * 记忆快照。
  *
- * - 信封 `{ format: "ste-memory-chat-mirror", version: 1, spaceId, updatedAt,
+ * - 信封 `{ format: "ste-memory-chat-mirror", version: 2, spaceId, updatedAt,
  *   appVersion, data }`；data 与备份单元**完全同构**（space/tables/fields/
  *   records/history/evidence 六要素）——结构校验复用 memorySpaceBackupSchema、
  *   完整性校验复用 validateSpaceBackupUnit，零裁剪。
@@ -16,7 +16,7 @@ import { memorySpaceBackupSchema } from "../backup/backup-file.ts";
  */
 
 export const CHAT_MIRROR_FORMAT = "ste-memory-chat-mirror" as const;
-export const CHAT_MIRROR_VERSION = 1 as const;
+export const CHAT_MIRROR_VERSION = 2 as const;
 
 /** 对话文件镜像信封。 */
 export interface ChatMirrorFile {

@@ -67,7 +67,7 @@ describe("表格预设导入导出", () => {
     const raw = JSON.parse(serializeTablePresetExport(STORY_MEMORY_PRESET, NOW));
     switch (kind) {
       case "未知版本":
-        raw.version = 2;
+        raw.version = 99;
         break;
       case "错误字段类型":
         raw.preset.tables[0].fields[0].type = "unknown";
@@ -90,4 +90,21 @@ describe("表格预设导入导出", () => {
     }
     expect(() => parseTablePresetExport(JSON.stringify(raw))).toThrow();
   });
+});
+
+it("旧版预设文件缺少片段配置时可导入，已有配置经设置重载保留", () => {
+  const raw = JSON.parse(serializeTablePresetExport(STORY_MEMORY_PRESET, NOW));
+  raw.version = 1;
+  for (const table of raw.preset.tables) delete table.semanticIndex;
+  const old = parseTablePresetExport(JSON.stringify(raw));
+  expect(old.tables.every((table) => table.semanticIndex === undefined)).toBe(true);
+  const parsed = parseTablePresetExport(serializeTablePresetExport(STORY_MEMORY_PRESET, NOW));
+  const imported = importTablePreset(DEFAULT_TABLE_PRESET_SETTINGS, SYSTEM_TABLE_PRESET, parsed, {
+    id: "semantic-preset",
+    now: NOW,
+  });
+  const reloaded = mergeTablePresetSettings(JSON.parse(JSON.stringify(imported.settings)));
+  expect(reloaded.userPresets[0]!.tables[0]!.semanticIndex).toEqual(
+    STORY_MEMORY_PRESET.tables[0]!.semanticIndex,
+  );
 });

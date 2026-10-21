@@ -200,3 +200,39 @@ describe("viewSummaryText（折叠行摘要）", () => {
     );
   });
 });
+
+describe("语义视图草稿", () => {
+  const source = view({
+    selection: "semantic",
+    semantic: {
+      querySource: "fixed",
+      recentMessages: 6,
+      fixedText: "旧约定",
+      minimumScore: 0.2,
+      characterBudget: 1800,
+    },
+  });
+  it("编辑语义视图保留查询、阈值和预算，聊天勾选留在对话元数据", () => {
+    const draft = { ...memoryViewDraftFromView(source), enableForChat: true };
+    expect(validateMemoryViewDraft(draft, [])).toBeUndefined();
+    expect(memoryViewFromDraft(draft)).toEqual(source);
+  });
+  it("拒绝空查询、无效预算及相似度，避免保存后阻断生成", () => {
+    const draft = memoryViewDraftFromView(source);
+    expect(
+      validateMemoryViewDraft({ ...draft, semantic: { ...source.semantic!, fixedText: "  " } }, []),
+    ).toContain("检索文本");
+    expect(
+      validateMemoryViewDraft(
+        { ...draft, semantic: { ...source.semantic!, characterBudget: 0 } },
+        [],
+      ),
+    ).toContain("字符预算");
+    expect(
+      validateMemoryViewDraft(
+        { ...draft, semantic: { ...source.semantic!, minimumScore: NaN } },
+        [],
+      ),
+    ).toContain("相似度");
+  });
+});

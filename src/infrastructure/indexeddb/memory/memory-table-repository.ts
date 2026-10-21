@@ -7,6 +7,7 @@ import type {
 } from "../../../features/memory/index.ts";
 import type { MemoryTableRepository } from "../../../features/memory/index.ts";
 import type { SteMemoryDatabase } from "../database.ts";
+import { DexieSemanticVectorStore } from "../semantic-vector-store.ts";
 
 /**
  * Memory MemoryTableRepository 端口的 Dexie（IndexedDB）实现（ADR 0002）。
@@ -28,7 +29,7 @@ export class DexieMemoryTableRepository implements MemoryTableRepository {
   async delete(memorySpaceId: MemorySpaceId, id: MemoryTableId): Promise<boolean> {
     // 与 SQLite 参照实现的 ON DELETE CASCADE 同语义：删表格连带删其字段定义、
     // 当前记录与修订历史（证据只挂在空间上，不随表删）
-    return this.#db.transaction(
+    const deleted = await this.#db.transaction(
       "rw",
       [
         this.#db.memoryTables,
@@ -55,6 +56,8 @@ export class DexieMemoryTableRepository implements MemoryTableRepository {
         return true;
       },
     );
+    if (deleted) await new DexieSemanticVectorStore(this.#db).clear(memorySpaceId, id);
+    return deleted;
   }
 
   async find(memorySpaceId: MemorySpaceId, id: MemoryTableId): Promise<MemoryTable | undefined> {
@@ -85,6 +88,7 @@ export class DexieMemoryTableRepository implements MemoryTableRepository {
     if (!current) return false;
     // 与 SQLite 参照实现的 .set() 同语义：只写可变字段，createdAt 是创建事实不覆盖
     const count = await this.#db.memoryTables.update(memoryTable.id, {
+      semanticIndex: memoryTable.semanticIndex,
       key: memoryTable.key,
       name: memoryTable.name,
       description: memoryTable.description,

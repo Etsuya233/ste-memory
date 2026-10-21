@@ -39,6 +39,7 @@ import { TasksTab } from "../tasks/tasks-tab.tsx";
 import { QueryChatTab } from "../query-chat/query-chat-tab.tsx";
 import { LogTab } from "../logs/log-tab.tsx";
 import { SettingsTab } from "../settings/settings-tab.tsx";
+import type { SemanticRetrievalService } from "../../features/semantic-retrieval/semantic-retrieval-service.ts";
 import type { MemoryView } from "../../features/macros/memory-views.ts";
 import type { AgentPresetPreviewPorts } from "../../features/agent-presets/preset-preview-model.ts";
 import type { MacroOverviewRow } from "../../features/macros/macro-overview-model.ts";
@@ -48,6 +49,7 @@ import type { MacroOverviewRow } from "../../features/macros/macro-overview-mode
  * 结构满足该端口，组合根直接传入。
  */
 export interface PanelRuntime {
+  readonly semantic?: SemanticRetrievalService;
   readonly manager: Pick<
     SteMemoryRuntime["manager"],
     "getStatus" | "onStatusChange" | "syncToCurrentChat" | "resolveBranch" | "importSpace"
@@ -118,6 +120,8 @@ export interface PanelRuntime {
   readonly queryChat: Pick<QueryChatService, "run">;
   /** 清洗规则（ticket 22 / ADR 0011）：当前对话列表选择读写 + ST 正则条目 */
   readonly cleaning: {
+    readonly readSemanticViews?: () => readonly string[];
+    readonly writeSemanticViews?: (names: readonly string[]) => void;
     readonly readSelection: () => string | undefined;
     readonly writeSelection: (listId: string | undefined) => void;
     readonly readStRegexEntries: () => readonly StRegexEntry[];
@@ -510,6 +514,7 @@ export function PanelShell(props: {
         {state.tab === "tables" && (
           <section className="stm-tab-section" data-stm-section="tables" role="tabpanel">
             <TablesTab
+              semantic={props.runtime.semantic}
               tables={props.runtime.tables}
               fields={props.runtime.fields}
               records={props.runtime.records}
@@ -569,7 +574,9 @@ export function PanelShell(props: {
         {state.tab === "settings" && (
           <section className="stm-tab-section" data-stm-section="settings" role="tabpanel">
             <SettingsTab
+              records={props.runtime.records}
               settingsService={props.runtime.settingsService}
+              semantic={props.runtime.semantic}
               tables={props.runtime.tables}
               fields={props.runtime.fields}
               manager={props.runtime.manager}

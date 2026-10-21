@@ -61,14 +61,16 @@ export function decodeBackupFile(value: unknown): MemoryBackupFile {
   if (value.format !== BACKUP_FORMAT) {
     formatInvalid("不是本插件的备份文件");
   }
-  if (value.version !== BACKUP_VERSION) {
+  if (value.version !== 1 && value.version !== BACKUP_VERSION) {
     const versionText = typeof value.version === "number" ? `文件 v${String(value.version)}，` : "";
     throw new DomainError({
       type: "memory_backup_version_unsupported",
       param: { version: value.version },
-      humanMsg: `备份文件版本不支持（${versionText}当前仅支持 v${BACKUP_VERSION}）`,
+      humanMsg: `备份文件版本不支持（${versionText}当前支持 v1–v${BACKUP_VERSION}）`,
     });
   }
+  const legacy = value.version === 1;
+  value = { ...value, version: BACKUP_VERSION };
   if (!Value.Check(memoryBackupFileSchema, value)) {
     const details = [...Value.Errors(memoryBackupFileSchema, value)]
       .slice(0, 5)
@@ -78,7 +80,18 @@ export function decodeBackupFile(value: unknown): MemoryBackupFile {
   }
   validateBackupData((value as unknown as MemoryBackupFile).data);
   const file = value as unknown as MemoryBackupFile;
-  return { ...file, data: normalizeBackupData(file.data) };
+  const data = normalizeBackupData(file.data);
+  return {
+    ...file,
+    data: legacy
+      ? {
+          spaces: data.spaces.map((unit) => ({
+            ...unit,
+            semanticViewNames: unit.semanticViewNames ?? [],
+          })),
+        }
+      : data,
+  };
 }
 
 /**

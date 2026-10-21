@@ -274,13 +274,13 @@ describe("备份文件信封校验", () => {
   it("未知版本报「文件版本不支持」并携带版本号", () => {
     const error = decodeError({
       format: BACKUP_FORMAT,
-      version: 2,
+      version: 99,
       exportedAt: "2026-08-05T10:00:00.000Z",
       appVersion: "x",
       data: { spaces: [] },
     });
     expect(error.type).toBe("memory_backup_version_unsupported");
-    expect(error.param).toEqual({ version: 2 });
+    expect(error.param).toEqual({ version: 99 });
     expect(error.humanMsg).toContain("文件版本不支持");
   });
 
@@ -475,4 +475,46 @@ it("空间通用填写规则随备份往返，缺省规则的旧文件仍可读�
     decodeBackupFile(createBackupFile(original, "0.1.4", "2026-10-20T00:00:00.000Z")).data
       .spaces[0]!.space.prompt,
   ).toBeUndefined();
+});
+
+it("v2备份保留语义配置与聊天列表，v1导入列表为空", () => {
+  const source = sampleSnapshot();
+  const first = source.spaces[0]!;
+  const unit: MemorySpaceBackup = {
+    ...first,
+    semanticViewNames: ["人物回忆"],
+    tables: first.tables.map((table) => ({
+      ...table,
+      semanticIndex: {
+        enabled: true,
+        mode: "custom",
+        includeTitle: true,
+        contextFieldIds: ["field-1"],
+        groups: [{ name: "标签", fieldIds: ["field-2"], split: "whole" }],
+      },
+    })),
+    chatScopeMacros: [
+      {
+        name: "人物回忆",
+        tableKey: "characters",
+        condition: null,
+        limit: 5,
+        projection: [],
+        selection: "semantic",
+        semantic: {
+          querySource: "fixed",
+          fixedText: "调查员",
+          recentMessages: 5,
+          minimumScore: null,
+          characterBudget: 2000,
+        },
+      },
+    ],
+  };
+  const file = createBackupFile({ spaces: [unit] }, "test", "");
+  expect(parseBackupFile(serializeBackupFile(file)).data.spaces[0]).toEqual(unit);
+  const old = decodeBackupFile({ ...createBackupFile(source, "test", ""), version: 1 });
+  expect(old.version).toBe(BACKUP_VERSION);
+  expect(old.data.spaces[0]!.semanticViewNames).toEqual([]);
+  expect(old.data.spaces[0]!.tables[0]!.semanticIndex).toBeUndefined();
 });

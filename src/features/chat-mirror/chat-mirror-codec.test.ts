@@ -139,7 +139,7 @@ describe("createChatMirrorFile（组装信封）", () => {
   it("信封与 data 完整保留（含历史/证据）", () => {
     const file = createChatMirrorFile(sampleUnit(), "space-1", "2026-07-28T02:00:00.000Z", "0.1.0");
     expect(file.format).toBe("ste-memory-chat-mirror");
-    expect(file.version).toBe(1);
+    expect(file.version).toBe(2);
     expect(file.spaceId).toBe("space-1");
     expect(file.updatedAt).toBe("2026-07-28T02:00:00.000Z");
     expect(file.appVersion).toBe("0.1.0");
@@ -160,9 +160,10 @@ describe("createChatMirrorFile（组装信封）", () => {
     expect(file.data.evidence).toEqual(sampleUnit().evidence);
   });
 
-  it("镜像不带任务、楼层进度与对话级宏：恢复时不触碰本地对应内容（spec 6.3）", () => {
+  it("镜像保留对话级宏与启用列表，排除任务和楼层进度", () => {
     const withRuntimeRows: MemorySpaceBackup = {
       ...sampleUnit(),
+      semanticViewNames: ["未完成"],
       fillTasks: [],
       floorLedger: [{ floor: 0, status: "processed", updatedAt: "2026-07-28T02:00:00.000Z" }],
       chatScopeMacros: [
@@ -177,7 +178,8 @@ describe("createChatMirrorFile（组装信封）", () => {
     );
     expect("fillTasks" in file.data).toBe(false);
     expect("floorLedger" in file.data).toBe(false);
-    expect("chatScopeMacros" in file.data).toBe(false);
+    expect(file.data.chatScopeMacros).toEqual(withRuntimeRows.chatScopeMacros);
+    expect(file.data.semanticViewNames).toEqual(["未完成"]);
     expect(file.data.space).toEqual(withRuntimeRows.space);
   });
 });
@@ -190,7 +192,7 @@ describe("decodeChatMirrorFile（忽略语义：无法识别 → null，绝不�
 
   it("未知版本 → null（降级安全，调用方原样保留不覆盖）", () => {
     const file = sampleMirror() as unknown as Record<string, unknown>;
-    expect(decodeChatMirrorFile({ ...file, version: 2 })).toBeNull();
+    expect(decodeChatMirrorFile({ ...file, version: 99 })).toBeNull();
     expect(decodeChatMirrorFile({ ...file, version: CHAT_MIRROR_VERSION + 1 })).toBeNull();
   });
 
@@ -230,6 +232,12 @@ describe("decodeChatMirrorFile（忽略语义：无法识别 → null，绝不�
 
   it("格式常量导出正确", () => {
     expect(CHAT_MIRROR_FORMAT).toBe("ste-memory-chat-mirror");
-    expect(CHAT_MIRROR_VERSION).toBe(1);
+    expect(CHAT_MIRROR_VERSION).toBe(2);
   });
+});
+
+it("旧镜像升级为v2且聊天语义启用列表默认为空", () => {
+  const decoded = decodeChatMirrorFile({ ...sampleMirror(), version: 1 });
+  expect(decoded!.version).toBe(CHAT_MIRROR_VERSION);
+  expect(decoded!.data.semanticViewNames).toEqual([]);
 });

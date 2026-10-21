@@ -259,6 +259,7 @@ describe("预设实例化（spec 4.2 / 10.2）", () => {
       ),
       {
         ...tables[0]!,
+        semanticIndex: undefined,
         id: "custom-table" as MemoryTableId,
         key: "clues" as MemoryTable["key"],
         name: "线索",
@@ -320,4 +321,51 @@ describe("预设实例化（spec 4.2 / 10.2）", () => {
     const restoredCharacters = restored.tables.find((table) => table.key === "characters")!;
     expect(restoredOwner.referenceTableId).toBe(restoredCharacters.id);
   });
+});
+
+it("片段配置随预设捕获转为 Key，实例化后只包含新空间字段 ID", async () => {
+  const structure = instantiateTablePreset(SYSTEM_TABLE_PRESET, SPACE, idFactory("old-"), "");
+  const captured = await captureSpaceStructure(
+    {
+      listTables: async () => structure.tables,
+      listFields: async (_space, tableId) =>
+        structure.fields.filter((field) => field.tableId === tableId),
+    },
+    SPACE,
+  );
+  expect(captured.tables[0]!.semanticIndex!.groups.length).toBeGreaterThan(0);
+  const next = instantiateTablePreset(captured, SPACE, idFactory("new-"), "");
+  for (const table of next.tables) {
+    const config = table.semanticIndex!;
+    const ids = [...config.contextFieldIds, ...config.groups.flatMap((group) => group.fieldIds)];
+    expect(ids.every((id) => id.startsWith("new-"))).toBe(true);
+    expect(
+      ids.every((id) => next.fields.some((field) => field.tableId === table.id && field.id === id)),
+    ).toBe(true);
+  }
+});
+
+it("预设片段配置引用不存在字段时拒绝实例化", () => {
+  const table = SYSTEM_TABLE_PRESET.tables[0]!;
+  expect(() =>
+    instantiateTablePreset(
+      {
+        tables: [
+          {
+            ...table,
+            semanticIndex: {
+              enabled: true,
+              mode: "custom",
+              includeTitle: true,
+              contextFieldKeys: ["missing"],
+              groups: [],
+            },
+          },
+        ],
+      },
+      SPACE,
+      idFactory(),
+      "",
+    ),
+  ).toThrow("不存在的字段");
 });

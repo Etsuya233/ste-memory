@@ -86,6 +86,7 @@ export interface MemoryMacroRegistrationPort {
 }
 
 export interface MemoryMacroServicePorts {
+  readonly readSemanticSnapshot?: (name: string) => string;
   /** 当前活动记忆空间（宿主 = ChatSpaceManager 状态）；undefined = 无活动空间 */
   getSpaceId(): MemorySpaceId | undefined;
   readonly data: MemoryMacroDataPorts;
@@ -172,11 +173,20 @@ export class MemoryMacroService {
 
   /** 当前全局视图快照（视图名 → 文本；调试/验收可读） */
   getViewSnapshot(viewName: string): string | undefined {
+    if (
+      this.#ports.readSettings().memoryViews.find((view) => view.name === viewName)?.selection ===
+      "semantic"
+    )
+      return this.#ports.readSemanticSnapshot?.(viewName) ?? "";
     return this.#viewSnapshots.get(viewName);
   }
 
   /** 当前聊天 Scope 宏快照（宏名 → 文本；调试/验收可读） */
   getChatScopeSnapshot(name: string): string | undefined {
+    if (
+      this.#ports.readChatScopeMacros().find((view) => view.name === name)?.selection === "semantic"
+    )
+      return this.#ports.readSemanticSnapshot?.(name) ?? "";
     return this.#chatScopeSnapshots.get(name);
   }
 
@@ -294,6 +304,10 @@ export class MemoryMacroService {
       return "";
     }
     // 1. 对话级宏（当前对话，最高优先级）
+    const definition =
+      this.#ports.readChatScopeMacros().find((view) => view.name === name) ??
+      this.#ports.readSettings().memoryViews.find((view) => view.name === name);
+    if (definition?.selection === "semantic") return this.#ports.readSemanticSnapshot?.(name) ?? "";
     const chatSnapshot = this.#chatScopeSnapshots.get(name);
     if (chatSnapshot !== undefined) return chatSnapshot;
     // 2. 全局视图
@@ -357,6 +371,7 @@ export class MemoryMacroService {
     // 全局视图快照（{{前缀::视图名}}）
     const viewSnapshots = new Map<string, string>();
     for (const view of settings.memoryViews) {
+      if (view.selection === "semantic") continue;
       try {
         const plan = planMemoryViewQuery(view, digest);
         if (plan === undefined) {
@@ -404,6 +419,7 @@ export class MemoryMacroService {
     // 与全局视图同一翻译 → 查询 → 渲染管线；配置错误 = 空串（覆盖优先，不回落）
     const chatScopeSnapshots = new Map<string, string>();
     for (const macro of this.#ports.readChatScopeMacros()) {
+      if (macro.selection === "semantic") continue;
       const previous = this.#chatScopeSnapshots.get(macro.name);
       try {
         const plan = planMemoryViewQuery(macro, digest);

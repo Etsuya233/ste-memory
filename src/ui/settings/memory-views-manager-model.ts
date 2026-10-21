@@ -10,9 +10,13 @@ import {
   MEMORY_VIEW_LIMIT_MAX,
   validateMemoryViewName,
   type MemoryView,
+  type SemanticViewOptions,
 } from "../../features/macros/memory-views.ts";
 
 export interface MemoryViewDraft {
+  readonly enableForChat?: boolean;
+  readonly selection?: "recent" | "semantic";
+  readonly semantic?: SemanticViewOptions;
   readonly name: string;
   /** 表 Key；"" = 未选 */
   readonly tableKey: string;
@@ -39,6 +43,9 @@ export function emptyMemoryViewDraft(): MemoryViewDraft {
 
 export function memoryViewDraftFromView(view: MemoryView): MemoryViewDraft {
   return {
+    ...(view.selection === "semantic"
+      ? { selection: view.selection, semantic: view.semantic }
+      : {}),
     name: view.name,
     tableKey: view.tableKey,
     conditionFieldKey: view.condition?.fieldKey ?? "",
@@ -75,12 +82,35 @@ export function validateMemoryViewDraft(
       return `条数上限需为 1..${MEMORY_VIEW_LIMIT_MAX} 的整数（留空 = 最多 ${MEMORY_VIEW_LIMIT_MAX} 条）`;
     }
   }
+  if (draft.selection === "semantic") {
+    const options = draft.semantic;
+    if (!options) return "请配置语义选取参数";
+    if (options.querySource === "fixed" && !options.fixedText.trim()) return "请输入固定检索文本";
+    if (
+      !Number.isInteger(options.recentMessages) ||
+      options.recentMessages < 1 ||
+      options.recentMessages > 100
+    )
+      return "最近消息数需为 1..100 的整数";
+    if (!Number.isInteger(options.characterBudget) || options.characterBudget < 1)
+      return "视图字符预算需为正整数";
+    if (
+      options.minimumScore !== null &&
+      (!Number.isFinite(options.minimumScore) ||
+        options.minimumScore < -1 ||
+        options.minimumScore > 1)
+    )
+      return "最低相似度需为 -1..1 的数值";
+  }
   return undefined;
 }
 
 /** 草稿 → 视图（校验通过后调用；条数空 = null，条件空 = null） */
 export function memoryViewFromDraft(draft: MemoryViewDraft): MemoryView {
   return {
+    ...(draft.selection === "semantic"
+      ? { selection: draft.selection, semantic: draft.semantic }
+      : {}),
     name: draft.name,
     tableKey: draft.tableKey,
     condition:
@@ -132,6 +162,7 @@ export function viewConfigErrors(
 /** 折叠行摘要（筛选/条数/投影一行展示） */
 export function viewSummaryText(view: MemoryView): string {
   const parts: string[] = [];
+  if (view.selection === "semantic") parts.push("语义相关度");
   parts.push(
     view.condition
       ? `筛选 ${view.condition.fieldKey} ∈ ${view.condition.values.join("、")}`

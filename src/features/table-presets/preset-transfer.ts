@@ -4,6 +4,7 @@ import { type MemorySpaceId, type MemoryTableId, type MemoryFieldId } from "../m
 import { instantiateTablePreset } from "./preset-instantiation.ts";
 import {
   listTablePresets,
+  tablePresetSemanticIndexSchema,
   type ResolvedTablePreset,
   type TablePresetSettings,
   type TablePresetStructure,
@@ -11,7 +12,7 @@ import {
 import { saveUserTablePreset } from "./table-preset-library.ts";
 
 export const TABLE_PRESET_FORMAT = "ste-memory-table-preset";
-export const TABLE_PRESET_VERSION = 1;
+export const TABLE_PRESET_VERSION = 2;
 
 const nullableText = Type.Union([Type.String(), Type.Null()]);
 const displayStrategySchema = Type.Union([
@@ -68,6 +69,7 @@ const presetSchema = Type.Object(
           prompt: Type.String(),
           enabled: Type.Boolean(),
           displayStrategy: displayStrategySchema,
+          semanticIndex: Type.Optional(tablePresetSemanticIndexSchema),
           fields: Type.Array(fieldSchema),
         },
         { additionalProperties: false },
@@ -125,9 +127,10 @@ export function parseTablePresetExport(text: string): ImportedTablePreset {
   ) {
     throw new Error("这不是表格预设文件，请选择导出的表格预设 JSON");
   }
-  if (!("version" in raw) || raw.version !== TABLE_PRESET_VERSION) {
-    throw new Error(`表格预设文件版本不支持，当前支持 v${TABLE_PRESET_VERSION}`);
+  if (!("version" in raw) || (raw.version !== 1 && raw.version !== TABLE_PRESET_VERSION)) {
+    throw new Error(`表格预设文件版本不支持，当前支持 v1–v${TABLE_PRESET_VERSION}`);
   }
+  raw = { ...raw, version: TABLE_PRESET_VERSION };
   if (!Value.Check(fileSchema, raw)) {
     const issue = [...Value.Errors(fileSchema, raw)][0]!;
     throw new Error(`表格预设结构无效（${issue.instancePath}）：${issue.message}`);

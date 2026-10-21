@@ -414,3 +414,12 @@
     transition: none;
   }
 }
+
+.stm-semantic-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--stm-ink);
+  font-family: var(--stm-font-mono);
+  max-height: 24em;
+  overflow: auto;
+}

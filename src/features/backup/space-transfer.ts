@@ -29,11 +29,16 @@ export function buildSpaceExportUnit(
   spaceId: MemorySpaceId,
   includeHistory: boolean,
   chatScopeMacros: readonly MemoryView[] = [],
+  semanticViewNames: readonly string[] = [],
 ): MemorySpaceBackup | null {
   const unit = snapshot.spaces.find((item) => item.space.id === spaceId);
   if (!unit) return null;
   const trimmed = includeHistory ? unit : { ...unit, history: [] };
-  return { ...trimmed, chatScopeMacros: [...chatScopeMacros] };
+  return {
+    ...trimmed,
+    chatScopeMacros: [...chatScopeMacros],
+    semanticViewNames: [...semanticViewNames],
+  };
 }
 
 /**

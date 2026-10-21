@@ -21,6 +21,7 @@ describe("mergeChatScopeMacros（聊天 Scope 宏合并）", () => {
     expect(mergeChatScopeMacros("oops")).toEqual([]);
     expect(mergeChatScopeMacros({})).toEqual([]);
     expect(mergeChatScopeMacros({ version: 2, macros: [] })).toEqual([]);
+    expect(() => mergeChatScopeMacros({ version: 3, macros: [] })).toThrow("版本");
   });
 
   it("合法数据原样合并", () => {

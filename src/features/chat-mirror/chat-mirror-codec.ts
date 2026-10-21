@@ -24,8 +24,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** 组装对话文件镜像（unit 即 data，无深拷贝；includeHistory=false 裁剪 history）。
- *  镜像只承载记忆内容六要素：填表任务、楼层进度与对话级宏跟随对话文件本身的
- *  既有键存放，镜像不带（镜像恢复因此不触碰本地任务/进度/宏，保持既有行为）。 */
+ *  镜像携带记忆内容与当前聊天的视图配置；填表任务、楼层进度保持各自的持久化路径。 */
 export function createChatMirrorFile(
   unit: MemorySpaceBackup,
   spaceId: string,
@@ -44,7 +43,7 @@ export function createChatMirrorFile(
   };
 }
 
-/** 镜像内容 = 记忆内容六要素（结构 / 记录 / 修订历史 / 证据）；其余键不带走。 */
+/** 镜像保存记忆内容与聊天视图配置，排除任务和楼层进度。 */
 function mirrorContent(unit: MemorySpaceBackup): MemorySpaceBackup {
   return {
     space: unit.space,
@@ -53,6 +52,8 @@ function mirrorContent(unit: MemorySpaceBackup): MemorySpaceBackup {
     records: unit.records,
     history: unit.history,
     evidence: unit.evidence,
+    ...(unit.chatScopeMacros === undefined ? {} : { chatScopeMacros: unit.chatScopeMacros }),
+    ...(unit.semanticViewNames === undefined ? {} : { semanticViewNames: unit.semanticViewNames }),
   };
 }
 
@@ -64,7 +65,9 @@ function mirrorContent(unit: MemorySpaceBackup): MemorySpaceBackup {
 export function decodeChatMirrorFile(value: unknown): ChatMirrorFile | null {
   if (!isRecord(value)) return null;
   if (value.format !== CHAT_MIRROR_FORMAT) return null;
-  if (value.version !== CHAT_MIRROR_VERSION) return null;
+  if (value.version !== 1 && value.version !== CHAT_MIRROR_VERSION) return null;
+  const legacy = value.version === 1;
+  value = { ...value, version: CHAT_MIRROR_VERSION };
   if (!Value.Check(chatMirrorFileSchema, value)) return null;
   const file = value as unknown as ChatMirrorFile;
   if (file.spaceId !== file.data.space.id) return null;
@@ -75,5 +78,8 @@ export function decodeChatMirrorFile(value: unknown): ChatMirrorFile | null {
   }
   // 旧版镜像（表格预设之前）缺初始化来源与表格顺序键：恢复前归一化为当前形状
   const data = normalizeBackupData({ spaces: [file.data] }).spaces[0]!;
-  return file.data === data ? file : { ...file, data };
+  return {
+    ...file,
+    data: legacy ? { ...data, semanticViewNames: data.semanticViewNames ?? [] } : data,
+  };
 }

@@ -55,6 +55,7 @@ export function remapMemoryTableDisplayStrategy(
 }
 
 export interface MemoryTable {
+  readonly semanticIndex?: SemanticIndexConfig;
   readonly id: MemoryTableId;
   readonly memorySpaceId: MemorySpaceId;
   readonly key: MemoryTableKey;
@@ -67,6 +68,18 @@ export interface MemoryTable {
   readonly displayStrategy: MemoryTableDisplayStrategy | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+}
+
+export interface SemanticIndexConfig {
+  readonly enabled: boolean;
+  readonly mode: "auto" | "preset" | "custom";
+  readonly includeTitle: boolean;
+  readonly contextFieldIds: readonly string[];
+  readonly groups: readonly {
+    readonly name: string;
+    readonly fieldIds: readonly string[];
+    readonly split: "whole" | "paragraph";
+  }[];
 }
 
 export function memoryTableKey(value: string): MemoryTableKey {

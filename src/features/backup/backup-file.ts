@@ -27,7 +27,7 @@ import type { MemoryView } from "../macros/memory-views.ts";
  */
 
 export const BACKUP_FORMAT = "ste-memory-backup" as const;
-export const BACKUP_VERSION = 1 as const;
+export const BACKUP_VERSION = 2 as const;
 
 /** 备份文件信封：format/version 固定，data 为全库快照。 */
 export interface MemoryBackupFile {
@@ -64,6 +64,7 @@ export interface MemorySpaceBackup {
   readonly floorLedger?: readonly MemorySpaceBackupLedgerEntry[];
   /** 该对话的对话级宏快照（缺省 = 不涉及；随对话文件走，导出单空间时写入） */
   readonly chatScopeMacros?: readonly MemoryView[];
+  readonly semanticViewNames?: readonly string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -102,6 +103,21 @@ const memoryTableSchema = Type.Object({
   enabled: Type.Boolean(),
   /** 空间内显式顺序；旧备份文件没有该键，解码时按数组顺序补齐 */
   position: Type.Optional(Type.Number()),
+  semanticIndex: Type.Optional(
+    Type.Object({
+      enabled: Type.Boolean(),
+      mode: Type.Enum(["auto", "preset", "custom"]),
+      includeTitle: Type.Boolean(),
+      contextFieldIds: Type.Array(Type.String()),
+      groups: Type.Array(
+        Type.Object({
+          name: Type.String(),
+          fieldIds: Type.Array(Type.String()),
+          split: Type.Enum(["whole", "paragraph"]),
+        }),
+      ),
+    }),
+  ),
   displayStrategy: Type.Union([
     Type.Object({ type: Type.Literal("field"), fieldId: Type.String() }),
     Type.Object({ type: Type.Literal("template"), template: Type.String() }),
@@ -257,6 +273,16 @@ const memoryViewSchema = Type.Object({
   ]),
   limit: Type.Union([Type.Number(), Type.Null()]),
   projection: Type.Array(Type.String()),
+  selection: Type.Optional(Type.Enum(["recent", "semantic"])),
+  semantic: Type.Optional(
+    Type.Object({
+      querySource: Type.Enum(["recent", "fixed"]),
+      recentMessages: Type.Integer({ minimum: 1 }),
+      fixedText: Type.String(),
+      minimumScore: Type.Union([Type.Number({ minimum: -1, maximum: 1 }), Type.Null()]),
+      characterBudget: Type.Integer({ minimum: 1 }),
+    }),
+  ),
 });
 
 /** 单个记忆空间的序列化单元 schema（备份文件 data.spaces 元素；云同步文件 data 复用） */
@@ -271,6 +297,7 @@ export const memorySpaceBackupSchema = Type.Object({
   fillTasks: Type.Optional(Type.Array(memorySpaceFillTaskSchema)),
   floorLedger: Type.Optional(Type.Array(memorySpaceLedgerEntrySchema)),
   chatScopeMacros: Type.Optional(Type.Array(memoryViewSchema)),
+  semanticViewNames: Type.Optional(Type.Array(Type.String())),
 });
 
 export const memoryBackupDataSchema = Type.Object({

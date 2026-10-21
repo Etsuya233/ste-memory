@@ -221,7 +221,7 @@ describe("StChatAdapter.chatScopeMacroStore（聊天 Scope 宏读写）", () => 
     adapter.chatScopeMacroStore.write(macros);
 
     expect(context.chatMetadata[CHAT_METADATA_CHAT_SCOPE_MACROS_KEY]).toEqual({
-      version: 1,
+      version: 2,
       macros,
     });
     expect(adapter.chatScopeMacroStore.read()).toEqual(macros);

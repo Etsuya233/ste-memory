@@ -11,7 +11,7 @@ import { mergeMemoryViews } from "./memory-views.ts";
 
 /** 聊天 Scope 宏存储结构（chatMetadata.steMemoryChatMacros） */
 export interface ChatScopeMacroStore {
-  readonly version: 1;
+  readonly version: 2;
   readonly macros: readonly MemoryView[];
 }
 
@@ -21,7 +21,9 @@ export interface ChatScopeMacroStore {
  */
 export function mergeChatScopeMacros(raw: unknown): readonly MemoryView[] {
   if (!isRecord(raw)) return [];
-  if (raw.version !== 1) return [];
+  if (typeof raw.version === "number" && raw.version > 2)
+    throw new Error("聊天宏版本高于当前支持版本");
+  if (raw.version !== 1 && raw.version !== 2) return [];
   if (!Array.isArray(raw.macros)) return [];
   return mergeMemoryViews(raw.macros);
 }

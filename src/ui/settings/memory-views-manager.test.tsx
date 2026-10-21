@@ -199,3 +199,33 @@ describe("MemoryViewEditor（编辑器表单冒烟）", () => {
     expect(html).toContain("视图名不能包含空白");
   });
 });
+
+it("语义视图编辑器保留固定查询和预算控件", () => {
+  const draft = memoryViewDraftFromView(
+    view({
+      selection: "semantic",
+      semantic: {
+        querySource: "fixed",
+        fixedText: "旧约定",
+        recentMessages: 6,
+        minimumScore: 0.2,
+        characterBudget: 1800,
+      },
+    }),
+  );
+  const html = renderToString(
+    <MemoryViewEditor
+      draft={draft}
+      tables={[table("plots", "伏笔")]}
+      fields={[]}
+      error={undefined}
+      onDraftChange={() => {}}
+      onSave={() => {}}
+      onCancel={() => {}}
+    />,
+  );
+  expect(html).toContain('data-stm-field="semantic-fixed-text"');
+  expect(html).toContain('data-stm-field="semantic-budget"');
+  expect(html).toContain('data-stm-field="semantic-min-score"');
+  expect(html).toContain("旧约定");
+});

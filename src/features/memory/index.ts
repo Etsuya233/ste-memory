@@ -128,6 +128,7 @@ export type {
   MemorySpaceId,
   MemorySpaceInitializationSource,
   MemoryTable,
+  SemanticIndexConfig,
   MemoryTableDisplayStrategy,
   MemoryTableId,
   MemoryTableKey,

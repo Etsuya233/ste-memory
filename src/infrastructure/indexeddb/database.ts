@@ -1,5 +1,9 @@
 import { Dexie, type Table } from "dexie";
 import type {
+  VectorRecord,
+  VectorIndex,
+} from "../../features/semantic-retrieval/semantic-retrieval-service.ts";
+import type {
   MemoryEvidenceId,
   MemoryEvidenceReference,
   MemoryEvidenceSnapshot,
@@ -85,6 +89,8 @@ export const ST_MEMORY_DB_NAME = "ste-memory";
  *   身份字段 kind 一并清理（统一表格规则，不再区分系统表与自定义表）。
  */
 export class SteMemoryDatabase extends Dexie {
+  memoryVectorRecords!: Table<VectorRecord, [string, string, string]>;
+  memoryVectorIndexes!: Table<VectorIndex, [string, string]>;
   memorySpaces!: Table<MemorySpace, MemorySpaceId>;
   memoryTables!: Table<MemoryTable, MemoryTableId>;
   memoryFields!: Table<MemoryField, MemoryFieldId>;
@@ -96,6 +102,11 @@ export class SteMemoryDatabase extends Dexie {
 
   constructor(name: string = ST_MEMORY_DB_NAME) {
     super(name);
+    this.version(6).stores({
+      memoryVectorRecords:
+        "[memorySpaceId+tableId+recordId], [memorySpaceId+tableId], memorySpaceId",
+      memoryVectorIndexes: "[memorySpaceId+tableId], memorySpaceId",
+    });
     this.version(1).stores({
       memorySpaces: "id",
       memoryTables: "id, &[memorySpaceId+key], memorySpaceId",

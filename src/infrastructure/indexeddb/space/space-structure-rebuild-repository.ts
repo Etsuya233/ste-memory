@@ -2,6 +2,7 @@ import type {
   SpaceStructureRebuild,
   SpaceStructureRebuildInput,
 } from "../../../features/space-maintenance/space-structure-rebuild.ts";
+import { DexieSemanticVectorStore } from "../semantic-vector-store.ts";
 import type { SteMemoryDatabase } from "../database.ts";
 import type { DexieMemorySpaceRepository } from "../memory/memory-space-repository.ts";
 
@@ -24,7 +25,7 @@ export class DexieSpaceStructureRebuild implements SpaceStructureRebuild {
 
   async rebuild(input: SpaceStructureRebuildInput): Promise<boolean> {
     const memorySpaceId = input.memorySpaceId;
-    return this.#db.transaction(
+    const rebuilt = await this.#db.transaction(
       "rw",
       [
         this.#db.memorySpaces,
@@ -42,7 +43,7 @@ export class DexieSpaceStructureRebuild implements SpaceStructureRebuild {
         await this.#db.memoryFillTasks.where("memorySpaceId").equals(memorySpaceId).delete();
         await this.#db.floorFillLedger.where("memorySpaceId").equals(memorySpaceId).delete();
         // 表格删除级联字段/记录/历史；证据按空间删除
-        await this.#spaces.deleteAllTables(memorySpaceId);
+        await this.#spaces.deleteAllTablesInTransaction(memorySpaceId);
         if (input.tables.length > 0) await this.#db.memoryTables.bulkAdd([...input.tables]);
         if (input.fields.length > 0) await this.#db.memoryFields.bulkAdd([...input.fields]);
         await this.#db.memorySpaces.update(memorySpaceId, {
@@ -53,5 +54,13 @@ export class DexieSpaceStructureRebuild implements SpaceStructureRebuild {
         return true;
       },
     );
+    if (rebuilt) {
+      try {
+        await new DexieSemanticVectorStore(this.#db).clear(memorySpaceId);
+      } catch (cause) {
+        throw new Error("空间结构已重建，但语义索引清理失败，请清除索引后重新同步", { cause });
+      }
+    }
+    return rebuilt;
   }
 }

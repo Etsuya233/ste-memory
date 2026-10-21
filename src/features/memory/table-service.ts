@@ -20,6 +20,7 @@ export interface CreateMemoryTableInput {
 }
 
 export interface UpdateMemoryTableInput {
+  readonly semanticIndex?: MemoryTable["semanticIndex"];
   readonly key?: string;
   readonly name?: string;
   readonly description?: string;
@@ -105,6 +106,7 @@ export class MemoryTableService {
     }
     const updated: MemoryTable = {
       ...current,
+      semanticIndex: input.semanticIndex ?? current.semanticIndex,
       key,
       name: input.name === undefined ? current.name : memoryTableName(input.name),
       description: input.description ?? current.description,

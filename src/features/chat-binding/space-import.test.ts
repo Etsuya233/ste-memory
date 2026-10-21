@@ -123,3 +123,15 @@ describe("space-import（单空间导入编排，issue 26）", () => {
     expect(second.writeChatScopeMacros).not.toHaveBeenCalled();
   });
 });
+
+it.each(["A", "OTHER"])("导入空间%s时恢复当前聊天的语义启用列表", async (spaceId) => {
+  const writeSemanticViewNames = vi.fn();
+  const plan = planSpaceImport(
+    fileText(unit(spaceId, { semanticViewNames: ["人物回忆"] })),
+    activeStatus("A"),
+  );
+  if (plan.kind !== "ready") throw new Error("expect ready");
+  const h = deps({ writeSemanticViewNames });
+  await executeSpaceImport(plan, h.deps);
+  expect(writeSemanticViewNames).toHaveBeenCalledWith(["人物回忆"]);
+});

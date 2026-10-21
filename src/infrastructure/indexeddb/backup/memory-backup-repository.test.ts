@@ -30,9 +30,17 @@ function expectStrategiesPointIntoClonedFields(
   sourceUnit: MemoryBackupSnapshot["spaces"][number],
   clonedUnit: MemoryBackupSnapshot["spaces"][number],
 ): void {
-  const clonedFieldIds = new Set(clonedUnit.fields.map((field) => field.id));
-  const sourceFieldIds = new Set(sourceUnit.fields.map((field) => field.id));
+  const clonedFieldIds = new Set<string>(clonedUnit.fields.map((field) => field.id));
+  const sourceFieldIds = new Set<string>(sourceUnit.fields.map((field) => field.id));
   for (const table of clonedUnit.tables) {
+    if (table.semanticIndex) {
+      const semanticIds = [
+        ...table.semanticIndex.contextFieldIds,
+        ...table.semanticIndex.groups.flatMap((group) => group.fieldIds),
+      ];
+      expect(semanticIds.every((id) => clonedFieldIds.has(id))).toBe(true);
+      expect(semanticIds.some((id) => sourceFieldIds.has(id))).toBe(false);
+    }
     if (!table.displayStrategy) continue;
     const ids = memoryTableDisplayFieldIds(table.displayStrategy);
     // 策略字段必须重映射（克隆后旧字段 ID 已不存在）；残留旧 ID = 克隆 bug
@@ -65,6 +73,15 @@ async function seedDatabase(db: SteMemoryDatabase) {
   const fields = await services.fieldRepository.list(space.id, table.id);
   const name = fields.find((field) => field.name === "名称")!;
   const identity = fields.find((field) => field.name === "身份/定位")!;
+  await db.memoryTables.update(table.id, {
+    semanticIndex: {
+      enabled: true,
+      mode: "custom",
+      includeTitle: true,
+      contextFieldIds: [name.id],
+      groups: [{ name: "身份", fieldIds: [identity.id], split: "whole" }],
+    },
+  });
   const record = await services.records.create(space.id, table.id, {
     payload: { [name.id]: "林夏", [identity.id]: "调查员" },
     fieldEvidence: {

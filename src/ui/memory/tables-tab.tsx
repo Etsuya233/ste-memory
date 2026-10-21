@@ -25,6 +25,8 @@ import {
   displayStrategySummary,
   emptyDisplayStrategyDraft,
 } from "./display-strategy-model.ts";
+import type { SemanticRetrievalService } from "../../features/semantic-retrieval/semantic-retrieval-service.ts";
+import { SemanticTableEditor } from "./semantic-table-editor.tsx";
 import { DisplayStrategyEditor } from "./display-strategy-editor.tsx";
 import {
   emptyFieldDraft,
@@ -53,6 +55,7 @@ type FieldEditorState =
   | null;
 
 export function TablesTab(props: {
+  readonly semantic?: SemanticRetrievalService;
   readonly tables: Pick<MemoryTableService, "list" | "update" | "create" | "delete">;
   readonly fields: Pick<
     MemoryFieldService,
@@ -77,6 +80,7 @@ export function TablesTab(props: {
   // 首个表格只自动展开一次（跨空间不重复展开）
   const autoExpandedRef = useRef(false);
   // 编辑器状态：建表 / 编辑表 / 字段管理模式 / 字段编辑器
+  const [semanticTableId, setSemanticTableId] = useState<MemoryTableId | null>(null);
   const [creatingTable, setCreatingTable] = useState(false);
   const [editingTableId, setEditingTableId] = useState<MemoryTableId | null>(null);
   const [fieldEditMode, setFieldEditMode] = useState<ReadonlySet<MemoryTableId>>(new Set());
@@ -551,6 +555,20 @@ export function TablesTab(props: {
                 >
                   显示策略
                 </button>
+                {props.semantic ? (
+                  <button
+                    type="button"
+                    className="stm-table-action"
+                    data-action="edit-semantic-index"
+                    data-table-id={table.id}
+                    aria-pressed={semanticTableId === table.id}
+                    onClick={() =>
+                      setSemanticTableId(semanticTableId === table.id ? null : table.id)
+                    }
+                  >
+                    语义检索
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="stm-table-action stm-table-action--danger"
@@ -561,6 +579,27 @@ export function TablesTab(props: {
                   删除
                 </button>
               </div>
+              {semanticTableId === table.id && rawTable && props.semantic ? (
+                <SemanticTableEditor
+                  key={`${currentSpaceId}:${table.id}`}
+                  spaceId={currentSpaceId}
+                  table={rawTable}
+                  fields={tableFields}
+                  semantic={props.semantic}
+                  readRecords={async () => {
+                    const page = await props.records.list(currentSpaceId, table.id, {
+                      page: 1,
+                      pageSize: 100,
+                    });
+                    if (!page) throw new Error("表格已不存在");
+                    return page.records;
+                  }}
+                  onSave={async (config) => {
+                    await props.tables.update(currentSpaceId, table.id, { semanticIndex: config });
+                    bumpData();
+                  }}
+                />
+              ) : null}
               {editingTableId === table.id && rawTable && (
                 <TableEditorForm
                   title="编辑表格"

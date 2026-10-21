@@ -42,7 +42,28 @@ export async function captureSpaceStructure(
     tables: tables.map((table) => {
       const fields = fieldsByTableId.get(table.id) ?? [];
       const fieldKeyById = new Map<string, string>(fields.map((field) => [field.id, field.key]));
+      const semanticFieldKey = (id: string): string => {
+        const key = fieldKeyById.get(id);
+        if (!key)
+          throw new Error(`表「${table.key}」的片段配置引用了不存在的字段「${id}」，请先修正配置`);
+        return key;
+      };
       return {
+        ...(table.semanticIndex === undefined
+          ? {}
+          : {
+              semanticIndex: {
+                enabled: table.semanticIndex.enabled,
+                mode: table.semanticIndex.mode,
+                includeTitle: table.semanticIndex.includeTitle,
+                contextFieldKeys: table.semanticIndex.contextFieldIds.map(semanticFieldKey),
+                groups: table.semanticIndex.groups.map(({ name, fieldIds, split }) => ({
+                  name,
+                  split,
+                  fieldKeys: fieldIds.map(semanticFieldKey),
+                })),
+              },
+            }),
         key: table.key,
         name: table.name,
         description: table.description,

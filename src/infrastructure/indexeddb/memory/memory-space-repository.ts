@@ -1,3 +1,4 @@
+import { DexieSemanticVectorStore } from "../semantic-vector-store.ts";
 import { Dexie } from "dexie";
 import type { MemorySpace, MemorySpaceId, MemoryTableId } from "../../../features/memory/index.ts";
 import type { MemorySpaceRepository } from "../../../features/memory/index.ts";
@@ -19,7 +20,7 @@ export class DexieMemorySpaceRepository implements MemorySpaceRepository {
     // 与 SQLite 参照实现的 ON DELETE CASCADE 同语义：删空间连带删其表格、字段、
     // 记录、修订历史、字段证据、填表任务与楼层进度台账（ticket 13 新增两张表）。
     // 通用日志不在此列：ADR 0015 起日志存独立数据库，不随空间删除级联。
-    return this.#db.transaction(
+    const deleted = await this.#db.transaction(
       "rw",
       [
         this.#db.memorySpaces,
@@ -47,6 +48,14 @@ export class DexieMemorySpaceRepository implements MemorySpaceRepository {
         return true;
       },
     );
+    if (deleted) {
+      try {
+        await new DexieSemanticVectorStore(this.#db).clear(id);
+      } catch (cause) {
+        throw new Error("记忆空间已删除，但语义索引清理失败，请清除索引后重新同步", { cause });
+      }
+    }
+    return deleted;
   }
 
   async find(id: MemorySpaceId): Promise<MemorySpace | undefined> {
@@ -58,7 +67,7 @@ export class DexieMemorySpaceRepository implements MemorySpaceRepository {
    * （记录 / 历史 / 证据），表格定义与字段保留（与 SQLite 参照实现同语义）。
    */
   async clearRecords(id: MemorySpaceId): Promise<boolean> {
-    return this.#db.transaction(
+    const cleared = await this.#db.transaction(
       "rw",
       [
         this.#db.memorySpaces,
@@ -74,6 +83,14 @@ export class DexieMemorySpaceRepository implements MemorySpaceRepository {
         return true;
       },
     );
+    if (cleared) {
+      try {
+        await new DexieSemanticVectorStore(this.#db).clear(id);
+      } catch (cause) {
+        throw new Error("空间记录已清除，但语义索引清理失败，请清除索引后重新同步", { cause });
+      }
+    }
+    return cleared;
   }
 
   /**
@@ -81,7 +98,7 @@ export class DexieMemorySpaceRepository implements MemorySpaceRepository {
    * 一并删除），证据按空间删除；空间实体本身保留（与 SQLite 参照实现同语义）。
    */
   async deleteAllTables(id: MemorySpaceId): Promise<boolean> {
-    return this.#db.transaction(
+    const deleted = await this.#db.transaction(
       "rw",
       [
         this.#db.memorySpaces,
@@ -92,18 +109,31 @@ export class DexieMemorySpaceRepository implements MemorySpaceRepository {
         this.#db.memoryEvidence,
       ],
       async () => {
-        if (!(await this.#db.memorySpaces.get(id))) return false;
-        const tables = await this.#db.memoryTables.where("memorySpaceId").equals(id).toArray();
-        for (const table of tables) {
-          await this.#deleteTableData(id, table.id);
-        }
-        // 孤儿历史兜底（与 delete 同语义）：历史行可能因更早的部分删除而无归属表
-        await this.#db.memoryRecordHistory.where("memorySpaceId").equals(id).delete();
-        await this.#db.memoryEvidence.where("memorySpaceId").equals(id).delete();
-        await this.#db.memoryTables.where("memorySpaceId").equals(id).delete();
-        return true;
+        return this.deleteAllTablesInTransaction(id);
       },
     );
+    if (deleted) {
+      try {
+        await new DexieSemanticVectorStore(this.#db).clear(id);
+      } catch (cause) {
+        throw new Error("空间表格已删除，但语义索引清理失败，请清除索引后重新同步", { cause });
+      }
+    }
+    return deleted;
+  }
+
+  /** 复用调用方已建立的记忆事务；派生索引由最外层提交者清理。 */
+  async deleteAllTablesInTransaction(id: MemorySpaceId): Promise<boolean> {
+    if (!(await this.#db.memorySpaces.get(id))) return false;
+    const tables = await this.#db.memoryTables.where("memorySpaceId").equals(id).toArray();
+    for (const table of tables) {
+      await this.#deleteTableData(id, table.id);
+    }
+    // 孤儿历史兜底（与 delete 同语义）：历史行可能因更早的部分删除而无归属表
+    await this.#db.memoryRecordHistory.where("memorySpaceId").equals(id).delete();
+    await this.#db.memoryEvidence.where("memorySpaceId").equals(id).delete();
+    await this.#db.memoryTables.where("memorySpaceId").equals(id).delete();
+    return true;
   }
 
   /** 删除一张表的字段/记录/历史（空间级联删除与重置空间共用，与 SQLite 参照实现同语义）。 */

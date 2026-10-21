@@ -96,7 +96,7 @@ function record(
   };
 }
 
-function queryService() {
+function queryService(inputRecords?: readonly MemoryRecord[]) {
   const fields = [
     field(nameId, "short_text"),
     field(ageId, "integer"),
@@ -105,7 +105,7 @@ function queryService() {
     { ...field(statusId, "single_select"), options: ["正常", "受伤", "死亡"] },
     field(tagsId, "short_text_list"),
   ];
-  const records = [
+  const records = inputRecords ?? [
     record("record-c", "顾川", 27, true, "正常", ["剑"]),
     record("record-b", "周遥", 30, false, "受伤", ["琴"]),
     record("record-a", "林夏", 27, true, "受伤", ["剑", "琴"]),
@@ -152,7 +152,7 @@ function queryService() {
       return records.find((candidate) => candidate.id === id);
     },
     async list() {
-      return records;
+      return [...records];
     },
     async commit() {
       return false;
@@ -165,6 +165,19 @@ function queryService() {
 }
 
 describe("MemoryRecordQueryService", () => {
+  it("filters all semantic candidates in one repository read beyond the paging limit", async () => {
+    const rows = Array.from({ length: 220 }, (_, i) =>
+      record(`record-${i}`, `Name ${i}`, i, true, i % 2 === 0 ? "正常" : "受伤", []),
+    );
+    const service = queryService(rows);
+    const query = {
+      tableId,
+      conditions: [{ fieldId: statusId, operator: "in" as const, value: ["正常"] }],
+      paging: { page: 1, pageSize: 100 },
+    };
+    expect((await service.query(spaceId, query)).records).toHaveLength(100);
+    expect(await service.candidates(spaceId, query)).toHaveLength(110);
+  });
   it("combines typed conditions, projects fields, and stabilizes field sorting by record ID", async () => {
     const result = await queryService().query(spaceId, {
       tableId,

@@ -275,7 +275,7 @@ describe("ChatMetadataMirrorSync 写回（本地 → 对话文件）", () => {
     expect(h.writeCalls).toHaveLength(1);
     const file = h.writeCalls[0]!;
     expect(file.format).toBe("ste-memory-chat-mirror");
-    expect(file.version).toBe(1);
+    expect(file.version).toBe(2);
     expect(file.spaceId).toBe("space-1");
     expect(file.updatedAt).toBe("2026-08-10T01:00:00.000Z");
     expect(file.appVersion).toBe("0.1.0");
@@ -564,4 +564,30 @@ describe("状态订阅", () => {
     await settle(h);
     expect(listener.mock.calls.length).toBe(callsAfterWrite);
   });
+});
+
+it("聊天启用列表变化可在相同空间指纹下更新镜像，并随缺失空间恢复", async () => {
+  vi.useFakeTimers();
+  let names: readonly string[] = ["人物回忆"];
+  const store = {
+    read: () => names,
+    write: (next: readonly string[]) => {
+      names = next;
+    },
+  };
+  const h = createHarness({ semanticViewStore: store });
+  seedBinding(h, "space-1");
+  h.backup.snapshot = { spaces: [unit("space-1")] };
+  h.changes.fingerprints.set("space-1", fingerprint(BASE_TIME));
+  await h.sync.start();
+  await settle(h);
+  expect(h.writeCalls.at(-1)!.data.semanticViewNames).toEqual(["人物回忆"]);
+  names = ["旧约定"];
+  await h.sync.kick();
+  await settle(h);
+  expect(h.writeCalls.at(-1)!.data.semanticViewNames).toEqual(["旧约定"]);
+  names = [];
+  expect(await h.sync.restoreFromMirror(binding("space-1"))).toBe(true);
+  expect(names).toEqual(["旧约定"]);
+  h.sync.stop();
 });

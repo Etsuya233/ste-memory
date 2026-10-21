@@ -22,6 +22,30 @@ export const SYSTEM_TABLE_PRESET: ResolvedTablePreset = {
     description: template.description,
     prompt: template.prompt,
     enabled: true,
+    semanticIndex: {
+      enabled: false,
+      mode: "preset",
+      includeTitle: true,
+      contextFieldKeys: template.fields
+        .filter((field) =>
+          ["single_reference", "multi_reference", "date", "datetime"].includes(field.type),
+        )
+        .map((field) => field.key),
+      groups: template.fields
+        .filter(
+          (field) =>
+            !["single_reference", "multi_reference", "date", "datetime"].includes(field.type) &&
+            !(
+              template.displayStrategy?.type === "field" &&
+              template.displayStrategy.fieldKey === field.key
+            ),
+        )
+        .map((field) => ({
+          name: field.name,
+          fieldKeys: [field.key],
+          split: field.type === "long_text" ? "paragraph" : "whole",
+        })),
+    },
     displayStrategy: template.displayStrategy,
     fields: template.fields.map((field) => ({
       key: field.key,

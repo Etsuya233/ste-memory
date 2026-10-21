@@ -23,6 +23,7 @@ export {
   remapMemoryTableDisplayStrategy,
 } from "./memory-table.ts";
 export type {
+  SemanticIndexConfig,
   DerivedDisplayTemplate,
   MemoryTable,
   MemoryTableDisplayStrategy,

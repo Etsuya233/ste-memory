@@ -121,3 +121,5 @@ pnpm build
 - 表格预设：[`docs/table-presets.md`](./docs/table-presets.md)
 - 系统自带预设的默认表结构：[`docs/system-memory-tables.md`](./docs/system-memory-tables.md)
 - 本轮架构收敛：[`docs/refactor-plan.md`](./docs/refactor-plan.md)、[`docs/refactor-progress.md`](./docs/refactor-progress.md)
+
+语义检索按表维护本地派生向量索引，表级片段配置随空间、表格预设、克隆与备份保留；语义视图由当前聊天的启用列表控制。备份、对话镜像与表格预设文件导出使用 v2 并兼容 v1，向量缓存不进入备份。配置与恢复规则见[记忆视图](./docs/memory-views.md)和[表格预设](./docs/table-presets.md)。
