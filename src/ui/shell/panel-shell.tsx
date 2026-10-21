@@ -33,6 +33,7 @@ import type { SpaceMaintenanceService } from "../../features/space-maintenance/s
 import type { TablePresetApplyService } from "../../features/table-presets/table-preset-apply-service.ts";
 import { QueryChatStore } from "../../features/query-chat/query-chat-state.ts";
 import { PANEL_TAB_LABELS, PANEL_TABS, type PanelModel, type PanelTab } from "./panel-model.ts";
+import { PanelBar } from "./panel-bar.tsx";
 import { buildSpaceInfo } from "./space-info.ts";
 import { RecordsTab, type LeaveGuard } from "../memory/record-view.tsx";
 import { TablesTab } from "../memory/tables-tab.tsx";
@@ -285,6 +286,11 @@ export function PanelShell(props: {
   const info = buildSpaceInfo(status, settings);
   // 数据版本：导入备份等整库变更后自增，驱动表格列表等依赖数据的区块重取
   const [dataVersion, setDataVersion] = useState(0);
+  // 表格页手机详情打开时隐藏一级顶栏，让表格自己的详情顶栏接管
+  const [tableDetailOpen, setTableDetailOpen] = useState(false);
+  useEffect(() => {
+    if (state.tab !== "tables") setTableDetailOpen(false);
+  }, [state.tab]);
 
   // ---- 分支检测弹窗 ----
   const branchHandledRef = useRef(false);
@@ -554,6 +560,7 @@ export function PanelShell(props: {
     "stm-panel",
     state.open ? "stm-panel--open" : "",
     state.navOpen ? "stm-panel--nav-open" : "",
+    state.tab === "tables" && tableDetailOpen ? "stm-panel--table-detail" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -561,41 +568,49 @@ export function PanelShell(props: {
   return (
     <aside id="stm-panel" ref={panelRef} className={panelClassName} aria-hidden={!state.open}>
       {/* 顶栏：☰ 打开导航 + 当前区名 + 状态点 + 收起；整栏是桌面拖拽手柄 */}
-      <header className="stm-panel-header" data-action="drag-panel" onPointerDown={beginHeaderDrag}>
-        <button
-          type="button"
-          ref={menuButtonRef}
-          className="stm-header-nav"
-          data-action="open-nav"
-          aria-label="打开导航"
-          aria-expanded={state.navOpen}
-          aria-controls="stm-drawer"
-          onClick={() => props.model.toggleNav()}
-        >
-          <i className="fa-solid fa-bars" aria-hidden="true"></i>
-        </button>
-        <div className="stm-header-title">{PANEL_TAB_LABELS[state.tab]}</div>
-        <span
-          className="stm-header-dot"
-          data-tone={info.tone}
-          role="img"
-          title={info.detail || info.title}
-          aria-label={info.detail || info.title}
-        ></span>
-        <button
-          type="button"
-          className="stm-panel-close"
-          data-action="close-panel"
-          aria-label="收起面板"
-          onClick={() => {
-            if (!confirmLeaveRecordsTab()) return;
-            props.model.close();
-          }}
-        >
-          <i className="fa-solid fa-xmark" aria-hidden="true"></i>
-        </button>
-      </header>
-      <main className="stm-panel-body">
+      <PanelBar
+        dataAction="drag-panel"
+        onPointerDown={beginHeaderDrag}
+        leading={
+          <button
+            type="button"
+            ref={menuButtonRef}
+            className="stm-header-nav"
+            data-action="open-nav"
+            aria-label="打开导航"
+            aria-expanded={state.navOpen}
+            aria-controls="stm-drawer"
+            onClick={() => props.model.toggleNav()}
+          >
+            <i className="fa-solid fa-bars" aria-hidden="true"></i>
+          </button>
+        }
+        title={PANEL_TAB_LABELS[state.tab]}
+        trailing={
+          <>
+            <span
+              className="stm-header-dot"
+              data-tone={info.tone}
+              role="img"
+              title={info.detail || info.title}
+              aria-label={info.detail || info.title}
+            ></span>
+            <button
+              type="button"
+              className="stm-panel-close"
+              data-action="close-panel"
+              aria-label="收起面板"
+              onClick={() => {
+                if (!confirmLeaveRecordsTab()) return;
+                props.model.close();
+              }}
+            >
+              <i className="fa-solid fa-xmark" aria-hidden="true"></i>
+            </button>
+          </>
+        }
+      />
+      <main className={`stm-panel-body${state.tab === "tables" ? " stm-panel-body--flush" : ""}`}>
         {state.tab === "tables" && (
           <section className="stm-tab-section" data-stm-section="tables" role="tabpanel">
             <TablesTab
@@ -606,6 +621,7 @@ export function PanelShell(props: {
               status={status}
               settings={settings}
               dataVersion={dataVersion}
+              onDetailOpenChange={setTableDetailOpen}
             />
           </section>
         )}

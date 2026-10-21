@@ -327,6 +327,14 @@ async function main() {
 
     /** 经 UI 添加一个字段：key/name/type（select 值）/required/options */
     async function addFieldUi({ key, name, type = "short_text", required = false, options = "" }) {
+      await waitUntil(
+        page,
+        (tid) =>
+          !!document.querySelector(`#stm-panel [data-action="add-field"][data-table-id="${tid}"]`),
+        "新增字段入口就位",
+        20000,
+        tableId,
+      );
       await page.evaluate((tid) => {
         document.querySelector(`#stm-panel [data-action="add-field"][data-table-id="${tid}"]`)?.click();
       }, tableId);
@@ -838,6 +846,36 @@ async function main() {
       { evidenceId: seededEvidenceId, recordId: seededRecordId },
     );
     await clickTab(page, "tables");
+    await waitUntil(
+      page,
+      (tid) =>
+        !!document.querySelector(`#stm-panel [data-action="expand-table"][data-table-id="${tid}"]`),
+      "表格索引行就位",
+      20000,
+      tableId,
+    );
+    await page.evaluate((tid) => {
+      document
+        .querySelector(`#stm-panel [data-action="expand-table"][data-table-id="${tid}"]`)
+        ?.click();
+    }, tableId);
+    await waitUntil(
+      page,
+      (tid) =>
+        !!document.querySelector(
+          `#stm-panel [data-action="set-table-tab"][data-tab="info"][data-table-id="${tid}"]`,
+        ),
+      "表格详情页签就位",
+      20000,
+      tableId,
+    );
+    await page.evaluate((tid) => {
+      document
+        .querySelector(
+          `#stm-panel [data-action="set-table-tab"][data-tab="info"][data-table-id="${tid}"]`,
+        )
+        ?.click();
+    }, tableId);
     await waitUntil(
       page,
       (tid) =>

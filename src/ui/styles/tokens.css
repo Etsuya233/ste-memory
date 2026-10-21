@@ -166,6 +166,22 @@
   --stm-accent: var(--ac-fill-dark, #0d9488);
   --stm-accent-text: var(--ac-text-dark, #5eead4);
   --stm-accent-fg: var(--ac-fg-dark, #ffffff);
+
+  /* 派生令牌必须挂在 #stm-panel：写在 :root 会在根元素提前解析成深色值，
+     浅色主题或切换强调色时不会跟着变。 */
+  --stm-accent-tint: color-mix(in srgb, var(--stm-accent) 14%, transparent);
+  --stm-accent-soft: color-mix(in srgb, var(--stm-accent) 32%, transparent);
+  --stm-ring: color-mix(in srgb, var(--stm-accent) 30%, transparent);
+  --stm-success-dim: color-mix(in srgb, var(--stm-success) 14%, transparent);
+  --stm-warning-dim: color-mix(in srgb, var(--stm-warning) 14%, transparent);
+  --stm-danger-dim: color-mix(in srgb, var(--stm-danger) 14%, transparent);
+
+  /* 旧令牌兼容别名同样在面板内重解析，避免浅色模式继承到根上的深色文本色。 */
+  --stm-ink: var(--stm-fg);
+  --stm-ink-secondary: var(--stm-fg-2);
+  --stm-ink-bg: var(--stm-surface);
+  --stm-font-mono: var(--stm-mono);
+  --stm-accent-2: var(--stm-accent);
 }
 
 /* 楼层跳转高亮（证据楼层 chip 的底层反馈）：ST 消息块 `.mes[mesid="N"]` 临时描边。

@@ -14,6 +14,7 @@
 | `src/ui/styles/panel-shell.css` | 面板骨架、抽屉、共享控件（`.stm-button` / `.stm-input` / `.stm-switch` / `.stm-segmented` / `.stm-empty` 等） |
 | `src/ui/styles/memory-tables.css` | 共享表单控件（`.stm-select` / `.stm-textarea`）与表格模块样式 |
 | `src/ui/shell/panel-shell.tsx` | 顶栏、抽屉渲染、外观 `data-*` 写入 |
+| `src/ui/shell/panel-bar.tsx` | 一级页/二级详情共用顶栏：`leading` / `title` / `subtitle` / `trailing` 槽位 |
 | `src/ui/shell/panel-model.ts` | 面板状态：`open` / `tab` / `navOpen` |
 | `src/ui/shell/appearance-model.ts` | 外观选项、中文标签、折叠摘要 |
 | `src/ui/settings/settings-tab.tsx` | 「外观」设置分组 |

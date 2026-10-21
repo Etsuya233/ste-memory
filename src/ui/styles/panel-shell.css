@@ -104,7 +104,7 @@
   transform: translateY(0);
 }
 
-/* 顶栏：☰ + 当前区名 + 状态点 + 收起（桌面拖拽手柄，见 memory-tables.css） */
+/* 顶栏：root = ☰ + 当前区名 + 状态点 + 收起；detail = 返回 + 表名 + 开关 */
 .stm-panel-header {
   flex: none;
   display: flex;
@@ -114,6 +114,36 @@
   padding: 0 6px;
   border-bottom: 1px solid var(--stm-border);
   background: var(--stm-bg);
+}
+
+.stm-header-leading,
+.stm-header-trailing {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.stm-header-trailing {
+  margin-left: auto;
+}
+
+.stm-header-title-wrap {
+  flex: 1;
+  min-width: 0;
+  padding-left: 2px;
+}
+
+.stm-header-title {
+  font-size: var(--stm-fs-lg);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stm-header-subtitle {
+  display: none;
 }
 
 .stm-header-nav,
@@ -137,14 +167,77 @@
   color: var(--stm-fg);
 }
 
-.stm-header-title {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--stm-fs-lg);
-  font-weight: 600;
+/* 手机表格详情：二级顶栏覆盖在内容上，内容从栏下经过 */
+.stm-panel-header--detail {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 20;
+  padding: 0 4px;
+  border-bottom-color: var(--stm-border);
+  background: color-mix(in srgb, var(--stm-surface) 78%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  backdrop-filter: blur(18px) saturate(1.6);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .stm-panel-header--detail {
+    background: var(--stm-surface);
+  }
+}
+
+.stm-panel-header--detail .stm-header-title-wrap {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  flex: none;
+  width: max-content;
+  max-width: calc(100% - 180px);
+  padding-left: 0;
+  text-align: center;
+  line-height: 1.2;
+  pointer-events: none;
+}
+
+.stm-panel-header--detail .stm-header-title {
+  font-size: var(--stm-fs-md);
+  font-weight: 650;
+}
+
+.stm-panel-header--detail .stm-header-subtitle {
+  display: block;
+  margin-top: 1px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--stm-font-mono);
+  font-size: var(--stm-fs-xs);
+  color: var(--stm-fg-2);
+}
+
+.stm-header-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: 40px;
+  padding: 0 9px 0 3px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--stm-accent-text);
+  font-size: var(--stm-fs-sm);
+  font-weight: 550;
+  font-family: var(--stm-font);
+  cursor: pointer;
+}
+
+.stm-header-back:hover {
+  background: var(--stm-hover);
+}
+
+.stm-header-back:focus-visible {
+  outline: 2px solid var(--stm-accent);
+  outline-offset: -2px;
 }
 
 /* 状态点：颜色取 buildSpaceInfo().tone；title/aria-label 携带状态细节 */
@@ -318,6 +411,25 @@
   padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
 }
 
+/* 表格工作台自己管理滚动与内边距；其余 Tab 保持原有 body padding */
+.stm-panel-body--flush {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.stm-panel-body--flush > .stm-tab-section {
+  flex: 1;
+  min-height: 0;
+}
+
+@media (max-width: 1000px) {
+  .stm-panel--table-detail .stm-panel-header--root {
+    display: none;
+  }
+}
+
 /* 桌面浮动窗口缩放手柄：右下角双斜线把手（视觉签名）；移动端全屏抽屉隐藏 */
 .stm-panel-resize {
   display: none;
@@ -365,120 +477,6 @@
 .stm-empty-hint {
   font-size: var(--stm-fs-sm);
   line-height: 1.6;
-}
-
-/* 表格列表（紧凑账本行） */
-.stm-table-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.stm-table-card {
-  background: var(--stm-ink-bg);
-  border: 1px solid var(--stm-border);
-  border-radius: 10px;
-  overflow: hidden;
-}
-
-.stm-table-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 52px;
-  padding: 6px 10px 6px 4px;
-}
-
-/* 展开按钮：触控目标 44×44 */
-.stm-expand {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  background: none;
-  border: none;
-  color: var(--stm-ink-secondary);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.stm-expand:hover {
-  color: var(--stm-ink);
-}
-
-.stm-table-row-main {
-  flex: 1;
-  min-width: 0;
-}
-
-.stm-table-name {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-
-.stm-table-kind {
-  margin-left: 6px;
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--stm-ink-secondary);
-  border: 1px solid var(--stm-border);
-  border-radius: 4px;
-  padding: 1px 5px;
-  vertical-align: 1px;
-}
-
-.stm-table-meta {
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--stm-ink-secondary);
-  font-family: var(--stm-font-mono);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.stm-field-list {
-  list-style: none;
-  margin: 0;
-  padding: 0 0 6px;
-  border-top: 1px dashed var(--stm-border);
-}
-
-.stm-field-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 4px 12px 4px 16px;
-}
-
-.stm-field-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.stm-field-name {
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-.stm-field-required {
-  margin-left: 4px;
-  color: var(--stm-warning);
-}
-
-.stm-field-tag {
-  margin-top: 1px;
-  font-size: 11px;
-  color: var(--stm-ink-secondary);
-  font-family: var(--stm-font-mono);
 }
 
 /* 自绘开关：label 触控目标 52×44（≥44px 契约），可视轨道 44×26 居中 */
@@ -539,6 +537,15 @@
 .stm-switch input:focus-visible + .stm-switch-track {
   outline: none;
   box-shadow: 0 0 0 3px var(--stm-ring);
+}
+
+.stm-switch.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.stm-switch.is-disabled input {
+  cursor: not-allowed;
 }
 
 /* 分段控件（外观四旋钮：主题/字体/字号；选中态浮起） */

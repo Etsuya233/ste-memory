@@ -296,6 +296,7 @@ export function FieldEditorForm(props: FieldEditorFormProps) {
             checked={draft.required}
             onChange={(event) => set("required", event.target.checked)}
           />
+          <span className="stm-check-box" aria-hidden="true"></span>
           必填
         </label>
         <label className="stm-form-check">
@@ -305,6 +306,7 @@ export function FieldEditorForm(props: FieldEditorFormProps) {
             checked={draft.enabled}
             onChange={(event) => set("enabled", event.target.checked)}
           />
+          <span className="stm-check-box" aria-hidden="true"></span>
           启用
         </label>
       </div>

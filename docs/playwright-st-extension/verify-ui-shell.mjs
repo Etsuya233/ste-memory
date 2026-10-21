@@ -214,7 +214,7 @@ async function main() {
       const tabs = [...panel.querySelectorAll(".stm-nav-item")].map((t) => t.textContent.trim());
       // React 条件渲染：DOM 中只存在激活区块，存在即激活
       const activeSection = panel.querySelector(".stm-tab-section")?.dataset.stmSection;
-      return { title, tabs, activeSection, tableCards: panel.querySelectorAll(".stm-table-card").length };
+      return { title, tabs, activeSection, tableRows: panel.querySelectorAll(".stm-table-rail-row").length };
     });
     check(
       "面板显示当前空间名称",
@@ -229,48 +229,75 @@ async function main() {
     );
     check("默认激活表格 Tab", skeleton.activeSection === "tables");
     check(
-      "表格列表渲染 8 张系统表",
-      skeleton.tableCards === 8,
-      `cards=${skeleton.tableCards}`,
+      "表格索引渲染 8 张系统表",
+      skeleton.tableRows === 8,
+      `rows=${skeleton.tableRows}`,
     );
 
-    // 首个表格自动展开：字段行可见
-    const firstFields = await page.evaluate(() => {
-      const rows = document.querySelectorAll("#stm-panel .stm-field-row");
-      return [...rows].map((r) => r.querySelector(".stm-field-name")?.textContent ?? "");
-    });
-    check("首个表格默认展开字段", firstFields.length > 0, `fields=${firstFields.length}`);
-
-    // 优化项 2：点击表格行（开关/展开按钮之外）可展开/收起字段
+    // 手机表格索引 → 详情：返回在顶栏，一级顶栏隐藏，字段行可见
     await page.evaluate(() => {
-      document.querySelectorAll("#stm-panel .stm-table-card")[1].querySelector(".stm-table-row-main").click();
+      document.querySelector("#stm-panel .stm-table-rail-row")?.click();
     });
     await waitMs(400);
-    const rowExpandState = await page.evaluate(() => {
-      const card = document.querySelectorAll("#stm-panel .stm-table-card")[1];
-      return { expanded: card.querySelector(".stm-field-list") !== null, ariaExpanded: card.querySelector(".stm-expand")?.getAttribute("aria-expanded") };
+    const detailState = await page.evaluate(() => {
+      const panel = document.getElementById("stm-panel");
+      const detailBar = panel.querySelector(".stm-panel-header--detail");
+      const rootHeader = panel.querySelector(".stm-panel-header--root");
+      return {
+        back: !!panel.querySelector('[data-action="back-to-table-list"]'),
+        detailTitle: detailBar?.querySelector(".stm-header-title")?.textContent ?? "",
+        rootHeaderDisplay: rootHeader ? getComputedStyle(rootHeader).display : "",
+        fields: [...panel.querySelectorAll(".stm-field-row")].map(
+          (row) => row.querySelector(".stm-field-name")?.textContent ?? "",
+        ),
+      };
     });
     check(
-      "点击表格行（非开关区域）展开字段",
-      rowExpandState.expanded === true && rowExpandState.ariaExpanded === "true",
-      JSON.stringify(rowExpandState),
-    );
-    await page.evaluate(() => {
-      document.querySelectorAll("#stm-panel .stm-table-card")[1].querySelector(".stm-table-row-main").click();
-    });
-    await waitMs(400);
-    const rowCollapseState = await page.evaluate(() => {
-      const card = document.querySelectorAll("#stm-panel .stm-table-card")[1];
-      return { collapsed: card.querySelector(".stm-field-list") === null, ariaExpanded: card.querySelector(".stm-expand")?.getAttribute("aria-expanded") };
-    });
-    check(
-      "再次点击表格行收起字段",
-      rowCollapseState.collapsed === true && rowCollapseState.ariaExpanded === "false",
-      JSON.stringify(rowCollapseState),
+      "手机表格详情：返回在顶栏、一级顶栏隐藏、字段可见",
+      detailState.back &&
+        detailState.detailTitle.length > 0 &&
+        detailState.rootHeaderDisplay === "none" &&
+        detailState.fields.length > 0,
+      JSON.stringify(detailState),
     );
 
-    // 5. 表格启停落库：停用第一个表格 → Dexie enabled=false + UI 反映
-    const firstTableId = await page.evaluate(
+    // 返回索引后切换第二张表，详情跟随
+    await page.evaluate(() => {
+      document.querySelector('#stm-panel [data-action="back-to-table-list"]')?.click();
+    });
+    await waitMs(300);
+    await page.evaluate(() => {
+      document.querySelectorAll("#stm-panel .stm-table-rail-row")[1]?.click();
+    });
+    await waitMs(300);
+    const switchedDetail = await page.evaluate(() => {
+      const panel = document.getElementById("stm-panel");
+      const active = [...panel.querySelectorAll(".stm-table-rail-row")].find(
+        (row) => row.getAttribute("aria-expanded") === "true",
+      );
+      return {
+        activeName: active?.querySelector(".stm-table-rail-name")?.textContent ?? "",
+        detailTitle:
+          panel.querySelector(".stm-panel-header--detail .stm-header-title")?.textContent ?? "",
+        fieldCount: panel.querySelectorAll(".stm-field-row").length,
+      };
+    });
+    check(
+      "切换表格索引后详情跟随",
+      switchedDetail.activeName.length > 0 &&
+        switchedDetail.activeName === switchedDetail.detailTitle &&
+        switchedDetail.fieldCount > 0,
+      JSON.stringify(switchedDetail),
+    );
+
+    // 回到第一张表，后续启停断言沿用原系统表的前置条件
+    await page.evaluate(() => {
+      document.querySelector("#stm-panel .stm-table-rail-row")?.click();
+    });
+    await waitMs(300);
+
+    // 5. 表格启停落库：停用当前详情表格 → Dexie enabled=false + UI 反映
+    const currentTableId = await page.evaluate(
       () => document.querySelector('#stm-panel input[data-action="toggle-table"]')?.dataset.tableId,
     );
     await page.evaluate(() => {
@@ -278,7 +305,7 @@ async function main() {
     });
     await waitForDbState(
       page,
-      (db) => db.tables.find((t) => t.id === firstTableId)?.enabled === false,
+      (db) => db.tables.find((t) => t.id === currentTableId)?.enabled === false,
       "表格停用落库",
     );
     // UI 反映可能晚于 DB 写（同一条异步链，DB 轮询先观察到）：等 UI 再断言
