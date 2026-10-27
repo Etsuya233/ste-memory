@@ -1,0 +1,20 @@
+{
+  "capturedAt": "2026-10-27",
+  "cli": "shadcn@4.22.1",
+  "preset": "luma",
+  "resolvedStyle": "base-luma",
+  "base": "base",
+  "commands": [
+    "pnpm dlx shadcn@4.22.1 init --name luma-baseline --template vite --preset luma --base base --no-monorepo --yes",
+    "pnpm dlx shadcn@4.22.1 docs button input dialog select",
+    "pnpm dlx shadcn@4.22.1 add input dialog select --yes"
+  ],
+  "font": { "package": "@fontsource-variable/inter", "version": "5.3.0", "subset": "latin", "weight": "100 900", "style": "normal", "license": "OFL-1.1" },
+  "adaptations": [
+    "Original generated components, config, CSS and package manifest are preserved unchanged here.",
+    "Shared Base UI interaction components retain their public API and scoped portals. Luma-specific geometry and surfaces live in luma.css; Nova and iOS 26 styles are retained.",
+    "Luma is the default appearance. Neutral light/dark tokens are shared, with local Inter Latin and platform CJK fonts. Generated fonts and animation names are build-namespaced.",
+    "The existing four-component scope includes Luma default/control sizes, rounded geometry, input surfaces, popup spacing and elevation. Full preset pixel equivalence, all compound states and additional components remain part of subsequent component work.",
+    "Global Preflight and body/html/.dark rules are not imported. Existing portal topology, alignment API and nested-modal handling remain in place."
+  ]
+}

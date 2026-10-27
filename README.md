@@ -205,6 +205,7 @@ pnpm build
 
 ## 文档
 
+- 公共组件库：[`shared-ui/README.md`](./shared-ui/README.md)、[建设方案](./docs/ui/shared-component-library-plan.md)；近期只沿 Luma 主线开发，其他预设及 iOS 风格扩展暂缓。
 - 领域与插件词汇：[`CONTEXT.md`](./CONTEXT.md)
 - 结构决策：[`docs/adr`](./docs/adr)（插件决策在 `docs/adr/st`）
 - 对话文件镜像格式：[`docs/chat-metadata-mirror.md`](./docs/chat-metadata-mirror.md)

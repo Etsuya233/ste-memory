@@ -83,7 +83,14 @@ export async function routeFixtures(page) {
   await page.route("**/__ste_ui_fixture__/**", async (route) => {
     const name = new URL(route.request().url()).pathname.split("/__ste_ui_fixture__/")[1];
     assert(
-      ["a.js", "b.js", "a.css", "b.css", "fonts/geist-latin-wght-normal.woff2"].includes(name),
+      [
+        "a.js",
+        "b.js",
+        "a.css",
+        "b.css",
+        "fonts/geist-latin-wght-normal.woff2",
+        "fonts/inter-latin-wght-normal.woff2",
+      ].includes(name),
       `Unexpected fixture ${name}`,
     );
     await route.fulfill({
@@ -220,7 +227,7 @@ export async function interactions(page, host = false) {
     );
     assert.equal(roots.length, 2);
     assert.notEqual(roots[0].scope, roots[1].scope);
-    assert.equal(roots[0].appearance, "nova");
+    assert.equal(roots[0].appearance, "luma");
     assert.equal(roots[1].tone, "dark");
     const fonts = await page.evaluate(() =>
       Array.from(document.fonts).map((font) => ({ family: font.family, status: font.status })),
@@ -229,7 +236,7 @@ export async function interactions(page, host = false) {
       fonts.filter((font) => font.family.includes(roots[0].scope) && font.status === "loaded")
         .length,
       1,
-      "Nova scoped local Geist font did not load",
+      "Luma scoped local Inter font did not load",
     );
     const reset = await page.evaluate(() => {
       const input = getComputedStyle(document.querySelector('[data-testid="a-input"]'));
@@ -246,6 +253,75 @@ export async function interactions(page, host = false) {
     assert.equal(reset.labelMargin, "0px");
     assert.equal(reset.labelShadow, "none");
     return roots;
+  });
+  await check("未指定appearance默认Luma，Nova与iOS26仍保留各自尺寸", async () => {
+    const measurements = {};
+    for (const [appearance, height, radius, font] of [
+      ["luma", "36px", "26px", "-inter"],
+      ["nova", "32px", "8px", "-geist"],
+      ["ios26", "44px", "12px", "Segoe UI"],
+    ]) {
+      await page.evaluate(
+        (appearance) => window.__uiFixtures.a.theme(appearance, "light"),
+        appearance,
+      );
+      await page.waitForFunction(
+        (appearance) =>
+          document.querySelector('[data-testid="a-root"]').dataset.appearance === appearance,
+        appearance,
+      );
+      const styles = await page.getByTestId("a-primary").evaluate((node) => {
+        const style = getComputedStyle(node);
+        return { height: style.height, radius: style.borderRadius, font: style.fontFamily };
+      });
+      assert.equal(styles.height, height);
+      assert.equal(styles.radius, radius);
+      // iOS selects the platform font; the shipped presets select local fonts.
+      if (appearance !== "ios26") assert(styles.font.includes(font));
+      measurements[appearance] = styles;
+    }
+    await page.evaluate(() => window.__uiFixtures.a.theme("luma", "light"));
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="a-root"]').dataset.appearance === "luma",
+    );
+    await page.getByTestId("a-dialog-trigger").click();
+    await page.getByTestId("a-select").click();
+    await page.getByTestId("a-options").waitFor();
+    const light = await page.getByTestId("a-dialog").evaluate((node) => {
+      const style = getComputedStyle(node);
+      return {
+        radius: style.borderRadius,
+        padding: style.padding,
+        font: style.fontFamily,
+        background: style.backgroundColor,
+      };
+    });
+    assert.equal(light.radius, "26px");
+    assert.equal(light.padding, "24px");
+    assert(light.font.includes("-inter"));
+    assert.equal(
+      await page.getByTestId("a-options").evaluate((node) => getComputedStyle(node).borderRadius),
+      "22px",
+    );
+    await page.evaluate(() => window.__uiFixtures.a.theme("luma", "dark"));
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[data-testid="a-options"]').closest("[data-ste-ui]").dataset
+          .tone === "dark",
+    );
+    assert.notEqual(
+      await page.getByTestId("a-dialog").evaluate((node) => getComputedStyle(node).backgroundColor),
+      light.background,
+    );
+    assert(await page.getByTestId("a-options").isVisible());
+    await page.keyboard.press("Escape");
+    await page.getByTestId("a-options").waitFor({ state: "hidden" });
+    await page.keyboard.press("Escape");
+    await page.getByTestId("a-dialog").waitFor({ state: "hidden" });
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute("data-testid") === "a-dialog-trigger",
+    );
+    return measurements;
   });
   await check("主题更新保留输入值、元素与焦点", async () => {
     await page.getByTestId("a-input").fill("主题切换保留中文");

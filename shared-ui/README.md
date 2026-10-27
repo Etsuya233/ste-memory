@@ -1,8 +1,10 @@
-# 公共 UI：Nova 与 iOS 26
+# 公共 UI：Luma、Nova 与 iOS 26
 
 这是可独立安装和构建的 pnpm workspace，暂定包名为 `@ste/ui`。目前完成范围对应[公共组件库方案](../docs/ui/shared-component-library-plan.md)的第 1、2 步：开发与打包骨架、最小控件，以及宿主接入和隔离验证。完整主题、其余组件和业务设置页迁移在后续步骤进行。
 
 目录先保存在 STE Memory 的工作分支中，后续可以整体拆为独立仓库。它不依赖插件运行时，包名与发布渠道可在正式发布前调整。
+
+当前开发约定（2026-10-27）：以 Luma 为唯一的近期开发与验收主线，覆盖浅色与深色。Nova、iOS 26 保留现有实现，暂不扩展其他预设或 iOS 风格，新组件无需为这些风格补齐外观。后续维护方向是尽量沿用原始 Luma 组件源码，将语义变量映射、样式隔离和必要的 Portal 适配集中处理；这项构建改造尚未实施，当前实现状态以验收记录为准。
 
 ## 开发
 
@@ -13,7 +15,7 @@ pnpm install
 pnpm dev
 ```
 
-预览在同一文档中展示独立消费者的 Nova / iOS 26、浅色 / 深色、输入和嵌套浮层。开发预览用于验证组件与接入约定，iOS 风格仍是最小控件的雏形。
+预览在同一文档中展示独立消费者的 Luma / Nova / iOS 26、浅色 / 深色、输入和嵌套浮层。开发预览用于验证组件与接入约定，iOS 风格仍是最小控件的雏形。
 
 ```sh
 pnpm typecheck
@@ -26,13 +28,15 @@ pnpm build
 
 ## 接入
 
+省略 appearance 即使用 Luma；设置 `appearance="nova"` 或 `appearance="ios26"` 可切换到保留的风格。
+
 ```tsx
 import { UIRoot, Button, Input } from "@ste/ui";
 import "@ste/ui/styles.css";
 
 export function SettingsPreview() {
   return (
-    <UIRoot appearance="nova" tone="light">
+    <UIRoot tone="light">
       <label htmlFor="connection-name">连接名称</label>
       <Input id="connection-name" defaultValue="默认连接" />
       <Button>保存</Button>
@@ -41,7 +45,7 @@ export function SettingsPreview() {
 }
 ```
 
-`appearance` 可取 `nova`、`ios26`，`tone` 可取 `light`、`dark`。设置由消费插件持有，库不读写 ST 设置。主题切换更新作用域及变量，保留组件实例、输入和打开状态；几何变化可能调整滚动偏移。
+`appearance` 默认为 `luma`，可取 `luma`、`nova`、`ios26`，`tone` 可取 `light`、`dark`。设置由消费插件持有，库不读写 ST 设置。主题切换更新作用域及变量，保留组件实例、输入和打开状态；几何变化可能调整滚动偏移。
 
 `themeOverrides` 可按色调覆盖字体、基础圆角、页面/表面/主操作的背景与文字颜色，以及焦点色。背景和文字成对配置。相同配置同步应用到浮层，根的布局 className 与 style 仅作用于内容根。自定义配色需要由使用者验证对比度。
 
@@ -73,6 +77,6 @@ pnpm format:check
 
 本轮仅进行本地打包和干净消费者安装验收，不发布 npm，不替换现有插件页面。两个独立插件仍各自携带打包后的 React 和组件依赖，公共库统一其维护来源。
 
-JS 支持由消费者 tree shaking；首版 CSS 同时包含两个风格，不随 JS 自动裁剪。样式使用构建作用域，并隔离内部变量、动画与字体等全局名称。修改样式后须同时更新配套 JS 和 CSS。
+JS 支持由消费者 tree shaking；CSS 同时包含三个风格，不随 JS 自动裁剪。样式使用构建作用域，并隔离内部变量、动画与字体等全局名称。修改样式后须同时更新配套 JS 和 CSS。
 
 浏览器环境以 Tailwind v4 的 Chrome 111、Safari 16.4、Firefox 128 为下限参考；每次验收记录实际环境。桌面 Chromium 实测不能替代 iOS Safari 真机验收。实测结果与限制见[第 1、2 步验收记录](../docs/ui/shared-component-library-validation.md)。

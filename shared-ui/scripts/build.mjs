@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir, cp } from "node:fs/promises";
+import { readFile, writeFile, mkdir, readdir, cp } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -28,14 +28,18 @@ export async function buildUI({
   outDir = path.resolve(outDir);
   if (!outDir.startsWith(workspace + path.sep))
     throw new Error("Build output must stay inside shared-ui.");
-  const names = ["base.css", "nova.css", "ios26.css", "utilities.css"];
+  const names = ["base.css", "nova.css", "luma.css", "ios26.css", "utilities.css"];
   const inputs = await Promise.all(
     names.map(async (name) => [name, await readFile(path.join(styles, name), "utf8")]),
   );
   const fixtureCss = fixture
     ? `\n@property --ste-internal-opacity { syntax: "<number>"; inherits: false; initial-value: 1; }\n[data-slot="button"] { --ste-internal-fixture: ${JSON.stringify(fixture)}; opacity: var(--ste-internal-opacity); border-bottom-width: ${fixture === "consumer-a" ? 2 : 4}px; }\n`
     : "";
-  const font = await readFile(path.join(styles, "fonts/geist-latin-wght-normal.woff2"));
+  const fonts = await Promise.all(
+    (await readdir(path.join(styles, "fonts")))
+      .sort()
+      .map(async (name) => [name, await readFile(path.join(styles, "fonts", name))]),
+  );
   const tools = JSON.parse(
     await readFile(path.join(workspace, "package.json"), "utf8"),
   ).devDependencies;
@@ -44,10 +48,10 @@ export async function buildUI({
     .update(JSON.stringify(config))
     .update(JSON.stringify(tools))
     .update(JSON.stringify(inputs))
-    .update(fixtureCss)
-    .update(font)
-    .digest("hex");
-  const scopeId = `ste-${digest.slice(0, 12)}`;
+    .update(fixtureCss);
+  for (const [name, content] of fonts) digest.update(name).update(content);
+  const contentHash = digest.digest("hex");
+  const scopeId = `ste-${contentHash.slice(0, 12)}`;
   const scopeSource = `// Generated from stylesheet inputs and transform configuration.\nexport const BUILD_SCOPE_ID = ${JSON.stringify(scopeId)} as const;\n`;
   const utilitySource = inputs.find(([name]) => name === "utilities.css")[1];
   const compiler = await compile(utilitySource, { base: styles, onDependency() {} });
@@ -88,7 +92,7 @@ export async function buildUI({
       throw new Error(`Unsupported CSS at-rule requires an isolation strategy: @${rule.name}`);
     if (rule.name === "font-face") {
       const family = rule.nodes.find((node) => node.type === "decl" && node.prop === "font-family");
-      if (!family || !/^(["']?)ste-geist\1$/.test(family.value))
+      if (!family || !/^(["']?)ste-(geist|inter)\1$/.test(family.value))
         throw new Error("Font family requires an explicit namespace mapping.");
     }
     if (rule.name === "property" && !/^--(?:tw-|sui-|ste-internal-)[\w-]+$/.test(rule.params))
@@ -107,7 +111,7 @@ export async function buildUI({
       /--(?:tw-|sui-|ste-internal-)[\w-]+/g,
       (name) => `--${scopeId}-${name.slice(2)}`,
     );
-    next = next.replaceAll("ste-geist", `${scopeId}-geist`);
+    next = next.replace(/\bste-(geist|inter)\b/g, (_, font) => `${scopeId}-${font}`);
     for (const [old, scoped] of keyframes)
       next = next.replace(new RegExp(`(?<![\\w-])${old}(?![\\w-])`, "g"), scoped);
     return next;
@@ -229,7 +233,7 @@ export async function buildUI({
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, content);
   }
-  const manifest = { scopeId, digest, fixture, inputs: names, transform: config };
+  const manifest = { scopeId, digest: contentHash, fixture, inputs: names, transform: config };
   await writeFile(
     path.join(outDir, "build-manifest.json"),
     JSON.stringify(manifest, null, 2) + "\n",

@@ -3,7 +3,7 @@
 import * as React from "react";
 import { BUILD_SCOPE_ID } from "../build-scope";
 
-export type Appearance = "nova" | "ios26";
+export type Appearance = "luma" | "nova" | "ios26";
 export type Tone = "light" | "dark";
 export interface ColorPair {
   background: string;
@@ -43,7 +43,7 @@ interface UIScope {
 const UIContext = React.createContext<UIScope | null>(null);
 
 export function UIRoot({
-  appearance = "nova",
+  appearance = "luma",
   tone = "light",
   themeOverrides,
   reduceTransparency = false,

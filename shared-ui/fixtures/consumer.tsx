@@ -17,17 +17,20 @@ import {
   SelectGroup,
   SelectItem,
 } from "@ste/ui";
-import type { ThemeOverrides, Tone } from "@ste/ui";
+import type { Appearance, ThemeOverrides, Tone } from "@ste/ui";
 
 export function mount(container: HTMLElement, id: string, portalContainer?: HTMLElement) {
   const root = createRoot(container);
-  let changeTheme: (appearance: "nova" | "ios26", tone: "light" | "dark") => void;
+  let changeTheme: (appearance: Appearance, tone: Tone) => void;
   let changeOpen: (open: boolean) => void;
   let changeOverrides: (overrides: Partial<Record<Tone, ThemeOverrides>>) => void;
   function Consumer() {
-    const [appearance, setAppearance] = React.useState<"nova" | "ios26">(
-      id === "a" ? "nova" : "ios26",
+    const [appearance, setAppearance] = React.useState<Appearance | undefined>(
+      id === "a" ? undefined : "nova",
     );
+    const currentAppearance = appearance ?? "luma";
+    const appearanceNames = { luma: "Luma", nova: "Nova", ios26: "iOS 26" };
+    const appearances: Appearance[] = ["luma", "nova", "ios26"];
     const [tone, setTone] = React.useState<"light" | "dark">(id === "a" ? "light" : "dark");
     const [value, setValue] = React.useState("");
     const [selection, setSelection] = React.useState<string | null>("alpha");
@@ -74,7 +77,7 @@ export function mount(container: HTMLElement, id: string, portalContainer?: HTML
         <section style={{ padding: 24, display: "grid", gap: 16 }}>
           <header>
             <h2 style={{ margin: 0 }}>
-              {id === "a" ? "Nova" : "iOS 26"} · 独立消费者 {id.toUpperCase()}
+              {appearanceNames[currentAppearance]} · 独立消费者 {id.toUpperCase()}
             </h2>
             <p className="sui:text-muted-foreground" data-testid={`${id}-utility`}>
               同一文档内的主题、表单与嵌套浮层
@@ -83,7 +86,11 @@ export function mount(container: HTMLElement, id: string, portalContainer?: HTML
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <Button
               variant="outline"
-              onClick={() => setAppearance(appearance === "nova" ? "ios26" : "nova")}
+              onClick={() =>
+                setAppearance(
+                  appearances[(appearances.indexOf(currentAppearance) + 1) % appearances.length],
+                )
+              }
             >
               切换风格
             </Button>
@@ -133,7 +140,7 @@ export function mount(container: HTMLElement, id: string, portalContainer?: HTML
             </DialogContent>
           </Dialog>
           <p style={{ margin: 0 }}>
-            当前：{appearance} / {tone} · 选择：{selection}
+            当前：{currentAppearance} / {tone} · 选择：{selection}
           </p>
         </section>
       </UIRoot>
@@ -141,7 +148,7 @@ export function mount(container: HTMLElement, id: string, portalContainer?: HTML
   }
   root.render(<Consumer />);
   return {
-    theme(appearance: "nova" | "ios26", tone: "light" | "dark") {
+    theme(appearance: Appearance, tone: Tone) {
       changeTheme(appearance, tone);
     },
     dialog(open: boolean) {

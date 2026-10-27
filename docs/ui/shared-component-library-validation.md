@@ -2,6 +2,8 @@
 
 日期：2026-10-27。实施分支：`codex/shared-ui-plan`。本轮由三位 Sol 6.1 Medium 分别负责构建与样式、组件与包消费、预览与浏览器验证，主代理整合、复核并完成最终验收。范围对应[公共组件库方案](./shared-component-library-plan.md)的前两步；代码位于 `shared-ui/` 独立 workspace，本地包名暂定为 `@ste/ui`，未发布远端依赖。
 
+下文先保留最初 Nova / iOS 26 的验收结果与体积；最新默认基线已按用户要求改为 Luma，追加验证见本文末节。
+
 ## 结果
 
 | 验收项               | 结果与证据                                                                                                                         |
@@ -64,3 +66,15 @@ ST 会在启动期间更新主题自定义属性，且可能已有其他 Popup�
 Nova 原始生成文件、配置、版本、许可与本地适配差异保存在 `shared-ui/packages/ui/upstream/base-nova/`。本轮保留了中性色令牌与主要默认尺寸，尚未认证完整像素一致性；复合状态与全部几何细节在第 3 步继续对照。iOS 26 当前只覆盖最小控件，其他组件、完整材质、响应式与对比度验收也属于第 3 步。
 
 尚未实测 iOS Safari 真机、Firefox、浏览器最低版本和其他 ST 版本/主题/插件组合；当前结果不能推广为这些环境已通过。第 4 步再迁移一个真实业务设置页，验证跨仓库日常联调与手机体验。正式独立仓库、包名与发布渠道仍需后续确定。
+
+## Luma 默认基线追加验证（2026-10-27）
+
+按用户最新要求，`UIRoot` 默认 `appearance="luma"`，Nova 和 iOS 26 作为可选风格。新增组件和页面后续以 Luma 为开发基线，iOS 26 的主题调整继续暂缓。未指定 appearance 的现有调用会采用新默认值；需要保留原外观的调用可以显式设置 `appearance="nova"`。库不读写或迁移插件外观设置。
+
+通过 shadcn 4.22.1 CLI 取得 `base-luma` 原始组件与配置，保存在 `shared-ui/packages/ui/upstream/base-luma/`。Luma 样式单独定义，使用本地 Inter Latin 5.3.0、36px 默认控件、较大圆角和更舒展的浮层间距；原有 Nova、iOS 26 及基础 CSS 文件未改动。新增字体与既有 Geist 均参与构建摘要并按 scope 改名。
+
+在相同 Chrome / ST 环境下，独立浏览器 26 项、真实 ST 14 项断言全部通过；额外验证未传 appearance 时的 Luma 默认值、三种风格各自的尺寸/字体，以及 Luma Dialog → Select 在浅深色切换时保持打开状态。类型检查、可复现构建、非法样式拒绝和干净消费者包安装均通过；React 19.2.8 消费者仍只有一份 React / React DOM，未使用的 Dialog / Select JS 仍被裁剪。
+
+当前三风格 CSS 为 20,872 字节，gzip 3,347 字节；Inter WOFF2 为 48,256 字节，Geist WOFF2 为 29,400 字节。最小消费者 minified JS 仍为 224,435 字节，包含 React / React DOM，不能视为公共库的增量成本。
+
+追加原始报告位于 `%TEMP%/ste-ui-acceptance-1793088474591/browser.json` 和 `%TEMP%/ste-ui-acceptance-1793088508495/st.json`，同目录保留截图。构建 scope 为 `ste-62c252cdc53f`，dist 摘要为 `054db9a31297f30d16126bea6a9e889da2b98c059349713d1bc676af59077d49`。完整控件覆盖与像素级对照仍在后续第 3 步推进；平台验证边界沿用上文。
