@@ -1,0 +1,8 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["vite/client"],
+    "paths": { "@ste/ui": ["../packages/ui/src/index.ts"] }
+  },
+  "include": ["src.ts", "vite.config.ts", "../fixtures/consumer.tsx"]
+}

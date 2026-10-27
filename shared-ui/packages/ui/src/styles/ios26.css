@@ -1,0 +1,58 @@
+[data-ste-ui="__SCOPE__"][data-appearance="ios26"] {
+  --ste-background: #f2f2f7;
+  --ste-foreground: #161618;
+  --ste-surface: #fff;
+  --ste-surface-foreground: #161618;
+  --ste-primary: #0066d6;
+  --ste-primary-foreground: #fff;
+  --ste-secondary: #e5e5ea;
+  --ste-secondary-foreground: #161618;
+  --ste-muted: #ededf1;
+  --ste-muted-foreground: #626267;
+  --ste-border: #c5c5cc;
+  --ste-input: #b8b8c1;
+  --ste-ring: #0066d6;
+  --ste-destructive: #c83228;
+  --ste-radius: 1.25rem;
+  --ste-control-radius: calc(var(--ste-radius) * 0.6);
+  --ste-control-height: 2.75rem;
+  --ste-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+[data-ste-ui="__SCOPE__"][data-appearance="ios26"][data-tone="dark"] {
+  --ste-background: #000;
+  --ste-foreground: #f5f5f7;
+  --ste-surface: #1c1c1e;
+  --ste-surface-foreground: #f5f5f7;
+  --ste-primary: #70b8ff;
+  --ste-primary-foreground: #061627;
+  --ste-secondary: #353538;
+  --ste-secondary-foreground: #f5f5f7;
+  --ste-muted: #2c2c2e;
+  --ste-muted-foreground: #aeafb8;
+  --ste-border: #56565d;
+  --ste-input: #686871;
+  --ste-ring: #70b8ff;
+  --ste-destructive: #ff827a;
+}
+[data-ste-ui="__SCOPE__"][data-appearance="ios26"] [data-slot="dialog-content"],
+[data-ste-ui="__SCOPE__"][data-appearance="ios26"] [data-slot="select-content"] {
+  border-radius: var(--ste-radius);
+  box-shadow: 0 16px 64px #0003;
+  background: var(--ste-surface);
+}
+@supports (backdrop-filter: blur(20px)) {
+  [data-ste-ui="__SCOPE__"][data-appearance="ios26"][data-reduce-transparency="false"]
+    [data-slot="dialog-content"],
+  [data-ste-ui="__SCOPE__"][data-appearance="ios26"][data-reduce-transparency="false"]
+    [data-slot="select-content"] {
+    background: color-mix(in srgb, var(--ste-surface) 90%, transparent);
+    backdrop-filter: blur(20px) saturate(1.2);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  [data-ste-ui="__SCOPE__"][data-appearance="ios26"] [data-slot="dialog-content"],
+  [data-ste-ui="__SCOPE__"][data-appearance="ios26"] [data-slot="select-content"] {
+    background: var(--ste-surface);
+    backdrop-filter: none;
+  }
+}

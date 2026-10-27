@@ -1,0 +1,22 @@
+{
+  "capturedAt": "2026-10-27",
+  "cli": "shadcn@4.22.1",
+  "requestedPreset": "base-nova",
+  "resolvedStyle": "base-nova",
+  "commands": [
+    "pnpm dlx shadcn@4.22.1 init --name nova-baseline --template vite --preset base-nova --base base --no-monorepo --yes (CLI rejected preset name)",
+    "pnpm dlx shadcn@4.22.1 init --name nova-baseline --template vite --preset nova --base base --no-monorepo --yes",
+    "pnpm dlx shadcn@4.22.1 docs button input dialog select",
+    "pnpm dlx shadcn@4.22.1 add button input dialog select --yes"
+  ],
+  "font": { "package": "@fontsource-variable/geist", "version": "5.3.0", "subset": "latin", "weight": "100 900", "style": "normal", "license": "OFL-1.1" },
+  "adaptations": [
+    "Original generated TSX, config, CSS and package manifest are kept unchanged in this directory.",
+    "Production selectors use scoped data-slot rules; class variants become data-variant/data-size while Base UI interaction primitives remain.",
+    "Global Tailwind Preflight, body/html reset, .dark selector, full shadcn styles and tw-animate-css imports are excluded. Seven prefixed semantic Tailwind utilities are explicitly compiled without layers.",
+    "Only locally shipped Geist Latin normal variable font is included. CJK uses platform sans-serif. Font family and keyframes are build-namespaced.",
+    "Minimal CSS preserves neutral Nova tokens and principal default dimensions. Some compound utility states, icon spacing and button-group variants are deferred; visual pixel equivalence has not been certified.",
+    "Dialog footer and close affordance are composed through Base UI; portal attributes and theme variables follow UIRoot. iOS 26 is an initial four-control appearance, not the full phase 3 theme.",
+    "Button retains data-slot=button when used as a render target for DialogTrigger/DialogClose, while events, refs and consumer attributes continue through the primitive. The built-in icon close uses data-icon-close for its positioning."
+  ]
+}

@@ -1,0 +1,8 @@
+node_modules/
+**/dist/
+.acceptance/
+artifacts/
+nova-baseline/
+packages/ui/upstream/
+packages/ui/src/build-scope.ts
+pnpm-lock.yaml

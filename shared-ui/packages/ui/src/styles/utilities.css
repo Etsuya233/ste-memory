@@ -1,0 +1,11 @@
+@import "tailwindcss/utilities.css" prefix(sui);
+@theme inline prefix(sui) {
+  --color-background: var(--ste-background);
+  --color-foreground: var(--ste-foreground);
+  --color-primary: var(--ste-primary);
+  --color-primary-foreground: var(--ste-primary-foreground);
+  --color-muted: var(--ste-muted);
+  --color-muted-foreground: var(--ste-muted-foreground);
+  --color-border: var(--ste-border);
+}
+@source inline("sui:bg-background sui:text-foreground sui:bg-primary sui:text-primary-foreground sui:bg-muted sui:text-muted-foreground sui:border-border");
