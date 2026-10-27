@@ -78,3 +78,7 @@ Nova 原始生成文件、配置、版本、许可与本地适配差异保存在
 当前三风格 CSS 为 20,872 字节，gzip 3,347 字节；Inter WOFF2 为 48,256 字节，Geist WOFF2 为 29,400 字节。最小消费者 minified JS 仍为 224,435 字节，包含 React / React DOM，不能视为公共库的增量成本。
 
 追加原始报告位于 `%TEMP%/ste-ui-acceptance-1793088474591/browser.json` 和 `%TEMP%/ste-ui-acceptance-1793088508495/st.json`，同目录保留截图。构建 scope 为 `ste-62c252cdc53f`，dist 摘要为 `054db9a31297f30d16126bea6a9e889da2b98c059349713d1bc676af59077d49`。完整控件覆盖与像素级对照仍在后续第 3 步推进；平台验证边界沿用上文。
+
+## 上游源码保留验证
+
+Luma 基线提交后，已在独立入口完成 Button + Dialog 的原始源码、变量桥接、自动扫描和构建隔离验证，生产组件尚未迁移。原始源码指纹、原生 CSS 层叠对照、双 bundle 与真实 ST 结果见[专项记录](./upstream-components-proof.md)。

@@ -1,0 +1,55 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:where([data-tone="dark"], [data-tone="dark"] *));
+
+@utility z-50 {
+  z-index: var(--ste-z-index-base);
+}
+
+[data-ste-ui="__SCOPE__"] {
+  --background: var(--ste-background);
+  --foreground: var(--ste-foreground);
+  --card: var(--ste-surface);
+  --card-foreground: var(--ste-surface-foreground);
+  --popover: var(--ste-surface);
+  --popover-foreground: var(--ste-surface-foreground);
+  --primary: var(--ste-primary);
+  --primary-foreground: var(--ste-primary-foreground);
+  --secondary: var(--ste-secondary);
+  --secondary-foreground: var(--ste-secondary-foreground);
+  --muted: var(--ste-muted);
+  --muted-foreground: var(--ste-muted-foreground);
+  --accent: var(--ste-muted);
+  --accent-foreground: var(--ste-foreground);
+  --destructive: var(--ste-destructive);
+  --border: var(--ste-border);
+  --input: var(--ste-input);
+  --ring: var(--ste-ring);
+  --radius: var(--ste-radius);
+  --font-sans: var(--ste-font-family);
+  font-family: var(--ste-font-family);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ste-foreground);
+  background: var(--ste-background);
+  text-shadow: none;
+  text-align: start;
+}
+
+[data-ste-ui="__SCOPE__"] label {
+  margin: 0;
+}
+[data-ste-ui="__SCOPE__"] :where(button, input) {
+  text-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-ste-ui="__SCOPE__"] *,
+  [data-ste-ui="__SCOPE__"] *::before,
+  [data-ste-ui="__SCOPE__"] *::after {
+    animation: none;
+    transition: none;
+  }
+}

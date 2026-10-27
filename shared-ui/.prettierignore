@@ -1,6 +1,7 @@
 node_modules/
 **/dist/
 .acceptance/
+.upstream-proof/
 artifacts/
 nova-baseline/
 packages/ui/upstream/
