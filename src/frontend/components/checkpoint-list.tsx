@@ -30,7 +30,7 @@ export interface CheckpointUiServices {
     | "remove"
     | "applyRetention"
   >;
-  readonly exportFile: (id: string, raw?: boolean) => Promise<void>;
+  readonly exportFile: (id: string) => Promise<void>;
 }
 export function CheckpointList({
   services,
@@ -212,14 +212,6 @@ export function CheckpointList({
                   onClick={() => void run(() => services.exportFile(point.entry.id))}
                 >
                   导出
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => void run(() => services.exportFile(point.entry.id, true))}
-                >
-                  原始载荷
                 </Button>
                 <Button
                   size="sm"

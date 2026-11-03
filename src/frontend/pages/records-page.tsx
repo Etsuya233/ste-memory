@@ -116,6 +116,9 @@ export function RecordsPage(props: RecordsPageProps) {
     return () => clearTimeout(timeout);
   }, [search, state.context, state.search, workspace]);
   useEffect(() => {
+    setCreatingMemory(false);
+  }, [props.status]);
+  useEffect(() => {
     setHostError(null);
     setHostBusy(false);
     hostOperation.current++;

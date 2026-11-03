@@ -76,6 +76,9 @@ export class ChatSpaceManager {
   }
 
   clearCurrent(): void {
+    if (this.#status?.kind === "branch-detected" && this.#selection) {
+      this.ports.persistence.release(this.#selection.target.identity);
+    }
     this.#selection = undefined;
     this.#status = undefined;
     for (const listener of this.#listeners) {

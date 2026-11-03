@@ -89,9 +89,21 @@ export function decodeChatMirrorFile(value: unknown): ChatMirrorFile | null {
     if (file.spaceId !== data.space.id) {
       return null;
     }
-    const checkpoints =
+    const checkpointState =
       envelopeVersion < 4 ? emptyCheckpointState(data.space.stableId) : file.checkpoints;
-    validateCheckpointState(checkpoints);
+    validateCheckpointState(checkpointState);
+    const checkpoints =
+      envelopeVersion < 4
+        ? {
+            ...checkpointState,
+            catalog: {
+              ...checkpointState.catalog,
+              automaticBaseline: data.floorLedger
+                .filter((row) => row.status === "processed")
+                .map((row) => row.floor),
+            },
+          }
+        : checkpointState;
     return { ...file, version: CHAT_MIRROR_VERSION, data, checkpoints };
   } catch {
     return null;

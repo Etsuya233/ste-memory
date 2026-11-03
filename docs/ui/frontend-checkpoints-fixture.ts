@@ -114,14 +114,7 @@ export function createFrontendCheckpoints(options: {
       remove: (id) => service.remove(id),
       applyRetention: () => service.applyRetention(),
     },
-    exportFile: async (id, raw = false) => {
-      if (raw) {
-        downloadTextFile(
-          JSON.stringify(await service.exportRaw(id), null, 2),
-          "ste-memory-checkpoint-preview.raw.json",
-        );
-        return;
-      }
+    exportFile: async (id) => {
       const snapshot = await service.export(id);
       downloadTextFile(
         serializeBackupFile(

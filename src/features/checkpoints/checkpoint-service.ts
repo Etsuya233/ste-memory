@@ -478,21 +478,6 @@ export class CheckpointService {
     this.assertContext(context);
     return snapshot;
   }
-  async exportRaw(id: string): Promise<{
-    format: "ste-memory-checkpoint";
-    version: 1;
-    entry: CheckpointEntry;
-    payload: CheckpointPayload;
-  }> {
-    const context = this.capture();
-    const entry = (await this.list()).find((point) => point.entry.id === id)?.entry;
-    if (!entry) {
-      throw new Error("回溯点不存在");
-    }
-    const payload = await this.readPayload(entry, context.target.identity);
-    this.assertContext(context);
-    return { format: "ste-memory-checkpoint", version: 1, entry, payload };
-  }
   async rename(id: string, label: string | null): Promise<void> {
     await this.edit(id, label);
   }

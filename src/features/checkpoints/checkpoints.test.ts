@@ -102,7 +102,7 @@ function harness(options: Partial<CheckpointSettings> = {}) {
   };
 }
 
-describe("回溯协议与消息前缀", () => {
+describe("回溯协议", () => {
   it.each(["", "abc", "你好 🌧️", "a".repeat(1000000)])("SHA-256 与标准实现一致 %#", (text) => {
     expect(sha256(text)).toBe(createHash("sha256").update(text, "utf8").digest("hex"));
   });
@@ -141,6 +141,35 @@ describe("回溯协议与消息前缀", () => {
 });
 
 describe("回溯双处存储与成功任务", () => {
+  it("旧聊天已有处理进度不计入新增楼层，累计十个新楼层后才保存", async () => {
+    const h = harness();
+    const ledger = Array.from({ length: 20 }, (_, floor) => ({
+      floor,
+      status: "processed" as const,
+      updatedAt: "old",
+    }));
+    const unit = { ...h.unit, floorLedger: ledger };
+    const file = { ...createChatMirrorFile(unit, unit.space.id, "now", "test"), version: 3 };
+    h.files.read = async () => file;
+    const loaded = (await h.persistence.load(h.target(), unit.space.id))!;
+    h.persistence.remember(h.target(), loaded, h.binding);
+    expect(h.persistence.checkpointState(h.target().identity)!.catalog.automaticBaseline).toEqual(
+      ledger.map((row) => row.floor),
+    );
+    await h.commit({
+      ...loaded,
+      floorLedger: ledger.map((row) => ({ ...row, updatedAt: "refilled" })),
+    });
+    await h.service.taskSucceeded(unit.space.id, false, 0);
+    expect(await h.service.list()).toEqual([]);
+    for (let floor = 20; floor < 30; floor++) {
+      ledger.push({ floor, status: "processed", updatedAt: "new" });
+      await h.commit({ ...loaded, floorLedger: [...ledger] });
+      await h.service.taskSucceeded(unit.space.id, false, floor);
+      expect(await h.service.list()).toHaveLength(floor === 29 ? 1 : 0);
+    }
+  });
+
   it("自动点关联任务结束楼层，手动点关联当前末层，空聊天记为-1", async () => {
     const h = harness({ floorInterval: 1 });
     await h.commit({
@@ -305,7 +334,7 @@ describe("回溯双处存储与成功任务", () => {
     });
     expect(await h.service.list()).toEqual([]);
   });
-  it("损坏或更高版本的历史载荷明确报错且仍可原样导出", async () => {
+  it("损坏或更高版本的历史载荷明确报错且保留存档", async () => {
     const h = harness();
     await h.service.create();
     const point = (await h.service.list())[0]!.entry;
@@ -319,7 +348,7 @@ describe("回溯双处存储与成功任务", () => {
       },
     });
     await expect(h.service.export(point.id)).rejects.toThrow();
-    expect((await h.service.exportRaw(point.id)).payload.data).toBe("损坏压缩内容");
+    expect(h.persistence.checkpointState(h.target().identity)?.catalog.entries).toHaveLength(1);
     h.persistence.updateCheckpoints(h.target().identity, {
       ...state,
       catalog: {
@@ -328,7 +357,7 @@ describe("回溯双处存储与成功任务", () => {
       },
     });
     await expect(h.service.export(point.id)).rejects.toThrow();
-    expect((await h.service.exportRaw(point.id)).payload.schemaVersion).toBe(999);
+    expect(h.persistence.checkpointState(h.target().identity)?.catalog.entries).toHaveLength(1);
   });
 
   it("旧pending可放弃且不删除已成功副本", async () => {

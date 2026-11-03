@@ -6,14 +6,7 @@ import { downloadTextFile } from "../../infrastructure/browser/download.ts";
 export function createCheckpointServices(runtime: SteMemoryRuntime): CheckpointUiServices {
   return {
     service: runtime.checkpoints,
-    exportFile: async (id, raw = false) => {
-      if (raw) {
-        downloadTextFile(
-          JSON.stringify(await runtime.checkpoints.exportRaw(id), null, 2),
-          `ste-memory-checkpoint-${id}.raw.json`,
-        );
-        return;
-      }
+    exportFile: async (id) => {
       const snapshot = await runtime.checkpoints.export(id);
       const file = createBackupFile(
         { spaces: [snapshot] },

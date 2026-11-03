@@ -230,6 +230,24 @@ describe("当前聊天空间的候选提交", () => {
     expect(h.retire).toHaveBeenCalledTimes(1);
   });
 
+  it("离开未处理分支释放目录，再次打开仍可从聊天文件加载", async () => {
+    const h = harness();
+    await h.manager.syncToCurrentChat();
+    const source = h.files.get(h.target().identity)!;
+    h.select("branch");
+    h.metadata.set(h.target().identity, source.binding);
+    h.files.set(h.target().identity, source);
+    await h.manager.syncToCurrentChat();
+    const identity = h.target().identity;
+    expect(h.persistence.checkpointState(identity)).toBeDefined();
+    h.select("other");
+    expect(h.persistence.current(identity)).toBeUndefined();
+    expect(h.persistence.checkpointState(identity)).toBeUndefined();
+    expect(h.files.get(identity)).toBe(source);
+    h.select("branch");
+    expect((await h.manager.syncToCurrentChat()).kind).toBe("branch-detected");
+    expect(h.persistence.checkpointState(identity)).toBeDefined();
+  });
   it("分支克隆只读源快照，不清理原聊天辅助数据", async () => {
     const h = harness();
     await h.manager.syncToCurrentChat();
