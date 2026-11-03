@@ -7,7 +7,6 @@ import {
   emptyCheckpointState,
   retainCheckpoints,
   type CheckpointState,
-  type ChatPrefix,
 } from "../checkpoints/checkpoint-model.ts";
 
 /** 保存任务捕获文件身份，离开聊天后也不能从活动聊天推导保存目标。 */
@@ -126,14 +125,6 @@ export class ChatSnapshotPersistence {
     }
   }
 
-  updatePrefix(identity: string, prefix: ChatPrefix): void {
-    const state = this.checkpointState(identity);
-    if (!state) {
-      throw new Error("当前聊天尚未加载回溯目录");
-    }
-    this.updateCheckpoints(identity, { ...state, prefix });
-  }
-
   saveCheckpointCatalog(identity: string): Promise<void> {
     const content = this.current(identity);
     if (!content) {
@@ -160,6 +151,7 @@ export class ChatSnapshotPersistence {
       entry.active = false;
       if (entry.pending?.operation !== "replacement") {
         entry.content = undefined;
+        entry.checkpoints = undefined;
         entry.pending = undefined;
       }
     }
@@ -210,6 +202,17 @@ export class ChatSnapshotPersistence {
     confirmed?: () => Promise<void>,
   ): Promise<void> {
     this.pruneCheckpoints(target.identity, snapshot.space.stableId);
+    const state = this.checkpointState(target.identity)!;
+    this.updateCheckpoints(target.identity, {
+      ...state,
+      catalog: {
+        ...state.catalog,
+        revision: state.catalog.revision + 1,
+        automaticBaseline: snapshot.floorLedger
+          .filter((row) => row.status === "processed")
+          .map((row) => row.floor),
+      },
+    });
     return this.schedule(
       new ChatSnapshotSaveTask(
         { target, snapshot, binding, checkpoints: this.entry(target.identity).checkpoints },
@@ -319,6 +322,7 @@ export class ChatSnapshotPersistence {
       entry.pending = undefined;
       if (!entry.active) {
         entry.content = undefined;
+        entry.checkpoints = undefined;
       }
       this.setStatus(entry, {
         kind: task.operation === "update" ? "submitted" : "verified",

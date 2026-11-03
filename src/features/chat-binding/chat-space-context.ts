@@ -51,7 +51,6 @@ export type SpaceContextStatus =
     }
   | {
       readonly kind: "branch-detected";
-      readonly calibration?: boolean;
       readonly binding: ChatSpaceBinding;
       readonly space: MemorySpace;
       readonly originalChatIdentity: string;

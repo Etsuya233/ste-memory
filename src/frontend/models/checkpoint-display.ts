@@ -1,5 +1,5 @@
-export function prefixRange(length: number): string {
-  return length === 0 ? "空对话" : `#0–#${length - 1}`;
+export function checkpointFloorLabel(floor: number): string {
+  return floor === -1 ? "空聊天" : `#${floor}`;
 }
 export function processedFloorRanges(floors: readonly number[]): string {
   const ordered = [...new Set(floors)].sort((a, b) => a - b);

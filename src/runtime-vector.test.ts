@@ -31,10 +31,7 @@ async function setup(embedding: VectorEmbeddingPort) {
     groupId: null,
     name2: "向量测试",
     characters: [{ avatar: "other.png" }, { avatar: "vector.png" }],
-    chat: [
-      { mes: "开场", name: "向量测试", is_user: false },
-      { mes: "你好", name: "用户", is_user: true },
-    ],
+    chat: [{}, {}],
     chatMetadata: {},
     saveMetadataDebounced: vi.fn(),
     eventSource: {
@@ -627,7 +624,7 @@ it("manual SQL automatically prepares semantic statements, shares cached vectors
   expect(
     (await runtime.sqlConsole.execute(spaceId, "SELECT value FROM console_only")).results[0]!.rows,
   ).toEqual([["ok"]]);
-  context.chat = [...context.chat!, { name: "用户", is_user: true, mes: "最后保存的用户消息" }];
+  context.chat = [{ is_user: true, mes: "最后保存的用户消息" }];
   expect(
     (await runtime.sqlConsole.execute(spaceId, "SELECT :last_user_message AS message")).results[0]!
       .rows,

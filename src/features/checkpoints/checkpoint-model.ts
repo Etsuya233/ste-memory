@@ -28,11 +28,6 @@ export function parseCheckpointSettings(value: unknown): CheckpointSettings {
   return settings as CheckpointSettings;
 }
 
-export interface ChatPrefix {
-  readonly version: 1;
-  readonly length: number;
-  readonly digest: string;
-}
 export interface CheckpointEntry {
   readonly id: string;
   readonly sequence: number;
@@ -40,7 +35,7 @@ export interface CheckpointEntry {
   readonly reason: "manual" | "fill" | "initialization";
   readonly label: string | null;
   readonly includesRevisionHistory: boolean;
-  readonly prefix: ChatPrefix;
+  readonly floor: number;
   readonly snapshotHash: string;
   readonly processedFloors: readonly number[];
 }
@@ -59,16 +54,10 @@ export interface CheckpointCatalog {
   readonly automaticBaseline: readonly number[];
 }
 export interface CheckpointState {
-  readonly prefix: ChatPrefix | null;
   readonly restoredFrom: string | null;
   readonly catalog: CheckpointCatalog;
 }
 const digestSchema = Type.String({ pattern: "^[a-f0-9]{64}$" });
-const prefixSchema = Type.Object({
-  version: Type.Literal(1),
-  length: Type.Integer({ minimum: 0 }),
-  digest: digestSchema,
-});
 const entrySchema = Type.Object({
   id: Type.String({ minLength: 1 }),
   sequence: Type.Integer({ minimum: 1 }),
@@ -80,12 +69,11 @@ const entrySchema = Type.Object({
   ]),
   label: Type.Union([Type.String(), Type.Null()]),
   includesRevisionHistory: Type.Boolean(),
-  prefix: prefixSchema,
+  floor: Type.Integer({ minimum: -1 }),
   snapshotHash: digestSchema,
   processedFloors: Type.Array(Type.Integer({ minimum: 0 })),
 });
 export const checkpointStateSchema = Type.Object({
-  prefix: Type.Union([prefixSchema, Type.Null()]),
   restoredFrom: Type.Union([Type.String(), Type.Null()]),
   catalog: Type.Object({
     version: Type.Literal(1),
@@ -106,7 +94,6 @@ export const checkpointStateSchema = Type.Object({
 });
 export function emptyCheckpointState(lineageId: string): CheckpointState {
   return {
-    prefix: null,
     restoredFrom: null,
     catalog: {
       version: 1,
@@ -149,4 +136,13 @@ export function retainCheckpoints(catalog: CheckpointCatalog, count: number): Ch
       Object.entries(catalog.snapshots).filter(([hash]) => hashes.has(hash)),
     ),
   };
+}
+
+export function recommendCheckpoint(
+  entries: readonly CheckpointEntry[],
+  lastFloor: number,
+): CheckpointEntry | undefined {
+  return entries
+    .filter((entry) => entry.floor <= lastFloor)
+    .sort((a, b) => b.floor - a.floor || b.sequence - a.sequence)[0];
 }

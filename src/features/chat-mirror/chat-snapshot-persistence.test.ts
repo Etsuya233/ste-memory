@@ -8,6 +8,7 @@ import { migrateMemorySpaceSnapshot } from "../memory-snapshot/snapshot-migratio
 import { legacySnapshotFixture } from "../memory-snapshot/snapshot-test-fixture.ts";
 import type { ChatSpaceBinding } from "../chat-binding/chat-space-context.ts";
 import type { ChatMirrorFile } from "./chat-mirror-file.ts";
+import { emptyCheckpointState } from "../checkpoints/checkpoint-model.ts";
 
 const target: ChatFileTarget = { kind: "group", identity: "A", chatId: "A" };
 const unit = () =>
@@ -51,6 +52,40 @@ function deferred() {
 }
 
 describe("宿主提交与完整文件核验", () => {
+  it("离开普通聊天释放整个目录载荷，待核验替换仅保留候选所需状态", async () => {
+    const h = harness();
+    h.persistence.remember(target, unit(), binding);
+    const state = emptyCheckpointState("lineage");
+    const retained = {
+      ...state,
+      catalog: {
+        ...state.catalog,
+        snapshots: {
+          ["a".repeat(64)]: {
+            encoding: "gzip-base64-v1" as const,
+            schemaVersion: 3,
+            data: "payload",
+          },
+        },
+      },
+    };
+    h.persistence.updateCheckpoints("A", retained);
+    h.persistence.release("A");
+    expect(h.persistence.current("A")).toBeUndefined();
+    expect(h.persistence.checkpointState("A")).toBeUndefined();
+    h.persistence.remember(target, unit(), binding);
+    h.persistence.updateCheckpoints("A", retained);
+    vi.mocked(h.store.verify).mockRejectedValueOnce(new Error("核验离线"));
+    await expect(h.persistence.replace(target, unit(), binding)).rejects.toThrow("核验离线");
+    h.persistence.release("A");
+    expect(h.persistence.current("A")).toBeDefined();
+    expect(h.persistence.checkpointState("A")!.catalog.snapshots).toEqual(
+      retained.catalog.snapshots,
+    );
+    await h.persistence.forceSync(target, binding, unit(), () => {});
+    expect(h.persistence.current("A")).toBeUndefined();
+    expect(h.persistence.checkpointState("A")).toBeUndefined();
+  });
   it("普通提交同步发布两个键并即时调用宿主，不读取文件且只表示未核验", async () => {
     const h = harness();
     const saving = h.persistence.saveCommitted(target, binding, unit());

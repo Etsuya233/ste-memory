@@ -1,5 +1,4 @@
 import { CheckpointService } from "../../src/features/checkpoints/checkpoint-service.ts";
-import { capturePrefix, projectMessages } from "../../src/features/checkpoints/checkpoint-codec.ts";
 import {
   ChatSnapshotPersistence,
   type ChatFileTarget,
@@ -24,6 +23,7 @@ export function createFrontendCheckpoints(options: {
   let generation = 0;
   let messageCount = 40;
   let failLocal = false;
+  let failRestore = false;
   const db = new SteMemoryDatabase("ste-memory-checkpoints-preview");
   const local = new IndexedDbCheckpoints(db);
   const put = local.put.bind(local);
@@ -53,14 +53,6 @@ export function createFrontendCheckpoints(options: {
     identity: options.current().chatKey,
     chatId: options.current().chatKey,
   });
-  const messages = () =>
-    projectMessages(
-      Array.from({ length: messageCount }, (_, i) => ({
-        mes: `预览剧情 ${i}`,
-        name: i % 2 ? "用户" : "爱丽丝",
-        is_user: i % 2 === 1,
-      })),
-    );
   function remember() {
     const unit = options.read();
     persistence.remember(target(), unit, {
@@ -75,7 +67,6 @@ export function createFrontendCheckpoints(options: {
       identity = current;
       generation++;
       remember();
-      persistence.updatePrefix(identity, capturePrefix(messages()));
     }
   }
   const service = new CheckpointService({
@@ -84,14 +75,17 @@ export function createFrontendCheckpoints(options: {
     settings: options.settings,
     target,
     generation: () => generation,
-    messages,
+    lastFloor: () => messageCount - 1,
     assertWritable: () => {},
     createId: () => crypto.randomUUID(),
     now: () => new Date().toISOString(),
-    restore: async (unit, prefix) => {
+    restore: async (unit) => {
+      if (failRestore) {
+        failRestore = false;
+        throw new Error("预览模拟：恢复失败");
+      }
       await options.apply(unit);
       remember();
-      persistence.updatePrefix(target().identity, prefix);
     },
   });
   const ui: CheckpointUiServices = {
@@ -115,7 +109,7 @@ export function createFrontendCheckpoints(options: {
       },
       subscribe: service.subscribe,
       preview: (id, source) => service.preview(id, source),
-      restore: (preview, branch) => service.restore(preview, branch),
+      restore: (preview) => service.restore(preview),
       rename: (id, name) => service.rename(id, name),
       remove: (id) => service.remove(id),
       applyRetention: () => service.applyRetention(),
@@ -143,6 +137,9 @@ export function createFrontendCheckpoints(options: {
     service,
     failNextLocal: () => {
       failLocal = true;
+    },
+    failNextRestore: () => {
+      failRestore = true;
     },
     setMessages: (count: number) => {
       messageCount = count;

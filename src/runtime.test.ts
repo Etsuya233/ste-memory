@@ -53,10 +53,7 @@ function fakeStContext(overrides: Partial<StContext> = {}): {
       { avatar: "other2.png" },
       { avatar: "alice.png" },
     ],
-    chat: [
-      { mes: "开场", name: "爱丽丝", is_user: false },
-      { mes: "你好", name: "用户", is_user: true },
-    ],
+    chat: [{}, {}],
     chatMetadata,
     saveMetadataDebounced: vi.fn(),
     eventSource: {
@@ -1178,7 +1175,7 @@ describe("startSteMemory（组合根：持久层 + 事件桥 + 首次同步）",
     expect(context.chatMetadata.otherPlugin).toBe("B 独有数据");
   });
 
-  it("较早分支从源聊天本机回溯点恢复，保留stable谱系并清除分支文件未来载荷", async () => {
+  it("分支从自己的文件克隆，原聊天文件保持原内容并可重新加载", async () => {
     const db = createTestDatabase();
     const { context, handlers } = fakeStContext();
     const ports = createRuntimeTestPorts(() => context);
@@ -1186,13 +1183,6 @@ describe("startSteMemory（组合根：持久层 + 事件桥 + 首次同步）",
       createDb: () => db,
       log: fakeLog(),
       ...ports,
-      settingsStore: {
-        read: () => ({
-          ...DEFAULT_SETTINGS,
-          checkpoints: { ...DEFAULT_SETTINGS.checkpoints, chatRetention: 1 },
-        }),
-        write: () => {},
-      },
     });
     const original = runtime.manager.getStatus();
     if (original?.kind !== "active") {
@@ -1205,34 +1195,28 @@ describe("startSteMemory（组合根：持久层 + 事件桥 + 首次同步）",
       (item) => item.key === "name",
     )!;
     const record = await runtime.records.create(original.space.id, table.id, {
-      payload: { [field.id]: "分支文件旧内容" },
+      payload: { [field.id]: "原空间较新内容" },
     });
     if (!record) {
       throw new Error("expect record created");
     }
-    await runtime.tasks.markFloorStatuses(original.space.id, 0, 0, "processed");
-    const earlyUnit = await runtime.backup.exportCurrentSpace();
-    await runtime.checkpoints.create("较早点");
-    const early = (await runtime.checkpoints.list())[0]!.entry;
-    const originalMessages = structuredClone(context.chat!);
-    context.chat = [...context.chat!, { mes: "后续剧情", name: "爱丽丝", is_user: false }];
-    await runtime.records.update(original.space.id, table.id, record.id, {
-      patch: { [field.id]: "原空间较新内容" },
-      expectedRevisionId: record.revisionId,
-      revisionSource: "user",
-    });
-    await runtime.tasks.markFloorStatuses(original.space.id, 2, 2, "processed");
-    const sourceSession = runtime.queryChat.store.create({
-      chatKey: "char:3:story",
-      spaceId: original.space.id,
-    });
-    await runtime.queryChat.store.flush();
-    await runtime.checkpoints.create("未来点");
-    const future = (await runtime.checkpoints.list())[0]!.entry;
+    const currentUnit = await runtime.backup.exportCurrentSpace();
     const originalMetadata = structuredClone(context.chatMetadata);
+    const branchUnit = structuredClone(currentUnit);
+    Object.assign(branchUnit.records[0]!, {
+      payload: { [field.id]: "分支文件旧内容" },
+      updatedAt: "2026-08-01T00:00:00.000Z",
+    });
     context.chatId = "branch-story";
-    context.chat = originalMessages;
-    context.chatMetadata = structuredClone(originalMetadata);
+    context.chatMetadata = {
+      [CHAT_METADATA_BINDING_KEY]: structuredClone(original.binding),
+      [CHAT_METADATA_MIRROR_KEY]: createChatMirrorFile(
+        branchUnit,
+        original.space.id,
+        "2026-08-01T00:00:00.000Z",
+        "test",
+      ),
+    };
     await handlers.get("chat_id_changed")!("branch-story");
     expect(runtime.manager.getStatus()).toMatchObject({ kind: "branch-detected" });
     expect(await runtime.spaces.find(original.space.id)).toBeUndefined();
@@ -1240,26 +1224,13 @@ describe("startSteMemory（组合根：持久层 + 事件桥 + 首次同步）",
       ports.snapshotWrites.filter((write) => write.target.identity === "char:3:story").at(-1)!.file
         .data.records[0]!.payload[field.id],
     ).toBe("原空间较新内容");
-    const source = {
-      identity: "char:3:story",
-      lineageId: runtime.persistence.checkpointState("char:3:branch-story")!.catalog.lineageId,
-    };
-    const choices = await runtime.checkpoints.list(source);
-    expect(choices.find((view) => view.entry.id === early.id)).toMatchObject({
-      compatible: true,
-      locations: ["local"],
+    const cloned = await runtime.manager.resolveBranch({
+      action: "clone",
+      sourceSpaceId: original.space.id,
     });
-    expect(choices.find((view) => view.entry.id === future.id)?.compatible).toBe(false);
-    await expect(
-      runtime.manager.resolveBranch({ action: "clone", sourceSpaceId: original.space.id }),
-    ).rejects.toThrow("相容");
-    await runtime.checkpoints.restore(await runtime.checkpoints.preview(early.id, source), true);
-    const cloned = runtime.manager.getStatus()!;
     if (cloned.kind !== "active") {
       throw new Error("expect cloned active");
     }
-    expect(cloned.space.id).not.toBe(original.space.id);
-    expect(cloned.space.stableId).toBe(original.space.stableId);
     const clonedTable = (await runtime.tables.list(cloned.space.id)).find(
       (item) => item.key === "characters",
     )!;
@@ -1276,67 +1247,12 @@ describe("startSteMemory（组合根：持久层 + 事件桥 + 首次同步）",
     expect(context.chatMetadata![CHAT_METADATA_MIRROR_KEY]).toMatchObject({
       spaceId: cloned.space.id,
     });
-    expect(runtime.persistence.checkpointState("char:3:branch-story")!.catalog.snapshots).toEqual(
-      {},
-    );
-    expect((await runtime.backup.exportCurrentSpace()).floorLedger).toEqual(earlyUnit.floorLedger);
-    expect(await db.assistantSessions.get(sourceSession.id)).toBeDefined();
     context.chatId = "story";
     context.chatMetadata = originalMetadata;
-    context.chat = [...originalMessages, { mes: "后续剧情", name: "爱丽丝", is_user: false }];
     await handlers.get("chat_id_changed")!("story");
     expect(
       (await runtime.records.find(original.space.id, table.id, record.id))?.payload[field.id],
     ).toBe("原空间较新内容");
-    context.chat = originalMessages;
-    runtime.manager.checkCompatibility();
-    expect(runtime.publicRead.getContext().available).toBe(false);
-    await runtime.checkpoints.restore(await runtime.checkpoints.preview(early.id));
-    expect(runtime.publicRead.getContext().available).toBe(true);
-    expect(await db.assistantSessions.get(sourceSession.id)).toBeUndefined();
-  });
-
-  it("历史保留均为0时仍可复制已证明相容的当前记忆，预览后消息变化拒绝旧确认", async () => {
-    const db = createTestDatabase();
-    const { context, handlers } = fakeStContext();
-    const ports = createRuntimeTestPorts(() => context);
-    const runtime = await startTestRuntime(() => context, {
-      createDb: () => db,
-      log: fakeLog(),
-      ...ports,
-      settingsStore: {
-        read: () => ({
-          ...DEFAULT_SETTINGS,
-          checkpoints: { ...DEFAULT_SETTINGS.checkpoints, chatRetention: 0, localRetention: 0 },
-        }),
-        write: () => {},
-      },
-    });
-    const source = await runtime.backup.exportCurrentSpace();
-    const first = context.chat![0] as Record<string, unknown>;
-    first.is_system = true;
-    expect(runtime.manager.checkCompatibility()?.kind).toBe("active");
-    first.is_system = false;
-    expect(runtime.manager.checkCompatibility()?.kind).toBe("active");
-    context.chatId = "compatible-branch";
-    context.chatMetadata = structuredClone(context.chatMetadata);
-    await handlers.get("chat_id_changed")!();
-    const stale = runtime.manager.previewCurrentBranch()!;
-    expect(stale.prefix.length).toBe(2);
-    context.chat = [...context.chat!, { name: "用户", mes: "新增", is_user: true }];
-    await expect(async () => stale.apply()).rejects.toThrow("变化");
-    const preview = runtime.manager.previewCurrentBranch()!;
-    const result = await preview.apply();
-    expect(result.kind).toBe("active");
-    const restored = await runtime.backup.exportCurrentSpace();
-    expect(restored.space.id).not.toBe(source.space.id);
-    expect(restored.space.stableId).toBe(source.space.stableId);
-    expect(runtime.persistence.checkpointState("char:3:compatible-branch")!.prefix).toEqual(
-      stale.prefix,
-    );
-    expect(
-      runtime.persistence.checkpointState("char:3:compatible-branch")!.catalog.entries,
-    ).toEqual([]);
   });
 
   it("已有绑定和完整聊天快照：启动从文件加载真实 SQLite", async () => {
@@ -1675,7 +1591,7 @@ describe("startSteMemory（组合根：持久层 + 事件桥 + 首次同步）",
 
   it("填表任务接线（ticket 13）：启动把非终态任务标记 interrupted（关页不自动重放）；tasks 暴露可用", async () => {
     const db = createTestDatabase();
-    const { context } = fakeStContext({ chat: [{ mes: "hi", name: "爱丽丝" }] });
+    const { context } = fakeStContext({ chat: [{ mes: "hi" }] });
     // 预置一个 running 任务（模拟上一页会话遗留）：启动后应被标记 interrupted
     const tasks = new DexieFillTaskRepository(db);
     await tasks.create({
@@ -2206,5 +2122,64 @@ describe("已激活候选的核验恢复", () => {
     await runtime.forceSyncMemory();
     expect((await runtime.backup.exportCurrentSpace()).space.id).toBe(candidate.space.id);
     expect(runtime.persistence.getStatus("char:3:story").kind).toBe("verified");
+  });
+});
+
+describe("回溯点主动恢复与预设基准", () => {
+  it("编辑、swipe和删除消息保持活动记忆可用，仍可主动恢复已有点", async () => {
+    const db = createTestDatabase();
+    const { context, handlers } = fakeStContext({
+      chat: [{ name: "角色", mes: "开场", is_user: false }],
+    });
+    const runtime = await startTestRuntime(() => context, { createDb: () => db, log: fakeLog() });
+    const original = await runtime.backup.exportCurrentSpace();
+    await runtime.checkpoints.create("旧点");
+    const id = (await runtime.checkpoints.list())[0]!.entry.id;
+    const preview = await runtime.checkpoints.preview(id);
+    context.chat = [{ name: "角色", mes: "改写后的swipe", is_user: false }];
+    handlers.get("message_edited")?.();
+    context.chat = [];
+    handlers.get("message_deleted")?.();
+    expect(runtime.manager.getStatus()?.kind).toBe("active");
+    expect(runtime.publicRead.getContext().available).toBe(true);
+    await runtime.checkpoints.restore(preview);
+    const restored = await runtime.backup.exportCurrentSpace();
+    expect(restored.space.id).not.toBe(original.space.id);
+    expect(restored.space.stableId).toBe(original.space.stableId);
+    expect(runtime.publicRead.getContext().available).toBe(true);
+  });
+  it("应用预设清空记录与台账并重置自动累计，重填同楼层能够再建点", async () => {
+    const db = createTestDatabase();
+    const { context } = fakeStContext();
+    const runtime = await startTestRuntime(() => context, {
+      createDb: () => db,
+      log: fakeLog(),
+      settingsStore: {
+        read: () => ({
+          ...DEFAULT_SETTINGS,
+          checkpoints: { ...DEFAULT_SETTINGS.checkpoints, floorInterval: 1 },
+        }),
+        write: () => {},
+      },
+    });
+    const original = await runtime.backup.exportCurrentSpace();
+    await runtime.tasks.markFloorStatuses(original.space.id, 0, 0, "processed");
+    await runtime.checkpoints.taskSucceeded(original.space.id, false, 0);
+    expect(runtime.persistence.checkpointState("char:3:story")!.catalog.automaticBaseline).toEqual([
+      0,
+    ]);
+    await runtime.presetApply.applyPreset(original.space.id, SYSTEM_TABLE_PRESET, {
+      chatIdentity: "char:3:story",
+      refreshMacros: () => runtime.macro.kick(),
+    });
+    const rebuilt = await runtime.backup.exportCurrentSpace();
+    expect(rebuilt.records).toEqual([]);
+    expect(rebuilt.floorLedger).toEqual([]);
+    expect(runtime.persistence.checkpointState("char:3:story")!.catalog.automaticBaseline).toEqual(
+      [],
+    );
+    await runtime.tasks.markFloorStatuses(original.space.id, 0, 0, "processed");
+    await runtime.checkpoints.taskSucceeded(original.space.id, false, 0);
+    expect(await runtime.checkpoints.list()).toHaveLength(2);
   });
 });

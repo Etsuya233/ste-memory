@@ -249,14 +249,14 @@ export function RecordsPage(props: RecordsPageProps) {
               </EmptyMedia>
               <EmptyTitle>
                 {props.status?.kind === "branch-detected"
-                  ? "请选择可用记忆存档"
+                  ? "为分支对话准备记忆"
                   : !props.status
                     ? "正在切换对话"
                     : "记忆暂不可用"}
               </EmptyTitle>
               <EmptyDescription>
                 {props.status?.kind === "branch-detected"
-                  ? "按实际消息前缀选择相容回溯点。恢复后的未填楼层需要另行填表，也可以从默认表格预设开始。"
+                  ? "可以复制原对话记忆、选择回溯点，或从默认表格预设开始。回溯点按关联楼层推荐，可自行选择其他点。"
                   : props.status && "humanMsg" in props.status
                     ? props.status.humanMsg
                     : "正在载入当前对话的记忆空间。"}
@@ -264,16 +264,13 @@ export function RecordsPage(props: RecordsPageProps) {
             </EmptyHeader>
             {props.status?.kind === "branch-detected" ? (
               <EmptyContent>
-                {props.checkpoints ? (
-                  <CheckpointList services={props.checkpoints} branch={!props.status.calibration} />
-                ) : (
-                  <Button
-                    disabled={hostBusy}
-                    onClick={() => void runHost(() => props.onResolveBranch("clone"))}
-                  >
-                    复制原有记忆
-                  </Button>
-                )}
+                <Button
+                  disabled={hostBusy}
+                  onClick={() => void runHost(() => props.onResolveBranch("clone"))}
+                >
+                  复制原有记忆
+                </Button>
+                {props.checkpoints ? <CheckpointList services={props.checkpoints} branch /> : null}
                 <Button
                   variant="outline"
                   disabled={hostBusy}

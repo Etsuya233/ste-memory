@@ -1,8 +1,8 @@
 import type { MemorySpaceBackup } from "../backup/index.ts";
 import { migrateMemorySpaceSnapshot } from "../memory-snapshot/snapshot-migration.ts";
-import type { CheckpointPayload, ChatPrefix } from "./checkpoint-model.ts";
+import type { CheckpointPayload } from "./checkpoint-model.ts";
 
-/** 同步 SHA-256 用于同步读取/写入门控；HTTP 局域网 ST 同样可用。 */
+/** 回溯载荷的 SHA-256 内容摘要；HTTP 局域网 ST 同样可用。 */
 const ROUND_CONSTANTS = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
   0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -67,58 +67,6 @@ export function sha256(text: string): string {
   return Array.from(hash, (value) => value.toString(16).padStart(8, "0")).join("");
 }
 
-export interface PrefixMessage {
-  readonly mes: string;
-  readonly name: string;
-  readonly is_user: boolean;
-  readonly systemType: string | null;
-}
-/** 只投影填表语义，隐藏、书签链接、时间和未选中的 swipe 不参与。 */
-export function projectMessages(messages: readonly unknown[]): readonly PrefixMessage[] {
-  return messages.map((message, index) => {
-    if (typeof message !== "object" || message === null) {
-      throw new Error(`楼层 #${index} 消息损坏`);
-    }
-    const item = message as Record<string, unknown>;
-    const extra =
-      typeof item.extra === "object" && item.extra !== null
-        ? (item.extra as Record<string, unknown>)
-        : undefined;
-    if (
-      typeof item.mes !== "string" ||
-      typeof item.name !== "string" ||
-      (item.is_user !== undefined && typeof item.is_user !== "boolean")
-    ) {
-      throw new Error(`楼层 #${index} 消息语义字段损坏`);
-    }
-    return {
-      mes: item.mes,
-      name: item.name,
-      is_user: item.is_user === true,
-      // ST /hide 与 /unhide 改写 is_system；真正消息类型使用稳定的 extra.type。
-      systemType: typeof extra?.type === "string" ? extra.type : null,
-    };
-  });
-}
-export function capturePrefix(
-  messages: readonly PrefixMessage[],
-  length = messages.length,
-): ChatPrefix {
-  if (length > messages.length) {
-    throw new Error("对话前缀已被截断");
-  }
-  return {
-    version: 1,
-    length,
-    digest: sha256(`ste-memory-prefix-v1\n${JSON.stringify(messages.slice(0, length))}`),
-  };
-}
-export function prefixCompatible(prefix: ChatPrefix, messages: readonly PrefixMessage[]): boolean {
-  return (
-    messages.length >= prefix.length &&
-    capturePrefix(messages, prefix.length).digest === prefix.digest
-  );
-}
 export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map(canonicalJson).join(",")}]`;

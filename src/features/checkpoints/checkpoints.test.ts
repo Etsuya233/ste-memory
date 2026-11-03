@@ -13,15 +13,7 @@ import { createBackupFile } from "../backup/backup-codec.ts";
 import { legacySnapshotFixture } from "../memory-snapshot/snapshot-test-fixture.ts";
 import { migrateMemorySpaceSnapshot } from "../memory-snapshot/snapshot-migration.ts";
 import { CheckpointService } from "./checkpoint-service.ts";
-import {
-  capturePrefix,
-  canonicalJson,
-  decodeCheckpoint,
-  encodeCheckpoint,
-  prefixCompatible,
-  projectMessages,
-  sha256,
-} from "./checkpoint-codec.ts";
+import { canonicalJson, decodeCheckpoint, encodeCheckpoint, sha256 } from "./checkpoint-codec.ts";
 import {
   DEFAULT_CHECKPOINT_SETTINGS,
   emptyCheckpointState,
@@ -40,16 +32,6 @@ function snapshot(): MemorySpaceBackup {
     snapshot: legacySnapshotFixture(),
   });
 }
-function messages(count: number) {
-  return projectMessages(
-    Array.from({ length: count }, (_, i) => ({
-      mes: `剧情 ${i} 🌧️`,
-      name: i % 2 ? "用户" : "角色",
-      is_user: i % 2 === 1,
-      is_system: false,
-    })),
-  );
-}
 function harness(options: Partial<CheckpointSettings> = {}) {
   const db = new SteMemoryDatabase(`checkpoints-${crypto.randomUUID()}`);
   databases.push(db);
@@ -61,7 +43,7 @@ function harness(options: Partial<CheckpointSettings> = {}) {
     avatarUrl: "alice.png",
   };
   let generation = 0;
-  let chat = messages(10);
+  let lastFloor = 9;
   let settings = { ...DEFAULT_CHECKPOINT_SETTINGS, ...options };
   let metadata: Record<string, unknown> = {};
   const files: ChatSnapshotFileStore = {
@@ -76,7 +58,6 @@ function harness(options: Partial<CheckpointSettings> = {}) {
   const unit = snapshot();
   const binding = { version: 2 as const, spaceId: unit.space.id, chatIdentity: target.identity };
   persistence.remember(target, unit, binding);
-  persistence.updatePrefix(target.identity, capturePrefix(chat));
   const restore = vi.fn(async () => {});
   let sequence = 0;
   const service = new CheckpointService({
@@ -85,7 +66,7 @@ function harness(options: Partial<CheckpointSettings> = {}) {
     settings: () => settings,
     target: () => target,
     generation: () => generation,
-    messages: () => chat,
+    lastFloor: () => lastFloor,
     assertWritable: () => {},
     restore,
     createId: () => `point-${++sequence}`,
@@ -105,8 +86,8 @@ function harness(options: Partial<CheckpointSettings> = {}) {
     setSettings: (value: Partial<CheckpointSettings>) => {
       settings = { ...settings, ...value };
     },
-    setMessages: (value: ReturnType<typeof messages>) => {
-      chat = value;
+    setFloor: (value: number) => {
+      lastFloor = value;
     },
     switch: (value: ChatFileTarget) => {
       target = value;
@@ -129,41 +110,6 @@ describe("回溯协议与消息前缀", () => {
     expect(canonicalJson({ z: 1, A: 2, 中: 3, a: { b: 1, a: 2 } })).toBe(
       '{"A":2,"a":{"a":2,"b":1},"z":1,"中":3}',
     );
-  });
-  it("保留语义字段，追加和hide不影响前缀，编辑/删除/swipe有效正文变化会失效", () => {
-    const original = [
-      {
-        mes: "旧正文",
-        name: "角色",
-        is_user: false,
-        is_system: false,
-        extra: { isSmallSys: false },
-      },
-    ];
-    const prefix = capturePrefix(projectMessages(original));
-    expect(
-      prefixCompatible(
-        prefix,
-        projectMessages([
-          { ...original[0], extra: { isSmallSys: true } },
-          { mes: "新增", name: "用户", is_user: true },
-        ]),
-      ),
-    ).toBe(true);
-    expect(prefixCompatible(prefix, projectMessages([{ ...original[0], mes: "另一swipe" }]))).toBe(
-      false,
-    );
-    expect(prefixCompatible(prefix, projectMessages([{ ...original[0], is_system: true }]))).toBe(
-      true,
-    );
-    expect(prefixCompatible(prefix, projectMessages([{ ...original[0], is_system: false }]))).toBe(
-      true,
-    );
-    expect(
-      prefixCompatible(prefix, projectMessages([{ ...original[0], extra: { type: "comment" } }])),
-    ).toBe(false);
-    expect(prefixCompatible(prefix, [])).toBe(false);
-    expect(() => projectMessages([{ name: "损坏" }])).toThrow("损坏");
   });
   it("修订历史投影仅修改新快照，压缩往返保持当前记录/证据/修订，普通备份保留历史", async () => {
     const unit = snapshot();
@@ -195,6 +141,43 @@ describe("回溯协议与消息前缀", () => {
 });
 
 describe("回溯双处存储与成功任务", () => {
+  it("分支按关联楼层最近、同层最新推荐，晚于目标的点仍可主动恢复", async () => {
+    const h = harness();
+    h.setFloor(4);
+    await h.service.create("早期");
+    h.setFloor(9);
+    await h.service.create("同层旧点");
+    await h.service.create("同层新点");
+    h.setFloor(19);
+    await h.service.create("较晚点");
+    h.setFloor(12);
+    const state = h.persistence.checkpointState(h.target().identity)!;
+    const points = await h.service.list({
+      identity: h.target().identity,
+      lineageId: state.catalog.lineageId,
+    });
+    expect(points.filter((point) => point.recommended).map((point) => point.entry.label)).toEqual([
+      "同层新点",
+    ]);
+    const later = points.find((point) => point.entry.label === "较晚点")!;
+    await h.service.restore(await h.service.preview(later.entry.id));
+    expect(h.restore).toHaveBeenCalledOnce();
+    expect((await h.service.list()).some((point) => point.recommended)).toBe(false);
+  });
+  it("自动点关联任务结束楼层，手动点关联当前末层，空聊天记为-1", async () => {
+    const h = harness({ floorInterval: 1 });
+    await h.commit({
+      ...h.unit,
+      floorLedger: [{ floor: 0, status: "processed", updatedAt: "now" }],
+    });
+    await h.service.taskSucceeded(h.unit.space.id, false, 0);
+    expect((await h.service.list())[0]!.entry.floor).toBe(0);
+    await h.service.create("当前末层");
+    expect((await h.service.list())[0]!.entry.floor).toBe(9);
+    h.setFloor(-1);
+    await h.service.create("空聊天");
+    expect((await h.service.list())[0]!.entry.floor).toBe(-1);
+  });
   it("文件1份、本机3份独立裁剪，同内容共用文件载荷", async () => {
     const h = harness({ chatRetention: 1, localRetention: 3 });
     for (let i = 0; i < 4; i++) {
@@ -222,12 +205,12 @@ describe("回溯双处存储与成功任务", () => {
       })),
     };
     await h.commit(first);
-    await h.service.taskSucceeded(first.space.id, false);
+    await h.service.taskSucceeded(first.space.id, false, 1);
     expect(await h.local.list(h.target().identity)).toHaveLength(1);
     expect(h.persistence.checkpointState(h.target().identity)!.catalog.automaticBaseline).toEqual([
       0, 1,
     ]);
-    await h.service.taskSucceeded(first.space.id, false);
+    await h.service.taskSucceeded(first.space.id, false, 1);
     expect(await h.local.list(h.target().identity)).toHaveLength(1);
     expect(
       (
@@ -320,23 +303,7 @@ describe("回溯双处存储与成功任务", () => {
     expect(await h.local.list(h.target().identity)).toHaveLength(1);
     expect(h.service.canRetry()).toBe(false);
   });
-
-  it("任务依赖不能缩短父状态依赖，失败提交不扩大活动前缀", () => {
-    const h = harness();
-    h.service.freezeTask(h.unit.space.id);
-    h.setMessages(messages(12));
-    h.persistence.updatePrefix(h.target().identity, capturePrefix(messages(12)));
-    const guard = h.service.captureWrite(h.unit.space.id, true);
-    guard.check();
-    guard.committed();
-    expect(h.persistence.checkpointState(h.target().identity)!.prefix?.length).toBe(12);
-    h.service.finishTask(h.unit.space.id);
-    h.setMessages(messages(15));
-    const failed = h.service.captureWrite(h.unit.space.id);
-    failed.check();
-    expect(h.persistence.checkpointState(h.target().identity)!.prefix?.length).toBe(12);
-  });
-  it("预览后追加消息、目录修改或删除local-only点均拒绝旧确认", async () => {
+  it("消息变化不阻断显式恢复，本机点淘汰使旧预览失效", async () => {
     const h = harness({ chatRetention: 0 });
     await h.service.create();
     const id = (await h.service.list())[0]!.entry.id;
@@ -345,16 +312,15 @@ describe("回溯双处存储与成功任务", () => {
     await expect(h.service.restore(preview)).rejects.toThrow("删除或淘汰");
     await h.service.create();
     const second = await h.service.preview((await h.service.list())[0]!.entry.id);
-    h.setMessages(messages(11));
-    await expect(h.service.restore(second)).rejects.toThrow("对话已变化");
-    expect(h.restore).not.toHaveBeenCalled();
+    h.setFloor(10);
+    await h.service.restore(second);
+    expect(h.restore).toHaveBeenCalledOnce();
   });
   it("来源头像不同拒绝同identity本机历史，分支从源聊天local-only较早点预览和恢复", async () => {
     const h = harness({ chatRetention: 1 });
     await h.service.create("较早");
     const earlier = (await h.service.list())[0]!.entry;
-    h.setMessages(messages(20));
-    h.persistence.updatePrefix(h.target().identity, capturePrefix(messages(20)));
+    h.setFloor(19);
     await h.service.create("后续");
     const source = h.target();
     const state = h.persistence.checkpointState(source.identity)!;
@@ -364,17 +330,17 @@ describe("回溯双处存储与成功任务", () => {
       chatId: "branch",
       avatarUrl: "alice.png",
     });
-    h.setMessages(messages(10));
+    h.setFloor(9);
     h.persistence.updateCheckpoints(h.target().identity, state);
     h.persistence.remember(h.target(), h.unit, h.binding);
     const origin = { identity: source.identity, lineageId: state.catalog.lineageId };
     const list = await h.service.list(origin);
     expect(list.find((view) => view.entry.id === earlier.id)).toMatchObject({
-      compatible: true,
+      recommended: true,
       locations: ["local"],
     });
     const preview = await h.service.preview(earlier.id, origin);
-    await h.service.restore(preview, true);
+    await h.service.restore(preview);
     expect(h.restore).toHaveBeenCalledOnce();
     h.switch({
       kind: "character",

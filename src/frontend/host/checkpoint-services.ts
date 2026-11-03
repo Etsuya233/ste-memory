@@ -6,13 +6,12 @@ import { chatIdentityKey } from "../../features/chat-binding/chat-space-context.
 
 export function createCheckpointServices(runtime: SteMemoryRuntime): CheckpointUiServices {
   return {
-    currentBranch: () => runtime.manager.previewCurrentBranch(),
     service: runtime.checkpoints,
     source: () => {
       const status = runtime.manager.getStatus();
       const identity = chatIdentityKey(runtime.adapter.getChatSnapshot());
       const state = identity && runtime.persistence.checkpointState(identity);
-      return status?.kind === "branch-detected" && !status.calibration && state
+      return status?.kind === "branch-detected" && state
         ? { identity: status.originalChatIdentity, lineageId: state.catalog.lineageId }
         : undefined;
     },

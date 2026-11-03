@@ -127,9 +127,12 @@ try {
   await page.getByRole("alertdialog").waitFor();
   await page.evaluate(() => window.frontendPreview.checkpoints.setMessages(39));
   await button("恢复记忆").click();
-  await page.getByText(/对话已变化，请重新预览/).waitFor();
-  check("changed dialogue invalidates a prepared restore", true);
-  await page.getByRole("alertdialog").getByRole("button", { name: "取消", exact: true }).click();
+  await page.getByRole("alertdialog").waitFor({ state: "hidden" });
+  check("message changes do not block an explicit checkpoint restore", true);
+  check(
+    "checkpoint management has no chat consistency controls",
+    (await page.getByText(/依赖前缀|记忆待校准|不适用于当前对话/).count()) === 0,
+  );
   await page.evaluate(() => window.frontendPreview.checkpoints.setMessages(40));
 
   await page.evaluate(() => window.frontendPreview.changeRecord());
@@ -140,6 +143,21 @@ try {
       .filter((id) => id.startsWith("external-")),
   );
   check("active record changed before restore", changedRevisions.length > 0);
+  const beforeFailedRestore = await page.evaluate(() =>
+    JSON.stringify(window.frontendPreview.snapshot()),
+  );
+  await page.evaluate(() => window.frontendPreview.checkpoints.failNextRestore());
+  await card("改名存档").getByRole("button", { name: "查看并恢复", exact: true }).click();
+  await button("恢复记忆").click();
+  await page.getByText("预览模拟：恢复失败", { exact: false }).waitFor();
+  check(
+    "failed restore reports the error and preserves active memory",
+    await page.evaluate(
+      (before) => JSON.stringify(window.frontendPreview.snapshot()) === before,
+      beforeFailedRestore,
+    ),
+  );
+  await page.getByRole("alertdialog").getByRole("button", { name: "取消", exact: true }).click();
   await card("改名存档").getByRole("button", { name: "查看并恢复", exact: true }).click();
   await button("恢复记忆").click();
   await page.getByRole("alertdialog").waitFor({ state: "hidden" });

@@ -113,8 +113,6 @@ export interface FillTaskInitInput {
 }
 
 export interface FillTaskServiceOptions {
-  readonly onTaskStarted?: (task: FillTask) => void;
-  readonly onTaskFinished?: (task: FillTask) => void;
   readonly onTaskSucceeded?: (task: FillTask) => Promise<void>;
   /** 新任务和手动楼层修改遵守空间生命周期门控；持有 writer 的批次可以完成自己的提交。 */
   readonly assertCanEditSpace: (id: MemorySpaceId) => void;
@@ -150,8 +148,6 @@ export interface FillTaskServiceOptions {
 }
 
 export class FillTaskService {
-  readonly #onTaskStarted: FillTaskServiceOptions["onTaskStarted"];
-  readonly #onTaskFinished: FillTaskServiceOptions["onTaskFinished"];
   readonly #onTaskSucceeded: FillTaskServiceOptions["onTaskSucceeded"];
   readonly #assertCanEditSpace: (id: MemorySpaceId) => void;
   readonly #onAutomaticSuccess: FillTaskServiceOptions["onAutomaticSuccess"];
@@ -188,8 +184,6 @@ export class FillTaskService {
   readonly #logError: (message: string, error: unknown) => void;
 
   constructor(options: FillTaskServiceOptions) {
-    this.#onTaskStarted = options.onTaskStarted;
-    this.#onTaskFinished = options.onTaskFinished;
     this.#onTaskSucceeded = options.onTaskSucceeded;
     this.#assertCanEditSpace = options.assertCanEditSpace;
     this.#onAutomaticSuccess = options.onAutomaticSuccess;
@@ -261,7 +255,6 @@ export class FillTaskService {
             break;
           }
           const llm = this.#createLlm();
-          this.#onTaskStarted?.(running);
           const input = structuredClone(
             task.kind === "init"
               ? [
@@ -295,7 +288,6 @@ export class FillTaskService {
         } catch (error) {
           await this.#failTask(running, error);
         } finally {
-          this.#onTaskFinished?.(running);
           this.#policies.delete(task.runId);
         }
       }

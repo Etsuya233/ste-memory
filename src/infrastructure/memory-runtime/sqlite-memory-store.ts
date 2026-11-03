@@ -22,10 +22,6 @@ export interface SqliteRepositories {
 export interface SqliteMemoryStorePorts {
   readonly saveSnapshot: (snapshot: MemorySpaceBackup) => Promise<void>;
   readonly assertCanEdit: (spaceId: string) => void;
-  readonly captureWrite?: (
-    spaceId: string,
-    filling: boolean,
-  ) => { check: () => void; committed: () => void };
   readonly reportRefreshError: (error: unknown) => void;
 }
 
@@ -34,8 +30,6 @@ export class SqliteMemoryStore {
   readonly client: SqliteMemoryClient;
   readonly #loaded = new Set<string>();
   readonly #writers = new Map<string, symbol>();
-  readonly #inputChecks = new Map<string, { check: () => void; committed: () => void }>();
-  private readonly captureWrite: SqliteMemoryStorePorts["captureWrite"];
   readonly #idle = new Map<string, { promise: Promise<void>; resolve: () => void }>();
   #savepoint = 0;
   assertCanEdit: SqliteMemoryStorePorts["assertCanEdit"];
@@ -46,7 +40,6 @@ export class SqliteMemoryStore {
     this.client = client;
     this.saveSnapshot = ports.saveSnapshot;
     this.assertCanEdit = ports.assertCanEdit;
-    this.captureWrite = ports.captureWrite;
     this.reportRefreshError = ports.reportRefreshError;
   }
 
@@ -118,14 +111,10 @@ export class SqliteMemoryStore {
     return token;
   }
 
-  async begin(spaceId: string, filling = false): Promise<symbol> {
+  async begin(spaceId: string): Promise<symbol> {
     this.assertCanEdit(spaceId);
     const token = this.acquireWriter(spaceId);
     try {
-      const check = this.captureWrite?.(spaceId, filling);
-      if (check) {
-        this.#inputChecks.set(spaceId, check);
-      }
       if (!this.hasSpace(spaceId)) {
         throw new Error(`记忆空间不存在: ${spaceId}`);
       }
@@ -142,7 +131,6 @@ export class SqliteMemoryStore {
   }
 
   private releaseWriter(spaceId: string): void {
-    this.#inputChecks.delete(spaceId);
     this.#writers.delete(spaceId);
     this.#idle.get(spaceId)?.resolve();
     this.#idle.delete(spaceId);
@@ -232,14 +220,12 @@ export class SqliteMemoryStore {
 
   private async commitAndHandoff(spaceId: string): Promise<{ saving: Promise<void> }> {
     try {
-      this.#inputChecks.get(spaceId)?.check();
       await this.client.commit(spaceId);
     } catch (error) {
       await this.client.rollback(spaceId);
       throw error;
     }
     try {
-      this.#inputChecks.get(spaceId)?.committed();
       this.publish(spaceId);
       const snapshot = await this.client.exportSpace(spaceId);
       // 返回对象避免 async 自动等待 saving。调用者同步交接快照后释放 writer，

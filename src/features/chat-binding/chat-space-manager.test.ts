@@ -11,6 +11,7 @@ import {
   type ChatFileTarget,
 } from "../chat-mirror/chat-snapshot-persistence.ts";
 import { createChatMirrorFile } from "../chat-mirror/chat-mirror-codec.ts";
+import type { CheckpointState } from "../checkpoints/checkpoint-model.ts";
 import { migrateMemorySpaceSnapshot } from "../memory-snapshot/snapshot-migration.ts";
 import { legacySnapshotFixture } from "../memory-snapshot/snapshot-test-fixture.ts";
 import type { MemorySpaceBackup } from "../backup/index.ts";
@@ -25,7 +26,10 @@ import type {
 
 function harness() {
   let chat: ChatSnapshot = { chatId: "A", characterId: 1, groupId: null, characterName: "角色" };
-  const files = new Map<string, { binding: ChatSpaceBinding; unit: MemorySpaceBackup }>();
+  const files = new Map<
+    string,
+    { binding: ChatSpaceBinding; unit: MemorySpaceBackup; checkpoints?: CheckpointState }
+  >();
   const memory = new Map<string, MemorySpaceBackup>();
   const metadata = new Map<string, ChatSpaceBinding>();
   const sample = () =>
@@ -39,7 +43,16 @@ function harness() {
   const store: ChatSnapshotFileStore = {
     read: vi.fn(async (owner) => {
       const content = files.get(owner.identity);
-      return content && createChatMirrorFile(content.unit, content.binding.spaceId, "now", "test");
+      return (
+        content &&
+        createChatMirrorFile(
+          content.unit,
+          content.binding.spaceId,
+          "now",
+          "test",
+          content.checkpoints,
+        )
+      );
     }),
     verify: vi.fn(async (owner) => {
       const content = files.get(owner.identity)!;
@@ -50,12 +63,13 @@ function harness() {
           content.binding.spaceId,
           content.unit.space.updatedAt,
           "test",
+          content.checkpoints,
         ),
       };
     }),
     submit: vi.fn(async (owner, file, binding) => {
       store.restore(owner, file, binding);
-      files.set(owner.identity, { binding, unit: file.data });
+      files.set(owner.identity, { binding, unit: file.data, checkpoints: file.checkpoints });
     }),
     restore: vi.fn((owner, _file, binding) => {
       if (owner.identity === target().identity) {
@@ -133,6 +147,24 @@ function gate() {
 }
 
 describe("当前聊天空间的候选提交", () => {
+  it("回溯候选SQLite激活失败保留原空间、目录与累计基准", async () => {
+    const h = harness();
+    await h.manager.syncToCurrentChat();
+    const original = h.manager.getStatus();
+    const state = h.persistence.checkpointState(h.target().identity)!;
+    h.persistence.updateCheckpoints(h.target().identity, {
+      ...state,
+      catalog: { ...state.catalog, automaticBaseline: [0, 1] },
+    });
+    const before = h.persistence.checkpointState(h.target().identity);
+    h.activate.mockRejectedValueOnce(new Error("SQLite激活失败"));
+    await expect(h.manager.restoreCheckpoint(h.sample(), "selected-point")).rejects.toThrow(
+      "SQLite激活失败",
+    );
+    expect(h.manager.getStatus()).toBe(original);
+    expect(h.persistence.checkpointState(h.target().identity)).toBe(before);
+    expect(h.retire).not.toHaveBeenCalled();
+  });
   it("初始化和导入先启用候选，失败保留候选与旧辅助，核验后清理", async () => {
     const h = harness();
     await h.manager.syncToCurrentChat();

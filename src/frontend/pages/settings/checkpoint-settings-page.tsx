@@ -139,8 +139,7 @@ export function CheckpointSettingsPage({
       </PageSection>
       <PageSection title="当前对话回溯点">
         <StatusNotice>
-          恢复前先保留 ST
-          原文。相容性按存档依赖的完整消息前缀判断，实际填表覆盖可能存在空洞；回溯不恢复聊天正文。
+          回溯点展示关联楼层和实际填表进度，可主动选择恢复；回溯不修改 ST 聊天正文。
         </StatusNotice>
         {checkpoints ? (
           <CheckpointList services={checkpoints} manage />

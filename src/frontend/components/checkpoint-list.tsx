@@ -12,11 +12,9 @@ import { PageEmpty, PageError, StatusNotice } from "./page-state.tsx";
 import { ConfirmAction } from "./confirmation.tsx";
 import { PagePagination } from "./page-pagination.tsx";
 import { formatCompactTime } from "./format-time.ts";
-import { prefixRange, processedFloorRanges } from "../models/checkpoint-display.ts";
-import type { CurrentBranchPreview } from "../../features/chat-binding/chat-space-manager.ts";
+import { checkpointFloorLabel, processedFloorRanges } from "../models/checkpoint-display.ts";
 
 export interface CheckpointUiServices {
-  readonly currentBranch?: () => CurrentBranchPreview | undefined;
   readonly service: Pick<
     CheckpointService,
     | "list"
@@ -50,7 +48,6 @@ export function CheckpointList({
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState("");
   const [preview, setPreview] = useState<CheckpointPreview | null>(null);
-  const [currentPreview, setCurrentPreview] = useState<CurrentBranchPreview | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [page, setPage] = useState(1);
@@ -80,7 +77,6 @@ export function CheckpointList({
     setPage(1);
     setBusy(false);
     setDeleting(null);
-    setCurrentPreview(null);
     setRenaming(null);
     load();
     const off = services.service.subscribe(load);
@@ -110,15 +106,9 @@ export function CheckpointList({
     }
   }
   const visible = points?.slice((page - 1) * 10, page * 10);
-  const recommended = points?.find((point) => point.compatible)?.entry.id;
-  const currentBranch = branch && services.currentBranch?.();
+  const recommended = points?.find((point) => point.recommended)?.entry.id;
   return (
     <div className="ste:flex ste:w-full ste:min-w-0 ste:flex-col ste:gap-3">
-      {currentBranch ? (
-        <Button disabled={busy} onClick={() => setCurrentPreview(currentBranch)}>
-          使用当前相容记忆
-        </Button>
-      ) : null}
       {error ? <PageError title="回溯操作未完成" error={error} /> : null}
       {services.service.error() ? (
         <StatusNotice variant="destructive">
@@ -165,7 +155,7 @@ export function CheckpointList({
       {points?.length === 0 ? (
         <PageEmpty
           title="没有可用回溯点"
-          description="从启用后开始积累存档。旧聊天无法补造以前的状态；没有相容点时可按表格预设新建记忆并另行填表。"
+          description="从启用后开始积累存档。旧聊天无法补造以前的状态；分支也可以直接复制原有记忆或新建空间。"
         />
       ) : null}
       {!points && !error ? <StatusNotice>正在读取回溯点…</StatusNotice> : null}
@@ -176,11 +166,11 @@ export function CheckpointList({
         >
           <div className="ste:flex ste:flex-wrap ste:items-center ste:gap-2">
             <strong className="ste:min-w-0 ste:break-words">
-              {point.entry.label ?? `${prefixRange(point.entry.prefix.length)} 对应的记忆`}
+              {point.entry.label ?? `${checkpointFloorLabel(point.entry.floor)} 的记忆`}
             </strong>
-            <Badge variant={point.compatible ? "secondary" : "outline"}>
-              {point.compatible ? (point.entry.id === recommended ? "推荐" : "相容") : "不适用"}
-            </Badge>
+            {branch && point.entry.id === recommended ? (
+              <Badge variant="secondary">推荐</Badge>
+            ) : null}
           </div>
           <p className="ste:text-sm ste:text-muted-foreground">
             {formatCompactTime(point.entry.createdAt)} ·{" "}
@@ -195,19 +185,15 @@ export function CheckpointList({
               .join(" / ")}
           </p>
           <p className="ste:text-sm ste:text-muted-foreground">
-            依赖 {prefixRange(point.entry.prefix.length)}；已填 {point.entry.processedFloors.length}{" "}
-            层：{processedFloorRanges(point.entry.processedFloors)}。
+            关联楼层 {checkpointFloorLabel(point.entry.floor)}；已填{" "}
+            {point.entry.processedFloors.length} 层：
+            {processedFloorRanges(point.entry.processedFloors)}。
             {point.entry.includesRevisionHistory ? "包含修订历史" : "不含此前修订历史"}。
           </p>
-          {!point.compatible ? (
-            <p className="ste:text-sm ste:text-muted-foreground">
-              依赖范围内的消息已变化，不能恢复到当前正文。
-            </p>
-          ) : null}
           <div className="ste:flex ste:flex-wrap ste:gap-2">
             <Button
               size="sm"
-              disabled={busy || !point.compatible}
+              disabled={busy}
               onClick={() =>
                 void run(async () =>
                   setPreview(
@@ -275,28 +261,6 @@ export function CheckpointList({
         />
       ) : null}
       <ConfirmAction
-        open={currentPreview !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setCurrentPreview(null);
-          }
-        }}
-        title="使用当前相容记忆？"
-        description={
-          currentPreview
-            ? `当前记忆依赖 ${prefixRange(currentPreview.prefix.length)}，该前缀与目标聊天相容。将建立独立空间副本并保存核验，源聊天保持原值。`
-            : ""
-        }
-        confirmLabel="使用当前记忆"
-        onConfirm={async () => {
-          if (!currentPreview) {
-            throw new Error("请重新预览");
-          }
-          await currentPreview.apply();
-          setCurrentPreview(null);
-        }}
-      />
-      <ConfirmAction
         open={preview !== null}
         onOpenChange={(open) => {
           if (!open) {
@@ -308,7 +272,7 @@ export function CheckpointList({
         description={
           preview ? (
             <span>
-              依赖消息 {prefixRange(preview.entry.prefix.length)}，{preview.snapshot.tables.length}{" "}
+              关联楼层 {checkpointFloorLabel(preview.entry.floor)}，{preview.snapshot.tables.length}{" "}
               张表、{preview.snapshot.records.length} 条记录。已填{" "}
               {preview.entry.processedFloors.length} 层：
               {processedFloorRanges(preview.entry.processedFloors)}
@@ -328,7 +292,7 @@ export function CheckpointList({
           if (!preview) {
             throw new Error("请重新预览");
           }
-          await services.service.restore(preview, branch);
+          await services.service.restore(preview);
           setPreview(null);
         }}
       />
