@@ -28,7 +28,7 @@ function harness() {
     }),
     submit: vi.fn(async (target, mirror, binding) => {
       store.restore(target, mirror, binding);
-      file = structuredClone(metadata);
+      file = JSON.parse(JSON.stringify(metadata));
     }),
     verify: vi.fn(async () => structuredClone(file)),
   };
@@ -107,6 +107,30 @@ describe("宿主提交与完整文件核验", () => {
     );
     expect(h.persistence.getStatus("A").kind).toBe("failed");
   });
+
+  it.each(["vectorIndex", "presetGroups"] as const)(
+    "候选快照包含未赋值的可选字段 %s 时，JSON 文件往返仍可核验",
+    async (optionalField) => {
+      const h = harness();
+      const snapshot = unit();
+      const candidate = {
+        ...snapshot,
+        tables: snapshot.tables.map((table) => ({
+          ...table,
+          vectorIndex:
+            optionalField === "vectorIndex"
+              ? undefined
+              : { ...table.vectorIndex!, presetGroups: undefined },
+        })),
+      };
+      const cleanup = vi.fn(async () => {});
+      await h.persistence.replace(target, candidate, binding, cleanup);
+      expect(h.persistence.getStatus("A").kind).toBe("verified");
+      expect(h.persistence.hasPendingReplacement("A")).toBe(false);
+      expect(cleanup).toHaveBeenCalledOnce();
+      expect(h.metadata()).toEqual(h.file());
+    },
+  );
 
   it("强制同步比较完整绑定及镜像，正文相同而绑定不同仍失败", async () => {
     const h = harness();

@@ -29,7 +29,8 @@ export class ChatSnapshotSaveTask {
     appVersion: string,
     confirmed?: () => Promise<void>,
   ) {
-    this.content = structuredClone(content);
+    // 固定本次 JSON 文件实际可保存的内容，提交与回读核验共用同一表示。
+    this.content = JSON.parse(JSON.stringify(content)) as SavedChatContent;
     this.operation = operation;
     this.confirmed = confirmed;
     this.file = createChatMirrorFile(
