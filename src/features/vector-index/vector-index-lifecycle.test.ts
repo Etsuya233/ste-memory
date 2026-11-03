@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type {
   MemoryField,
   MemoryFieldRepository,
@@ -133,13 +133,14 @@ function fixture() {
   const fieldRepository = {
     list: async (_space, tableId) => fields.get(tableId)!,
   } as MemoryFieldRepository;
+  const tableRepository = {
+    find: async (_space, id) => tables.get(id),
+    list: async (spaceId) =>
+      [...tables.values()].filter((table) => table.memorySpaceId === spaceId),
+  } as MemoryTableRepository;
   function service() {
     return new VectorIndexService(
-      {
-        find: async (_space, id) => tables.get(id),
-        list: async (spaceId) =>
-          [...tables.values()].filter((table) => table.memorySpaceId === spaceId),
-      } as MemoryTableRepository,
+      tableRepository,
       fieldRepository,
       {
         find: async (_space, _table, id) => records.get(id),
@@ -161,6 +162,8 @@ function fixture() {
     records,
     tables,
     fieldRepository,
+    tableRepository,
+    repository,
     setCurrent: (id: MemorySpaceId) => {
       currentSpace = id;
     },
@@ -172,6 +175,42 @@ async function flush() {
 }
 
 describe("向量任务生命周期与调度", () => {
+  it.each([1, 2])("第 %i 次空任务列表读取期间切聊，核对不再读取旧空间", async (stage) => {
+    const ctx = fixture();
+    const service = ctx.service();
+    let release!: () => void;
+    let entered!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const waiting = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let reads = 0;
+    vi.spyOn(ctx.repository, "listTasks").mockImplementation(async () => {
+      if (++reads === stage) {
+        entered();
+        await blocked;
+      }
+      return [];
+    });
+    const oldSpaceRead = vi
+      .spyOn(ctx.tableRepository, "list")
+      .mockRejectedValue(new Error(`SQLite 空间尚未初始化：${current}`));
+    const reconciliation = service.reconcile({ memorySpaceId: current });
+    await waiting;
+    ctx.setCurrent(background);
+    release();
+    await expect(reconciliation).resolves.toEqual({
+      created: 0,
+      reused: 0,
+      promoted: 0,
+      skipped: 0,
+    });
+    expect(oldSpaceRead).not.toHaveBeenCalled();
+    expect(ctx.tasks.size).toBe(0);
+  });
+
   it.each(["cancel", "stop", "purge"] as const)(
     "目标检查期间 %s 不会复活排队任务",
     async (action) => {

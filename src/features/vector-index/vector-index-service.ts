@@ -227,6 +227,9 @@ export class VectorIndexService {
       return emptyResult();
     }
     const tasks = await this.repository.listTasks();
+    if (scope.memorySpaceId !== this.currentSpaceId()) {
+      return emptyResult();
+    }
     const missingRecords = new Map<string, VectorScope>();
     for (const task of tasks.filter((item) => this.inScope(item, scope))) {
       const record = await this.records.find(task.memorySpaceId, task.tableId, task.recordId);
@@ -247,7 +250,11 @@ export class VectorIndexService {
       }
       await this.purge(removed);
     }
-    for (const task of (await this.repository.listTasks()).filter(
+    const currentTasks = await this.repository.listTasks();
+    if (scope.memorySpaceId !== this.currentSpaceId()) {
+      return emptyResult();
+    }
+    for (const task of currentTasks.filter(
       (task) => active.has(task.status) && this.inScope(task, scope),
     )) {
       const table = await this.tables.find(task.memorySpaceId, task.tableId);
@@ -259,6 +266,9 @@ export class VectorIndexService {
       }
     }
     const targets = await this.targets(scope);
+    if (scope.memorySpaceId !== this.currentSpaceId()) {
+      return emptyResult();
+    }
     const available = new Map(
       targets.map((target) => [
         vectorId(target.record.memorySpaceId, target.table.id, target.record.id, target.groupId),

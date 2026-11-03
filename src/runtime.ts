@@ -1017,7 +1017,7 @@ export async function startSteMemory(
   }
 
   adapter.registerEventBridge({
-    onChatChanged: () => {
+    onChatChanged: async () => {
       const stoppingAutoFill = autoFill.chatChanged();
       macro.chatChanged();
       chatMacros = [];
@@ -1025,6 +1025,8 @@ export async function startSteMemory(
       retrieval.setContext(memorySelectionKey(), null, true);
       const previous = manager.getStatus();
       manager.clearCurrent();
+      // 已开始的索引核对仍可能读取旧 SQLite，收口后再卸载空间。
+      await vectorSync.flush();
       return lifecycle.switchChat(
         previous?.kind === "active" ? previous.space.id : undefined,
         stoppingAutoFill,
