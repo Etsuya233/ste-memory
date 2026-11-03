@@ -21,6 +21,7 @@ interface SpaceLifecyclePorts {
   readonly assistant: Pick<QueryChatStore, "cancelSpace" | "clearSpaceHistory">;
   readonly clearTasks: (id: MemorySpaceId) => Promise<void>;
   readonly reportSwitchError: (error: unknown) => void;
+  readonly assertCompatible?: () => void;
 }
 interface SpaceOwner {
   target: ChatFileTarget;
@@ -41,6 +42,7 @@ export class MemorySpaceLifecycle {
   private readonly owners = new Map<string, SpaceOwner>();
   private readonly pendingOperations = new Map<string, PendingSpaceOperation>();
   private readonly synchronizing = new Map<SpaceOwner, { token: symbol; done: Promise<void> }>();
+  private readonly preparing = new Map<SpaceOwner, symbol>();
   private switching: Promise<void> = Promise.resolve();
   private readonly ports: SpaceLifecyclePorts;
 
@@ -105,7 +107,7 @@ export class MemorySpaceLifecycle {
       }
       const syncing = owner && this.synchronizing.get(owner);
       if (!syncing) {
-        return this.ports.memory.begin(id);
+        return this.ports.memory.begin(id, true);
       }
       await new Promise<void>((resolve, reject) => {
         const cancelled = () => {
@@ -122,7 +124,11 @@ export class MemorySpaceLifecycle {
   }
 
   assertCanEdit(id: string): void {
+    this.ports.assertCompatible?.();
     const owner = this.owners.get(id);
+    if (owner && this.preparing.has(owner)) {
+      throw new Error("正在准备记忆替换，请等待完成");
+    }
     if (owner && this.synchronizing.has(owner)) {
       throw new Error("正在强制同步，请等待核验完成");
     }
@@ -159,11 +165,24 @@ export class MemorySpaceLifecycle {
   }
 
   async stopWrites(id: MemorySpaceId): Promise<void> {
-    this.assertCanEdit(id);
     await this.ports.tasks.cancelAll(id);
     await this.ports.vector.stop({ memorySpaceId: id });
     this.ports.assistant.cancelSpace(id);
     await this.ports.memory.whenIdle(id);
+  }
+
+  beginReplacement(id: MemorySpaceId): () => void {
+    const owner = this.owners.get(id);
+    if (!owner || this.preparing.has(owner)) {
+      throw new Error("当前空间替换已在准备中或归属已变化");
+    }
+    const token = Symbol("replacement");
+    this.preparing.set(owner, token);
+    return () => {
+      if (this.preparing.get(owner) === token) {
+        this.preparing.delete(owner);
+      }
+    };
   }
 
   async rebuildStructure(input: SpaceStructureRebuildInput): Promise<boolean> {

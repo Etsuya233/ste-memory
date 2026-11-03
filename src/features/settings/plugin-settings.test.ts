@@ -156,6 +156,7 @@ describe("mergeSettings（旧数据/损坏数据补齐默认值，向前兼容�
 
   it("完整合法数据：原样保留", () => {
     const settings: PluginSettings = {
+      checkpoints: DEFAULT_SETTINGS.checkpoints,
       macroSchemaVersion: 1,
       macros: [],
       rerank: { enabled: false, candidateLimit: 50 },

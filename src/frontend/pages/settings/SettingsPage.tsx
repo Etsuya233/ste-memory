@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { CheckpointSettingsPage } from "./checkpoint-settings-page.tsx";
+import type { CheckpointUiServices } from "../../components/checkpoint-list.tsx";
 import type { ChatSnapshotSaveStatus } from "../../../features/chat-mirror/chat-snapshot-persistence.ts";
 import { SnapshotSyncControl } from "./snapshot-sync-control.tsx";
 import { ChevronRight, Settings } from "lucide-react";
@@ -51,6 +53,7 @@ export type { SettingsServices } from "./settings-actions.ts";
 
 export type SettingsSection =
   | "overview"
+  | "checkpoints"
   | "connections"
   | "embedding"
   | "rerank"
@@ -65,6 +68,7 @@ export type SettingsSection =
   | "sql";
 
 export interface SettingsTools {
+  checkpoints?: CheckpointUiServices;
   logs: Pick<LogRepository, "recent" | "byKey" | "clearAll">;
   maintenance: MaintenanceServices;
   query: QueryServices;
@@ -113,6 +117,7 @@ const settingGroups = [
       ["logs", "运行日志"],
       ["search", "向量搜索"],
       ["maintenance", "备份与空间维护"],
+      ["checkpoints", "记忆回溯"],
       ["sql", "SQL 控制台"],
     ],
   },
@@ -158,6 +163,7 @@ function buildEntrySummaries(
     logs: "运行记录与错误",
     search: context ? "查询当前记忆空间的向量索引" : "打开对话后可用",
     maintenance: "备份 · 恢复 · 清理",
+    checkpoints: `聊天 ${settings.checkpoints.chatRetention} 份 · 本机 ${settings.checkpoints.localRetention} 份`,
     sql: context ? "当前记忆空间" : "打开对话后可用",
   };
 }
@@ -174,6 +180,9 @@ export function SettingsPage(
 ) {
   const [section, setSection] = useState<SettingsSection>(props.initialSection ?? "overview");
   const detailProps = { ...props, onBack: () => setSection("overview") };
+  if (section === "checkpoints") {
+    return <CheckpointSettingsPage {...detailProps} checkpoints={props.tools.checkpoints} />;
+  }
   if (section === "logs") {
     return (
       <LogsPage

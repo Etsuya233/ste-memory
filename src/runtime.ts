@@ -1,4 +1,7 @@
 import { SqliteFloorLedger } from "./infrastructure/memory-runtime/sqlite-floor-ledger.ts";
+import { CheckpointService } from "./features/checkpoints/checkpoint-service.ts";
+import { IndexedDbCheckpoints } from "./infrastructure/indexeddb/checkpoint-repository.ts";
+import { projectMessages } from "./features/checkpoints/checkpoint-codec.ts";
 import { PresetSpaceUpdater } from "./infrastructure/memory-runtime/preset-space-updater.ts";
 import { MemorySpaceLifecycle } from "./infrastructure/memory-runtime/memory-space-lifecycle.ts";
 import { instantiateTablePreset } from "./features/table-presets/preset-instantiation.ts";
@@ -122,6 +125,7 @@ import type { PluginLog } from "./bootstrap.ts";
 
 /** 插件运行时（UI 与后续 ticket 的访问点） */
 export interface SteMemoryRuntime {
+  readonly checkpoints: CheckpointService;
   readonly publicRead: MemoryReadApi;
   readonly manager: ChatSpaceManager;
   readonly adapter: StChatAdapter;
@@ -269,13 +273,37 @@ export async function startSteMemory(
   const persistence = new ChatSnapshotPersistence(
     options.snapshotFiles ?? adapter.snapshotFileStore,
     () => options.version ?? "",
+    () => settings.read().checkpoints.chatRetention,
   );
+  const checkpoints = new CheckpointService({
+    persistence,
+    store: new IndexedDbCheckpoints(db),
+    settings: () => settings.read().checkpoints,
+    target: () => adapter.captureFileTarget(),
+    generation: () => chatEpoch,
+    messages: () => projectMessages((getContext() as StContext).chat ?? []),
+    assertWritable: () => {
+      const target = adapter.captureFileTarget();
+      if (!target || persistence.hasPendingReplacement(target.identity)) {
+        throw new Error("候选空间尚待保存核验，请先重试保存");
+      }
+      const status = manager.getStatus();
+      if (status?.kind === "active") {
+        lifecycle.assertCanEdit(status.space.id);
+      }
+    },
+    restore: (snapshot, prefix, id, branch) =>
+      manager.restoreCheckpoint(snapshot, prefix, id, branch),
+    createId: () => createId("checkpoint"),
+    now,
+  });
   // 保存/编辑端口在构造时固定；首次加载前，所有生命周期依赖会完成装配。
   const saveSnapshot = (unit: MemorySpaceBackup) => lifecycle.saveSnapshot(unit);
   const sqlite = await (options.createSqlite ?? createSqliteMemoryClient)();
   const memoryStore = new SqliteMemoryStore(sqlite, {
     saveSnapshot,
     assertCanEdit: (id) => lifecycle.assertCanEdit(id),
+    captureWrite: (id, filling) => checkpoints.captureWrite(id, filling),
     reportRefreshError: (error) => log.error("空间订阅刷新失败", error),
   });
   const repositories = memoryStore.repositories();
@@ -432,6 +460,9 @@ export async function startSteMemory(
   const fillTaskRepository = new DexieFillTaskRepository(db, now);
   const floorLedgerRepository = new SqliteFloorLedger(memoryStore, now);
   const tasks = new FillTaskService({
+    onTaskStarted: (task) => checkpoints.freezeTask(task.memorySpaceId),
+    onTaskFinished: (task) => checkpoints.finishTask(task.memorySpaceId),
+    onTaskSucceeded: (task) => checkpoints.taskSucceeded(task.memorySpaceId, task.kind === "init"),
     assertCanEditSpace: (id) => lifecycle.assertCanEdit(id),
     onAutomaticSuccess: (task): Promise<void> => autoFill.taskSucceeded(task),
     tasks: fillTaskRepository,
@@ -580,6 +611,9 @@ export async function startSteMemory(
     now,
   });
   const manager: ChatSpaceManager = new ChatSpaceManager({
+    messages: () => projectMessages((getContext() as StContext).chat ?? []),
+    compatible: () => checkpoints.compatible(),
+    beginReplacement: (id) => lifecycle.beginReplacement(id),
     getChat: () => adapter.getChatSnapshot(),
     captureTarget: () => adapter.captureFileTarget(),
     bindingStore: adapter.bindingStore,
@@ -659,6 +693,8 @@ export async function startSteMemory(
     const status = manager.getStatus();
     return JSON.stringify([
       chatEpoch,
+      checkpoints?.compatible() ?? true,
+      checkpoints?.isRestoring() ?? false,
       chatIdentityKey(adapter.getChatSnapshot()),
       status?.kind === "active" ? status.space.id : null,
     ]);
@@ -673,7 +709,9 @@ export async function startSteMemory(
   );
   const currentSpaceId = () => {
     const status = manager.getStatus();
-    return status?.kind === "active" ? status.space.id : null;
+    return status?.kind === "active" && !checkpoints.isRestoring() && checkpoints.compatible()
+      ? status.space.id
+      : null;
   };
   let chatMacros: readonly MemoryMacro[] = [];
   const syncRetrievalContext = () => retrieval.setContext(memorySelectionKey(), currentSpaceId());
@@ -744,6 +782,10 @@ export async function startSteMemory(
   );
   await assistantStore.ready;
   const lifecycle: MemorySpaceLifecycle = new MemorySpaceLifecycle({
+    assertCompatible: () => {
+      manager.checkCompatibility();
+      checkpoints.assertCompatible();
+    },
     memory: memoryStore,
     persistence,
     tasks,
@@ -768,7 +810,10 @@ export async function startSteMemory(
       }
       const status = manager.getStatus();
       const chatKey = chatIdentityKey(adapter.getChatSnapshot());
-      return status?.kind === "active" && chatKey
+      return status?.kind === "active" &&
+        !checkpoints.isRestoring() &&
+        checkpoints.compatible() &&
+        chatKey
         ? { chatKey, spaceId: status.space.id, generation: chatEpoch }
         : undefined;
     },
@@ -912,6 +957,8 @@ export async function startSteMemory(
     writeLegacyChatMacros: (macros) => adapter.chatScopeMacroStore.write(macros),
     readSettings: () => settings.read(),
     capture: async () => {
+      manager.checkCompatibility();
+      checkpoints.assertCompatible();
       const id = currentSpaceId();
       return id ? memoryStore.snapshot(id) : undefined;
     },
@@ -998,7 +1045,10 @@ export async function startSteMemory(
       const previous = manager.getStatus();
       manager.clearCurrent();
       return lifecycle.switchChat(
-        previous?.kind === "active" ? previous.space.id : undefined,
+        previous?.kind === "active" ||
+          (previous?.kind === "branch-detected" && previous.calibration)
+          ? previous.space.id
+          : undefined,
         stoppingAutoFill,
         async () => {
           if (settings.read().enabled) {
@@ -1019,6 +1069,7 @@ export async function startSteMemory(
       }
     },
     onGenerationAfterCommands: (type, options, dryRun) => {
+      manager.checkCompatibility();
       let lastUserMessage: string | null = null;
       for (let floor = adapter.chatMessageCount() - 1; floor >= 0; floor--) {
         const message = adapter.getMessageAt(floor);
@@ -1035,7 +1086,10 @@ export async function startSteMemory(
     shouldAwaitMacros: macro.isPreparing,
     onGroupStarted: () => macro.groupStarted(),
     onGroupEnded: () => macro.groupEnded(),
-    onMessageChanged: () => macro.markStale(),
+    onMessageChanged: () => {
+      macro.markStale();
+      manager.checkCompatibility();
+    },
   });
 
   // Agent 预设宏（ticket 17 / ADR 0006）：{{tablesDigest}}/{{systemDefaultPrompt}} 注册 +
@@ -1057,6 +1111,11 @@ export async function startSteMemory(
   });
 
   if (settings.read().enabled) {
+    try {
+      await checkpoints.applyRetention();
+    } catch (error) {
+      log.error("本机回溯历史裁剪失败", error);
+    }
     try {
       await syncCurrentChat();
     } catch (error) {
@@ -1125,7 +1184,8 @@ export async function startSteMemory(
       const status = manager.getStatus();
       const chat = adapter.getChatSnapshot();
       const identity = chatIdentityKey(chat) ?? null;
-      const active = status?.kind === "active";
+      const active =
+        status?.kind === "active" && !checkpoints.isRestoring() && checkpoints.compatible();
       const bound =
         active && (status.binding.version === 1 || status.binding.chatIdentity === identity);
       return {
@@ -1198,6 +1258,7 @@ export async function startSteMemory(
     autoFill.kick();
   };
   return {
+    checkpoints,
     publicRead,
     manager,
     retryMemorySave: forceSyncMemory,

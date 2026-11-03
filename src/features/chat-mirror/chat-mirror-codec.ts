@@ -5,6 +5,11 @@ import {
 } from "../memory-snapshot/snapshot-integrity.ts";
 import { snapshotInvalid } from "../memory-snapshot/snapshot-errors.ts";
 import { Type, type Static } from "typebox";
+import {
+  emptyCheckpointState,
+  validateCheckpointState,
+  type CheckpointState,
+} from "../checkpoints/checkpoint-model.ts";
 import type { MemorySpaceBackup } from "../backup/backup-file.ts";
 import { migrateMemorySpaceSnapshot } from "../memory-snapshot/snapshot-migration.ts";
 import { memorySpaceSnapshotSchema } from "../memory-snapshot/snapshot-schema.ts";
@@ -21,6 +26,7 @@ const mirrorEnvelopeSchema = Type.Object({
   updatedAt: Type.String(),
   appVersion: Type.String(),
   data: Type.Unknown(),
+  checkpoints: Type.Optional(Type.Unknown()),
 });
 
 /** 组装对话文件镜像（完整空间内容，无历史裁剪）。
@@ -30,7 +36,9 @@ export function createChatMirrorFile(
   spaceId: string,
   updatedAt: string,
   appVersion: string,
+  checkpoints: CheckpointState = emptyCheckpointState(unit.space.stableId),
 ): ChatMirrorFile {
+  validateCheckpointState(checkpoints);
   assertSnapshotStructure(memorySpaceSnapshotSchema, unit);
   validateSnapshotIntegrity(unit, createSnapshotSeenIds());
   if (unit.space.id !== spaceId) {
@@ -44,6 +52,7 @@ export function createChatMirrorFile(
     updatedAt,
     appVersion,
     data: content,
+    checkpoints,
   };
 }
 
@@ -67,7 +76,7 @@ export function decodeChatMirrorFile(value: unknown): ChatMirrorFile | null {
     assertSnapshotStructure(mirrorEnvelopeSchema, value);
     const file = value as Static<typeof mirrorEnvelopeSchema>;
     const envelopeVersion = file.version;
-    if (![1, 2, CHAT_MIRROR_VERSION].includes(envelopeVersion)) {
+    if (![1, 2, 3, CHAT_MIRROR_VERSION].includes(envelopeVersion)) {
       return null;
     }
     const version =
@@ -80,7 +89,10 @@ export function decodeChatMirrorFile(value: unknown): ChatMirrorFile | null {
     if (file.spaceId !== data.space.id) {
       return null;
     }
-    return { ...file, version: CHAT_MIRROR_VERSION, data };
+    const checkpoints =
+      envelopeVersion < 4 ? emptyCheckpointState(data.space.stableId) : file.checkpoints;
+    validateCheckpointState(checkpoints);
+    return { ...file, version: CHAT_MIRROR_VERSION, data, checkpoints };
   } catch {
     return null;
   }

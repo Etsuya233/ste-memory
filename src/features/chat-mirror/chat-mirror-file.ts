@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 import type { MemorySpaceBackup } from "../backup/backup-file.ts";
 import { memorySpaceBackupSchema } from "../backup/backup-file.ts";
+import { checkpointStateSchema, type CheckpointState } from "../checkpoints/checkpoint-model.ts";
 
 /**
  * 对话文件镜像格式（ADR 0023）：随聊天文件（chat_metadata.steMemoryMirror）走的
@@ -15,7 +16,7 @@ import { memorySpaceBackupSchema } from "../backup/backup-file.ts";
  */
 
 export const CHAT_MIRROR_FORMAT = "ste-memory-chat-mirror" as const;
-export const CHAT_MIRROR_VERSION = 3 as const;
+export const CHAT_MIRROR_VERSION = 4 as const;
 
 /** 对话文件镜像信封。 */
 export interface ChatMirrorFile {
@@ -28,6 +29,7 @@ export interface ChatMirrorFile {
   readonly appVersion: string;
   /** 单空间完整快照；当前 SQLite 保存入口始终包含历史。 */
   readonly data: MemorySpaceBackup;
+  readonly checkpoints: CheckpointState;
 }
 
 /** 镜像信封结构校验 schema（data 复用备份单元 schema）。 */
@@ -38,4 +40,5 @@ export const chatMirrorFileSchema = Type.Object({
   updatedAt: Type.String(),
   appVersion: Type.String(),
   data: memorySpaceBackupSchema,
+  checkpoints: checkpointStateSchema,
 });

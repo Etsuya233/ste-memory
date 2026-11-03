@@ -145,7 +145,7 @@ describe("createChatMirrorFile（组装信封）", () => {
   it("信封与 data 完整保留（含历史/证据）", () => {
     const file = createChatMirrorFile(sampleUnit(), "space-1", "2026-07-28T02:00:00.000Z", "0.1.0");
     expect(file.format).toBe("ste-memory-chat-mirror");
-    expect(file.version).toBe(3);
+    expect(file.version).toBe(4);
     expect(file.spaceId).toBe("space-1");
     expect(file.updatedAt).toBe("2026-07-28T02:00:00.000Z");
     expect(file.appVersion).toBe("0.1.0");
@@ -232,6 +232,6 @@ describe("decodeChatMirrorFile（忽略语义：无法识别 → null，绝不�
 
   it("格式常量导出正确", () => {
     expect(CHAT_MIRROR_FORMAT).toBe("ste-memory-chat-mirror");
-    expect(CHAT_MIRROR_VERSION).toBe(3);
+    expect(CHAT_MIRROR_VERSION).toBe(4);
   });
 });

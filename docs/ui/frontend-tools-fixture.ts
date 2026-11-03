@@ -111,7 +111,7 @@ export function createToolsFixture(options: {
           space: {
             macros: [],
             id: context.spaceId,
- stableId: context.spaceId,
+            stableId: context.spaceId,
             name: context.title,
             initializationSource: null,
             createdAt: "",
@@ -362,6 +362,7 @@ export function createToolsFixture(options: {
   };
   return {
     tools,
+    snapshot,
     setLogText: (id: number, text: string) => {
       logs = logs.map((entry) => (entry.id === id ? { ...entry, text } : entry));
     },

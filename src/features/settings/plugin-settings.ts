@@ -4,6 +4,11 @@ import {
   type RerankSettings,
 } from "./rerank-settings.ts";
 import {
+  DEFAULT_CHECKPOINT_SETTINGS,
+  parseCheckpointSettings,
+  type CheckpointSettings,
+} from "../checkpoints/checkpoint-model.ts";
+import {
   DEFAULT_AUTO_FILL_SETTINGS,
   migrateAutoFillSettings,
   validateAutoFillSettings,
@@ -51,6 +56,7 @@ export type EntryPlacement = "top" | "wand" | "both";
 export const MACRO_SCHEMA_VERSION = 1 as const;
 
 export interface PluginSettings {
+  readonly checkpoints: CheckpointSettings;
   readonly macroSchemaVersion?: typeof MACRO_SCHEMA_VERSION;
   readonly macros: readonly MemoryMacro[];
   /** 独立的 OpenAI 兼容向量连接，浏览器直连；旧设置未配置时保持关闭。 */
@@ -88,6 +94,7 @@ export interface PluginSettings {
 export const SETTINGS_KEY = "steMemory";
 
 export const DEFAULT_SETTINGS: PluginSettings = {
+  checkpoints: DEFAULT_CHECKPOINT_SETTINGS,
   macroSchemaVersion: MACRO_SCHEMA_VERSION,
   macros: [],
   rerank: DEFAULT_RERANK_SETTINGS,
@@ -141,6 +148,7 @@ export function mergeSettings(raw: unknown): PluginSettings {
   }
   return {
     macroSchemaVersion: MACRO_SCHEMA_VERSION,
+    checkpoints: parseCheckpointSettings(source.checkpoints),
     embeddingConnection: parseEmbeddingConnection(source.embeddingConnection),
     rerank: parseRerankSettings(source.rerank),
     fillAgentTimeoutSeconds:

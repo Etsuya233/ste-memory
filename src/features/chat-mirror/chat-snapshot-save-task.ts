@@ -1,4 +1,5 @@
 import type { MemorySpaceBackup } from "../backup/index.ts";
+import type { CheckpointState } from "../checkpoints/checkpoint-model.ts";
 import type { ChatSpaceBinding } from "../chat-binding/chat-space-context.ts";
 import { createChatMirrorFile } from "./chat-mirror-codec.ts";
 import type { ChatMirrorFile } from "./chat-mirror-file.ts";
@@ -12,6 +13,7 @@ export interface SavedChatContent {
   readonly target: ChatFileTarget;
   readonly snapshot: MemorySpaceBackup;
   readonly binding: ChatSpaceBinding;
+  readonly checkpoints?: CheckpointState;
 }
 
 /** 一次宿主提交拥有不可变输入；回读只确认这两个完整 metadata 键。 */
@@ -35,6 +37,7 @@ export class ChatSnapshotSaveTask {
       this.content.binding.spaceId,
       this.content.snapshot.space.updatedAt,
       appVersion,
+      this.content.checkpoints,
     );
   }
 

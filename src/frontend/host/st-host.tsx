@@ -12,6 +12,7 @@ import { FrontendPanel } from "./panel.tsx";
 import { testAgentConnection } from "../../infrastructure/sillytavern/llm/st-backends-status.ts";
 import { createPresetSettingsServices } from "./preset-settings.ts";
 import { createMaintenanceServices } from "./maintenance-services.ts";
+import { createCheckpointServices } from "./checkpoint-services.ts";
 import { AutoFillToasts } from "./auto-fill-notifications.tsx";
 
 export function mountRecordsFrontend(runtime: SteMemoryRuntime): void {
@@ -200,6 +201,7 @@ function StFrontend({
     };
     return {
       logs: runtime.logs,
+      checkpoints: createCheckpointServices(runtime),
       maintenance: createMaintenanceServices(runtime, refresh),
       query: {
         store: queryStore,
@@ -253,6 +255,7 @@ function StFrontend({
           settings={settings}
           active={open}
           status={status}
+          checkpoints={tools.checkpoints}
           persistence={persistence}
           hasPendingSnapshotWrites={() => runtime.persistence.hasPendingWrites()}
           onClose={() => setOpen(false)}

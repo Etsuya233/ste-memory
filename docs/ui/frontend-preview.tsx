@@ -13,6 +13,8 @@ import {
 import type { AutoFillNotification } from "../../src/features/fill-tasks/auto-fill-service.ts";
 import { WorkbenchApp } from "../../src/frontend/workbench.tsx";
 import { createToolsFixture } from "./frontend-tools-fixture.ts";
+import { createFrontendCheckpoints } from "./frontend-checkpoints-fixture.ts";
+import { createBackupFile, serializeBackupFile } from "../../src/features/backup/backup-codec.ts";
 import { createPresetUpdateFixture } from "./frontend-preset-update-fixture.ts";
 import {
   validateAutoFillSettings,
@@ -136,7 +138,7 @@ let fields = tables.flatMap((table) =>
 let records = Object.values(contexts).flatMap((context) =>
   Array.from({ length: 26 }, (_, index) => ({
     id: `${context.spaceId}-record-${index}`,
- stableId: `${context.spaceId}-record-${index}`,
+    stableId: `${context.spaceId}-record-${index}`,
     memorySpaceId: context.spaceId,
     tableId: `${context.spaceId}-table-${index === 25 ? 1 : 0}`,
     payload: {
@@ -335,7 +337,7 @@ const recordRepository: MemoryRecordRepository = {
 };
 const spaces: MemorySpace[] = Object.values(contexts).map((context) => ({
   id: context.spaceId,
- stableId: context.spaceId,
+  stableId: context.spaceId,
   name: context.title,
   initializationSource: null,
   macros: [],
@@ -461,7 +463,7 @@ const workspace = new RecordsWorkspace({
     create: async (spaceId, tableId, input) => {
       const created = {
         id: `record-${++serial}`,
- stableId: `record-${++serial}`,
+        stableId: `record-${++serial}`,
         memorySpaceId: spaceId,
         tableId,
         payload: input.payload,
@@ -1171,6 +1173,21 @@ const toolsFixture = createToolsFixture({
   },
   assertContext,
 });
+const checkpointFixture = createFrontendCheckpoints({
+  current: () => contexts[current],
+  read: () =>
+    toolsFixture.snapshot().spaces.find((unit) => unit.space.id === contexts[current].spaceId)!,
+  settings: () => settingsValue.checkpoints,
+  apply: async (unit) => {
+    const preview = await toolsFixture.tools.maintenance.previewImport(
+      serializeBackupFile(
+        createBackupFile({ spaces: [unit] }, "preview", new Date().toISOString()),
+      ),
+    );
+    await preview.apply();
+  },
+});
+toolsFixture.tools.checkpoints = checkpointFixture.ui;
 function activeStatus(): SpaceContextStatus {
   const context = contexts[current];
   return {
@@ -1235,6 +1252,7 @@ function Preview() {
   }
   Object.assign(window, {
     frontendPreview: {
+      checkpoints: checkpointFixture,
       notifyAutoFill: (notice: Omit<AutoFillNotification, "identity"> & { identity?: string }) =>
         autoFillNotifications.show({
           ...notice,
@@ -1395,6 +1413,7 @@ function Preview() {
               tools={toolsFixture.tools}
               workspace={workspace}
               status={status}
+              checkpoints={checkpointFixture.ui}
               persistence={persistence}
               hasPendingSnapshotWrites={snapshotSaveFixture.hasPendingWrites}
               onClose={() => setOpen(false)}

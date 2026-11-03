@@ -1,5 +1,15 @@
 import type { BackupIdFactory, MemorySpaceBackup } from "../backup/index.ts";
 import type { MemorySpace, MemorySpaceId } from "../memory/index.ts";
+import {
+  emptyCheckpointState,
+  retainCheckpoints,
+  type ChatPrefix,
+} from "../checkpoints/checkpoint-model.ts";
+import {
+  capturePrefix,
+  prefixCompatible,
+  type PrefixMessage,
+} from "../checkpoints/checkpoint-codec.ts";
 import { cloneMemorySnapshot } from "../memory-snapshot/snapshot-clone.ts";
 import type {
   ChatFileTarget,
@@ -21,6 +31,9 @@ import type {
 export * from "./chat-space-context.ts";
 
 export interface ChatSpaceManagerPorts {
+  readonly messages?: () => readonly PrefixMessage[];
+  readonly compatible?: () => boolean;
+  readonly beginReplacement?: (id: MemorySpaceId) => () => void;
   readonly getChat: () => ChatSnapshot;
   readonly captureTarget: () => ChatFileTarget | undefined;
   readonly bindingStore: Pick<ChatBindingStore, "read">;
@@ -44,6 +57,10 @@ interface ChatSelection {
   readonly chat: ChatSnapshot;
   readonly target: ChatFileTarget;
 }
+export interface CurrentBranchPreview {
+  readonly prefix: ChatPrefix;
+  readonly apply: () => Promise<SpaceContextStatus>;
+}
 
 type ActivationOrigin = "created" | "restored" | "replacement";
 interface CandidateRequest {
@@ -65,6 +82,39 @@ export class ChatSpaceManager {
   }
 
   getStatus(): SpaceContextStatus | undefined {
+    return this.#status;
+  }
+
+  checkCompatibility(): SpaceContextStatus | undefined {
+    if (
+      this.#status?.kind === "branch-detected" &&
+      this.#status.calibration &&
+      this.ports.compatible?.()
+    ) {
+      const status = this.#status;
+      return this.publish({
+        kind: "active",
+        binding: status.binding,
+        space: status.space,
+        created: false,
+        restored: true,
+      });
+    }
+    if (this.#status?.kind === "active" && this.ports.compatible && !this.ports.compatible()) {
+      const status = this.#status;
+      const content =
+        this.#selection && this.ports.persistence.current(this.#selection.target.identity);
+      if (content) {
+        return this.publish({
+          kind: "branch-detected",
+          calibration: true,
+          binding: status.binding,
+          space: status.space,
+          originalChatIdentity: this.#selection!.target.identity,
+          source: content.snapshot,
+        });
+      }
+    }
     return this.#status;
   }
 
@@ -168,6 +218,7 @@ export class ChatSpaceManager {
       binding.version === 2 &&
       binding.chatIdentity.replace(/^char:[^:]+:/, "") === target.chatId;
     if (binding.version === 2 && binding.chatIdentity !== target.identity && !sameImportedFile) {
+      this.ports.persistence.remember(target, unit, binding);
       return this.publish({
         kind: "branch-detected",
         binding,
@@ -180,6 +231,34 @@ export class ChatSpaceManager {
       return this.saveCandidate(selection, () => unit, "replacement");
     }
     this.ports.persistence.remember(target, unit, binding);
+    const state = this.ports.persistence.checkpointState(target.identity);
+    if (
+      state?.prefix &&
+      this.ports.messages &&
+      !prefixCompatible(state.prefix, this.ports.messages())
+    ) {
+      await this.ports.activateSnapshot(target, binding, unit);
+      return this.publish({
+        kind: "branch-detected",
+        calibration: true,
+        binding,
+        space: unit.space,
+        originalChatIdentity: target.identity,
+        source: unit,
+      });
+    }
+    if (state?.prefix === null && this.ports.messages) {
+      this.ports.persistence.updateCheckpoints(target.identity, {
+        ...state,
+        prefix: capturePrefix(this.ports.messages()),
+        catalog: {
+          ...state.catalog,
+          automaticBaseline: unit.floorLedger
+            .filter((row) => row.status === "processed")
+            .map((row) => row.floor),
+        },
+      });
+    }
     return this.activate(selection, binding, unit, "restored");
   }
 
@@ -192,6 +271,13 @@ export class ChatSpaceManager {
     const selection = this.requireSelection();
     if (status?.kind !== "branch-detected") {
       throw new Error("当前聊天没有待处理的分支");
+    }
+    if (option.action === "clone" && this.ports.messages) {
+      const preview = this.previewCurrentBranch();
+      if (!preview) {
+        throw new Error("请先选择与当前消息前缀相容的回溯点");
+      }
+      return preview.apply();
     }
     return this.saveCandidate(
       selection,
@@ -208,6 +294,36 @@ export class ChatSpaceManager {
     );
   }
 
+  previewCurrentBranch(): CurrentBranchPreview | undefined {
+    const status = this.#status;
+    if (status?.kind !== "branch-detected" || status.calibration || !this.ports.messages) {
+      return undefined;
+    }
+    const selection = this.requireSelection();
+    const state = this.ports.persistence.checkpointState(selection.target.identity);
+    const content = this.ports.persistence.current(selection.target.identity);
+    const prefix = state?.prefix;
+    if (!prefix || !prefixCompatible(prefix, this.ports.messages())) {
+      return undefined;
+    }
+    const messages = capturePrefix(this.ports.messages());
+    return {
+      prefix,
+      apply: () => {
+        if (
+          this.#selection !== selection ||
+          this.#status !== status ||
+          this.ports.persistence.checkpointState(selection.target.identity) !== state ||
+          this.ports.persistence.current(selection.target.identity) !== content ||
+          capturePrefix(this.ports.messages!()).digest !== messages.digest
+        ) {
+          throw new Error("当前记忆或聊天已变化，请重新预览");
+        }
+        return this.restoreCheckpoint(status.source, prefix, null, true);
+      },
+    };
+  }
+
   async importSpace(unit: MemorySpaceBackup): Promise<SpaceContextStatus> {
     const selection = this.requireSelection();
     return this.saveCandidate(
@@ -220,6 +336,45 @@ export class ChatSpaceManager {
           this.ports.now(),
         ),
       "replacement",
+    );
+  }
+
+  async restoreCheckpoint(
+    unit: MemorySpaceBackup,
+    prefix: ChatPrefix,
+    pointId: string | null,
+    branch: boolean,
+  ): Promise<SpaceContextStatus> {
+    const selection = this.requireSelection();
+    const before = this.ports.persistence.current(selection.target.identity);
+    const state = this.ports.persistence.checkpointState(selection.target.identity);
+    const messages = this.ports.messages && capturePrefix(this.ports.messages());
+    if (!state || !this.ports.messages || !prefixCompatible(prefix, this.ports.messages())) {
+      throw new Error("回溯点已不适用于当前对话");
+    }
+    const check = () => {
+      if (
+        this.ports.persistence.current(selection.target.identity) !== before ||
+        this.ports.persistence.checkpointState(selection.target.identity) !== state ||
+        capturePrefix(this.ports.messages!()).digest !== messages!.digest ||
+        !prefixCompatible(prefix, this.ports.messages!())
+      ) {
+        throw new Error("准备期间记忆或对话已变化，请重新预览回溯点");
+      }
+    };
+    return this.saveCandidate(
+      selection,
+      () => {
+        check();
+        return cloneMemorySnapshot(
+          unit,
+          this.ports.createIds,
+          buildChatSpaceName(selection.chat),
+          this.ports.now(),
+        );
+      },
+      "replacement",
+      { prefix, pointId, branch, check },
     );
   }
 
@@ -242,42 +397,78 @@ export class ChatSpaceManager {
     selection: ChatSelection,
     build: () => MemorySpaceBackup | Promise<MemorySpaceBackup>,
     origin: "created" | "replacement",
+    restore?: { prefix: ChatPrefix; pointId: string | null; branch: boolean; check: () => void },
   ): Promise<SpaceContextStatus> {
     if (this.ports.persistence.hasPendingReplacement(selection.target.identity)) {
       throw new Error("候选空间尚待核验，请先强制同步");
     }
     const request: CandidateRequest = {
       selection,
-      oldId: this.#status?.kind === "active" ? this.#status.space.id : undefined,
+      oldId:
+        this.#status?.kind === "active" ||
+        (this.#status?.kind === "branch-detected" && this.#status.calibration)
+          ? this.#status.space.id
+          : undefined,
     };
     this.#candidate = request;
-    this.assertCandidateCurrent(request);
-    const unit = await build();
-    this.assertCandidateCurrent(request);
-    await this.ports.validateSnapshot(unit);
-    this.assertCandidateCurrent(request);
-    if (request.oldId) {
-      await this.ports.stopSpaceWrites(request.oldId);
+    const release = request.oldId && this.ports.beginReplacement?.(request.oldId);
+    try {
       this.assertCandidateCurrent(request);
+      const unit = await build();
+      this.assertCandidateCurrent(request);
+      await this.ports.validateSnapshot(unit);
+      this.assertCandidateCurrent(request);
+      if (request.oldId) {
+        await this.ports.stopSpaceWrites(request.oldId);
+        this.assertCandidateCurrent(request);
+      }
+      restore?.check();
+      if (request.oldId && request.oldId !== unit.space.id) {
+        request.retireOld = this.ports.captureRetirement(request.oldId, selection.target);
+      }
+      const binding: ChatSpaceBindingV2 = {
+        version: 2,
+        spaceId: unit.space.id,
+        chatIdentity: selection.target.identity,
+      };
+      const state =
+        this.ports.persistence.checkpointState(selection.target.identity) ??
+        emptyCheckpointState(unit.space.stableId);
+      if (this.ports.messages) {
+        const filtered = restore?.branch
+          ? state.catalog.entries.filter((entry) =>
+              prefixCompatible(entry.prefix, this.ports.messages!()),
+            )
+          : state.catalog.entries;
+        const catalog = retainCheckpoints({ ...state.catalog, entries: filtered }, filtered.length);
+        this.ports.persistence.updateCheckpoints(selection.target.identity, {
+          ...state,
+          prefix: restore?.prefix ?? capturePrefix(this.ports.messages()),
+          restoredFrom: restore?.pointId ?? null,
+          catalog: {
+            ...catalog,
+            revision: catalog.revision + 1,
+            automaticBaseline: unit.floorLedger
+              .filter((row) => row.status === "processed")
+              .map((row) => row.floor),
+          },
+        });
+      }
+      await this.activate(selection, binding, unit, origin);
+      this.assertCandidateCurrent(request);
+      await this.ports.persistence.replace(selection.target, unit, binding, request.retireOld);
+      return {
+        kind: "active",
+        binding,
+        space: unit.space,
+        created: origin === "created",
+        restored: false,
+      };
+    } finally {
+      if (release) {
+        release();
+      }
     }
-    if (request.oldId && request.oldId !== unit.space.id) {
-      request.retireOld = this.ports.captureRetirement(request.oldId, selection.target);
-    }
-    const binding: ChatSpaceBindingV2 = {
-      version: 2,
-      spaceId: unit.space.id,
-      chatIdentity: selection.target.identity,
-    };
-    await this.activate(selection, binding, unit, origin);
-    this.assertCandidateCurrent(request);
-    await this.ports.persistence.replace(selection.target, unit, binding, request.retireOld);
-    return {
-      kind: "active",
-      binding,
-      space: unit.space,
-      created: origin === "created",
-      restored: false,
-    };
   }
 
   private async activate(

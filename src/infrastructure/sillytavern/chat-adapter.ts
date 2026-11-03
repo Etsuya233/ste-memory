@@ -135,6 +135,7 @@ export interface StContext {
     readonly GROUP_WRAPPER_FINISHED?: string;
     readonly MESSAGE_EDITED?: string;
     readonly MESSAGE_DELETED?: string;
+    readonly MESSAGE_SWIPED?: string;
   };
   /** ST 通用弹窗 API（public/scripts/popup.js 已核实） */
   callGenericPopup?: (
@@ -686,6 +687,9 @@ export class StChatAdapter {
     }
     if (types.MESSAGE_DELETED) {
       source.on(types.MESSAGE_DELETED, () => bridge.onMessageChanged?.());
+    }
+    if (types.MESSAGE_SWIPED) {
+      source.on(types.MESSAGE_SWIPED, () => bridge.onMessageChanged?.());
     }
     source.on(types.MESSAGE_RECEIVED, () => bridge.onMessageEvent("message_received"));
   }

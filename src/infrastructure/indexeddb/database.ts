@@ -1,4 +1,5 @@
 import { Dexie, type Table } from "dexie";
+import type { LocalCheckpoint } from "../../features/checkpoints/checkpoint-store.ts";
 import type { AssistantSession } from "../../features/query-chat/session-store.ts";
 import type { FillTask } from "../../features/fill-tasks/fill-task.ts";
 import type {
@@ -11,6 +12,7 @@ export const ST_MEMORY_DB_NAME = "ste-memory";
 
 /** IndexedDB只管理任务、向量与助手会话，废弃空间内容不读取、不迁移。 */
 export class SteMemoryDatabase extends Dexie {
+  memoryCheckpoints!: Table<LocalCheckpoint, string>;
   assistantSessions!: Table<AssistantSession, string>;
   memoryFillTasks!: Table<FillTask, string>;
   vectorTasks!: Table<VectorTask, string>;
@@ -81,5 +83,8 @@ export class SteMemoryDatabase extends Dexie {
             }
           });
       });
+    this.version(14).stores({
+      memoryCheckpoints: "key, chatIdentity, [chatIdentity+lineageId], [chatIdentity+sequence]",
+    });
   }
 }

@@ -3,6 +3,12 @@ import type { MemorySpaceBackup } from "../backup/index.ts";
 import type { ChatSpaceBinding } from "../chat-binding/chat-space-manager.ts";
 import { decodeChatMirrorFile } from "./chat-mirror-codec.ts";
 import type { ChatMirrorFile } from "./chat-mirror-file.ts";
+import {
+  emptyCheckpointState,
+  retainCheckpoints,
+  type CheckpointState,
+  type ChatPrefix,
+} from "../checkpoints/checkpoint-model.ts";
 
 /** 保存任务捕获文件身份，离开聊天后也不能从活动聊天推导保存目标。 */
 export type ChatFileTarget =
@@ -58,6 +64,7 @@ export class ChatSnapshotReplacementSaveError extends Error {
 }
 
 interface ChatSaveEntry {
+  checkpoints?: CheckpointState;
   content?: SavedChatContent;
   active: boolean;
   pending?: ChatSnapshotSaveTask;
@@ -72,9 +79,15 @@ export class ChatSnapshotPersistence {
   readonly #listeners = new Set<() => void>();
   private readonly store: ChatSnapshotFileStore;
   private readonly appVersion: () => string;
-  constructor(store: ChatSnapshotFileStore, appVersion: () => string) {
+  private readonly checkpointRetention: () => number;
+  constructor(
+    store: ChatSnapshotFileStore,
+    appVersion: () => string,
+    checkpointRetention: () => number = () => Number.MAX_SAFE_INTEGER,
+  ) {
     this.store = store;
     this.appVersion = appVersion;
+    this.checkpointRetention = checkpointRetention;
   }
 
   hasPendingWrites(): boolean {
@@ -97,7 +110,36 @@ export class ChatSnapshotPersistence {
   remember(target: ChatFileTarget, snapshot: MemorySpaceBackup, binding: ChatSpaceBinding): void {
     const entry = this.entry(target.identity);
     entry.active = true;
-    entry.content = structuredClone({ target, snapshot, binding });
+    entry.checkpoints ??= emptyCheckpointState(snapshot.space.stableId);
+    entry.content = structuredClone({ target, snapshot, binding, checkpoints: entry.checkpoints });
+  }
+
+  checkpointState(identity: string): CheckpointState | undefined {
+    return this.#entries.get(identity)?.checkpoints;
+  }
+
+  updateCheckpoints(identity: string, checkpoints: CheckpointState): void {
+    const entry = this.entry(identity);
+    entry.checkpoints = checkpoints;
+    if (entry.content) {
+      entry.content = { ...entry.content, checkpoints };
+    }
+  }
+
+  updatePrefix(identity: string, prefix: ChatPrefix): void {
+    const state = this.checkpointState(identity);
+    if (!state) {
+      throw new Error("当前聊天尚未加载回溯目录");
+    }
+    this.updateCheckpoints(identity, { ...state, prefix });
+  }
+
+  saveCheckpointCatalog(identity: string): Promise<void> {
+    const content = this.current(identity);
+    if (!content) {
+      throw new Error("当前聊天没有受管提交快照");
+    }
+    return this.saveCommitted(content.target, content.binding, content.snapshot);
   }
 
   current(identity: string): SavedChatContent | undefined {
@@ -142,6 +184,7 @@ export class ChatSnapshotPersistence {
     if (spaceId !== undefined && file.spaceId !== spaceId) {
       throw new Error("对话元数据中的记忆快照与空间绑定不一致");
     }
+    this.entry(target.identity).checkpoints = file.checkpoints;
     return file.data;
   }
 
@@ -150,8 +193,13 @@ export class ChatSnapshotPersistence {
     binding: ChatSpaceBinding,
     snapshot: MemorySpaceBackup,
   ): Promise<void> {
+    this.pruneCheckpoints(target.identity, snapshot.space.stableId);
     return this.schedule(
-      new ChatSnapshotSaveTask({ target, snapshot, binding }, "update", this.appVersion()),
+      new ChatSnapshotSaveTask(
+        { target, snapshot, binding, checkpoints: this.entry(target.identity).checkpoints },
+        "update",
+        this.appVersion(),
+      ),
     );
   }
 
@@ -161,9 +209,10 @@ export class ChatSnapshotPersistence {
     binding: ChatSpaceBinding,
     confirmed?: () => Promise<void>,
   ): Promise<void> {
+    this.pruneCheckpoints(target.identity, snapshot.space.stableId);
     return this.schedule(
       new ChatSnapshotSaveTask(
-        { target, snapshot, binding },
+        { target, snapshot, binding, checkpoints: this.entry(target.identity).checkpoints },
         "replacement",
         this.appVersion(),
         confirmed,
@@ -184,8 +233,13 @@ export class ChatSnapshotPersistence {
       }
       return this.enqueue(entry, entry.pending, assertActive);
     }
+    this.pruneCheckpoints(target.identity, snapshot.space.stableId);
     return this.schedule(
-      new ChatSnapshotSaveTask({ target, snapshot, binding }, "force-sync", this.appVersion()),
+      new ChatSnapshotSaveTask(
+        { target, snapshot, binding, checkpoints: this.entry(target.identity).checkpoints },
+        "force-sync",
+        this.appVersion(),
+      ),
       assertActive,
     );
   }
@@ -220,6 +274,16 @@ export class ChatSnapshotPersistence {
       operation: task.operation,
     });
     return completion;
+  }
+
+  private pruneCheckpoints(identity: string, lineageId: string): void {
+    const entry = this.entry(identity);
+    const state = entry.checkpoints ?? emptyCheckpointState(lineageId);
+    const catalog = retainCheckpoints(state.catalog, this.checkpointRetention());
+    entry.checkpoints =
+      catalog.entries.length === state.catalog.entries.length
+        ? state
+        : { ...state, catalog: { ...catalog, revision: catalog.revision + 1 } };
   }
 
   private enqueue(

@@ -1,5 +1,10 @@
 import { PageHeader, PageContent, PageFooter } from "../components/page-layout.tsx";
-import { usePageLeave, type RegisterLeaveGuard } from "../components/confirmation.tsx";
+import {
+  ConfirmAction,
+  usePageLeave,
+  type RegisterLeaveGuard,
+} from "../components/confirmation.tsx";
+import { CheckpointList, type CheckpointUiServices } from "../components/checkpoint-list.tsx";
 import { RecordDetailPage } from "./record-detail.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, useId } from "react";
 import {
@@ -50,6 +55,7 @@ import {
 import { PagePagination } from "../components/page-pagination.tsx";
 
 export interface RecordsPageProps {
+  checkpoints?: CheckpointUiServices;
   registerLeaveGuard?: RegisterLeaveGuard;
   workspace: RecordsWorkspace;
   status: SpaceContextStatus | undefined;
@@ -74,6 +80,7 @@ export function RecordsPage(props: RecordsPageProps) {
   const state = useSyncExternalStore(workspace.subscribe, workspace.getSnapshot);
   const [hostError, setHostError] = useState<string | null>(null);
   const [hostBusy, setHostBusy] = useState(false);
+  const [creatingMemory, setCreatingMemory] = useState(false);
   const hostOperation = useRef(0);
   const [search, setSearch] = useState(state.search);
   const listRef = useRef<HTMLDivElement>(null);
@@ -234,61 +241,76 @@ export function RecordsPage(props: RecordsPageProps) {
         </Alert>
       ) : null}
       {!state.context ? (
-        <Empty className="ste:m-auto ste:max-w-lg">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <BookOpen />
-            </EmptyMedia>
-            <EmptyTitle>
-              {props.status?.kind === "branch-detected"
-                ? "为分支对话准备记忆"
-                : !props.status
-                  ? "正在切换对话"
-                  : "记忆暂不可用"}
-            </EmptyTitle>
-            <EmptyDescription>
-              {props.status?.kind === "branch-detected"
-                ? "可以复制原对话的记忆，也可以从默认表格预设开始。"
-                : props.status && "humanMsg" in props.status
-                  ? props.status.humanMsg
-                  : "正在载入当前对话的记忆空间。"}
-            </EmptyDescription>
-          </EmptyHeader>
-          {props.status?.kind === "branch-detected" ? (
-            <EmptyContent>
-              <Button
-                disabled={hostBusy}
-                onClick={() => void runHost(() => props.onResolveBranch("clone"))}
-              >
-                复制原有记忆
-              </Button>
-              <Button
-                variant="outline"
-                disabled={hostBusy}
-                onClick={() => void runHost(() => props.onResolveBranch("create"))}
-              >
-                创建空白记忆
-              </Button>
-            </EmptyContent>
-          ) : props.status ? (
-            <EmptyContent>
-              <Button
-                variant="outline"
-                disabled={hostBusy}
-                onClick={() => void runHost(props.onRetryContext)}
-              >
-                重新加载
-              </Button>
-            </EmptyContent>
-          ) : (
-            <LoaderCircle className="ste:size-5 ste:animate-spin" />
-          )}
-          {state.retainedDraftCount > 0 ? (
-            <EmptyDescription>
-              其他对话有未保存修改，返回原对话后继续编辑。本次打开期间保留。
-            </EmptyDescription>
-          ) : null}
-        </Empty>
+        <PageContent>
+          <Empty className="ste:m-auto ste:max-w-lg">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <BookOpen />
+              </EmptyMedia>
+              <EmptyTitle>
+                {props.status?.kind === "branch-detected"
+                  ? "请选择可用记忆存档"
+                  : !props.status
+                    ? "正在切换对话"
+                    : "记忆暂不可用"}
+              </EmptyTitle>
+              <EmptyDescription>
+                {props.status?.kind === "branch-detected"
+                  ? "按实际消息前缀选择相容回溯点。恢复后的未填楼层需要另行填表，也可以从默认表格预设开始。"
+                  : props.status && "humanMsg" in props.status
+                    ? props.status.humanMsg
+                    : "正在载入当前对话的记忆空间。"}
+              </EmptyDescription>
+            </EmptyHeader>
+            {props.status?.kind === "branch-detected" ? (
+              <EmptyContent>
+                {props.checkpoints ? (
+                  <CheckpointList services={props.checkpoints} branch={!props.status.calibration} />
+                ) : (
+                  <Button
+                    disabled={hostBusy}
+                    onClick={() => void runHost(() => props.onResolveBranch("clone"))}
+                  >
+                    复制原有记忆
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  disabled={hostBusy}
+                  onClick={() => setCreatingMemory(true)}
+                >
+                  创建空白记忆
+                </Button>
+                <ConfirmAction
+                  open={creatingMemory}
+                  onOpenChange={setCreatingMemory}
+                  title="按默认表格预设新建记忆？"
+                  description="当前聊天将使用新空间，原有记忆不会自动复制；需要另行填写楼层。替换核验后清理当前旧空间的辅助任务、向量和助手会话。源聊天保持原值。"
+                  confirmLabel="新建记忆"
+                  destructive
+                  onConfirm={() => props.onResolveBranch("create").then(() => undefined)}
+                />
+              </EmptyContent>
+            ) : props.status ? (
+              <EmptyContent>
+                <Button
+                  variant="outline"
+                  disabled={hostBusy}
+                  onClick={() => void runHost(props.onRetryContext)}
+                >
+                  重新加载
+                </Button>
+              </EmptyContent>
+            ) : (
+              <LoaderCircle className="ste:size-5 ste:animate-spin" />
+            )}
+            {state.retainedDraftCount > 0 ? (
+              <EmptyDescription>
+                其他对话有未保存修改，返回原对话后继续编辑。本次打开期间保留。
+              </EmptyDescription>
+            ) : null}
+          </Empty>
+        </PageContent>
       ) : (
         <>
           {state.notice || state.retainedDraftCount > 0 ? (
