@@ -6,7 +6,6 @@ import type {
 } from "../../features/checkpoints/checkpoint-service.ts";
 import { Button } from "../primitives/button.tsx";
 import { Input } from "../primitives/input.tsx";
-import { Badge } from "../primitives/badge.tsx";
 import { Field, FieldLabel } from "../primitives/field.tsx";
 import { PageEmpty, PageError, StatusNotice } from "./page-state.tsx";
 import { ConfirmAction } from "./confirmation.tsx";
@@ -32,15 +31,12 @@ export interface CheckpointUiServices {
     | "applyRetention"
   >;
   readonly exportFile: (id: string, raw?: boolean) => Promise<void>;
-  readonly source: () => { identity: string; lineageId: string } | undefined;
 }
 export function CheckpointList({
   services,
-  branch = false,
   manage = false,
 }: {
   services: CheckpointUiServices;
-  branch?: boolean;
   manage?: boolean;
 }) {
   const [points, setPoints] = useState<readonly CheckpointView[] | null>(null);
@@ -59,7 +55,7 @@ export function CheckpointList({
     const load = () => {
       const request = ++reading.current;
       setPreview(null);
-      void services.service.list(branch ? services.source() : undefined).then(
+      void services.service.list().then(
         (items) => {
           if (active && request === reading.current) {
             setPoints(items);
@@ -85,7 +81,7 @@ export function CheckpointList({
       operation.current++;
       off();
     };
-  }, [services, contextKey, branch]);
+  }, [services, contextKey]);
   async function run(action: () => Promise<unknown>) {
     const request = ++operation.current;
     setBusy(true);
@@ -93,7 +89,7 @@ export function CheckpointList({
     try {
       await action();
       if (request === operation.current) {
-        setPoints(await services.service.list(branch ? services.source() : undefined));
+        setPoints(await services.service.list());
       }
     } catch (cause) {
       if (request === operation.current) {
@@ -106,7 +102,6 @@ export function CheckpointList({
     }
   }
   const visible = points?.slice((page - 1) * 10, page * 10);
-  const recommended = points?.find((point) => point.recommended)?.entry.id;
   return (
     <div className="ste:flex ste:w-full ste:min-w-0 ste:flex-col ste:gap-3">
       {error ? <PageError title="回溯操作未完成" error={error} /> : null}
@@ -168,9 +163,6 @@ export function CheckpointList({
             <strong className="ste:min-w-0 ste:break-words">
               {point.entry.label ?? `${checkpointFloorLabel(point.entry.floor)} 的记忆`}
             </strong>
-            {branch && point.entry.id === recommended ? (
-              <Badge variant="secondary">推荐</Badge>
-            ) : null}
           </div>
           <p className="ste:text-sm ste:text-muted-foreground">
             {formatCompactTime(point.entry.createdAt)} ·{" "}
@@ -195,14 +187,7 @@ export function CheckpointList({
               size="sm"
               disabled={busy}
               onClick={() =>
-                void run(async () =>
-                  setPreview(
-                    await services.service.preview(
-                      point.entry.id,
-                      branch ? services.source() : undefined,
-                    ),
-                  ),
-                )
+                void run(async () => setPreview(await services.service.preview(point.entry.id)))
               }
             >
               查看并恢复

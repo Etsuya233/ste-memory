@@ -141,29 +141,6 @@ describe("回溯协议与消息前缀", () => {
 });
 
 describe("回溯双处存储与成功任务", () => {
-  it("分支按关联楼层最近、同层最新推荐，晚于目标的点仍可主动恢复", async () => {
-    const h = harness();
-    h.setFloor(4);
-    await h.service.create("早期");
-    h.setFloor(9);
-    await h.service.create("同层旧点");
-    await h.service.create("同层新点");
-    h.setFloor(19);
-    await h.service.create("较晚点");
-    h.setFloor(12);
-    const state = h.persistence.checkpointState(h.target().identity)!;
-    const points = await h.service.list({
-      identity: h.target().identity,
-      lineageId: state.catalog.lineageId,
-    });
-    expect(points.filter((point) => point.recommended).map((point) => point.entry.label)).toEqual([
-      "同层新点",
-    ]);
-    const later = points.find((point) => point.entry.label === "较晚点")!;
-    await h.service.restore(await h.service.preview(later.entry.id));
-    expect(h.restore).toHaveBeenCalledOnce();
-    expect((await h.service.list()).some((point) => point.recommended)).toBe(false);
-  });
   it("自动点关联任务结束楼层，手动点关联当前末层，空聊天记为-1", async () => {
     const h = harness({ floorInterval: 1 });
     await h.commit({
@@ -316,39 +293,17 @@ describe("回溯双处存储与成功任务", () => {
     await h.service.restore(second);
     expect(h.restore).toHaveBeenCalledOnce();
   });
-  it("来源头像不同拒绝同identity本机历史，分支从源聊天local-only较早点预览和恢复", async () => {
-    const h = harness({ chatRetention: 1 });
-    await h.service.create("较早");
-    const earlier = (await h.service.list())[0]!.entry;
-    h.setFloor(19);
-    await h.service.create("后续");
+  it("来源头像不同拒绝同identity本机历史", async () => {
+    const h = harness({ chatRetention: 0 });
+    await h.service.create();
     const source = h.target();
-    const state = h.persistence.checkpointState(source.identity)!;
-    h.switch({
-      kind: "character",
-      identity: "char:1:branch",
-      chatId: "branch",
-      avatarUrl: "alice.png",
-    });
-    h.setFloor(9);
-    h.persistence.updateCheckpoints(h.target().identity, state);
-    h.persistence.remember(h.target(), h.unit, h.binding);
-    const origin = { identity: source.identity, lineageId: state.catalog.lineageId };
-    const list = await h.service.list(origin);
-    expect(list.find((view) => view.entry.id === earlier.id)).toMatchObject({
-      recommended: true,
-      locations: ["local"],
-    });
-    const preview = await h.service.preview(earlier.id, origin);
-    await h.service.restore(preview);
-    expect(h.restore).toHaveBeenCalledOnce();
     h.switch({
       kind: "character",
       identity: source.identity,
       chatId: source.chatId,
       avatarUrl: "another.png",
     });
-    expect((await h.service.list()).some((view) => view.entry.id === earlier.id)).toBe(false);
+    expect(await h.service.list()).toEqual([]);
   });
   it("损坏或更高版本的历史载荷明确报错且仍可原样导出", async () => {
     const h = harness();

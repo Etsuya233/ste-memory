@@ -87,7 +87,7 @@ ADR 0028 中逐页混合新旧 UI 的迁移策略已由 ADR 0029 替代；阅读
 
 ### 新增设置子页的接线
 
-记忆回溯设置位于 pages/settings/checkpoint-settings-page.tsx，全局设置经原设置服务保存；当前对话列表和分支选择复用 components/checkpoint-list.tsx，经 host/checkpoint-services.ts 注入同一 runtime.checkpoints。点关联数值楼层，分支按楼层推荐，用户可选择其他点；原有复制原记忆和新建空间入口继续可用。预览确认保留聊天与快照的基本请求归属，消息变化本身不阻断主动恢复。恢复失败沿用既有导入候选与顶部保存重试，页面不建立额外聊天状态或保存队列。
+记忆回溯设置位于 pages/settings/checkpoint-settings-page.tsx，全局设置经原设置服务保存；当前对话列表使用 components/checkpoint-list.tsx，经 host/checkpoint-services.ts 注入同一 runtime.checkpoints。点关联数值楼层，用户在设置页选择恢复；分支入口仅提供复制原记忆和新建空间。预览确认保留聊天与快照的基本请求归属，消息变化本身不阻断主动恢复。恢复失败沿用既有导入候选与顶部保存重试，页面不建立额外聊天状态或保存队列。
 
 以 [EmbeddingSettingsPage](../../src/frontend/pages/settings/embedding-settings-page.tsx) 为最小完整参考，
 复用 `SettingsSubpageProps` 与 `SettingsEditor`，传入 `controls`、`onBack`、`registerLeaveGuard`、

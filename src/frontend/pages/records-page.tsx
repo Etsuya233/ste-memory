@@ -4,7 +4,6 @@ import {
   usePageLeave,
   type RegisterLeaveGuard,
 } from "../components/confirmation.tsx";
-import { CheckpointList, type CheckpointUiServices } from "../components/checkpoint-list.tsx";
 import { RecordDetailPage } from "./record-detail.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, useId } from "react";
 import {
@@ -55,7 +54,6 @@ import {
 import { PagePagination } from "../components/page-pagination.tsx";
 
 export interface RecordsPageProps {
-  checkpoints?: CheckpointUiServices;
   registerLeaveGuard?: RegisterLeaveGuard;
   workspace: RecordsWorkspace;
   status: SpaceContextStatus | undefined;
@@ -256,7 +254,7 @@ export function RecordsPage(props: RecordsPageProps) {
               </EmptyTitle>
               <EmptyDescription>
                 {props.status?.kind === "branch-detected"
-                  ? "可以复制原对话记忆、选择回溯点，或从默认表格预设开始。回溯点按关联楼层推荐，可自行选择其他点。"
+                  ? "可以复制原对话记忆，或从默认表格预设开始。"
                   : props.status && "humanMsg" in props.status
                     ? props.status.humanMsg
                     : "正在载入当前对话的记忆空间。"}
@@ -270,7 +268,6 @@ export function RecordsPage(props: RecordsPageProps) {
                 >
                   复制原有记忆
                 </Button>
-                {props.checkpoints ? <CheckpointList services={props.checkpoints} branch /> : null}
                 <Button
                   variant="outline"
                   disabled={hostBusy}

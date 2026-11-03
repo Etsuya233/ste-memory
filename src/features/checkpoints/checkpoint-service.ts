@@ -8,7 +8,6 @@ import { localCheckpointPayload } from "./checkpoint-store.ts";
 import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint-codec.ts";
 import {
   retainCheckpoints,
-  recommendCheckpoint,
   type CheckpointEntry,
   type CheckpointPayload,
   type CheckpointSettings,
@@ -17,7 +16,6 @@ import {
 
 export interface CheckpointView {
   readonly entry: CheckpointEntry;
-  readonly recommended: boolean;
   readonly locations: readonly ("chat" | "local")[];
 }
 export interface CheckpointPreview {
@@ -72,7 +70,6 @@ export class CheckpointService {
     object,
     {
       context: CapturedContext;
-      source?: { identity: string; lineageId: string };
       entry: CheckpointEntry;
     }
   >();
@@ -147,14 +144,14 @@ export class CheckpointService {
       throw new Error("记忆提交或回溯目录已变化，请重新预览");
     }
   }
-  async list(source?: { identity: string; lineageId: string }): Promise<readonly CheckpointView[]> {
+  async list(): Promise<readonly CheckpointView[]> {
     const target = this.ports.target();
     if (!target) {
       return [];
     }
     const generation = this.ports.generation();
     const state = this.ports.persistence.checkpointState(target.identity);
-    const local = await this.ports.store.list(source?.identity ?? target.identity);
+    const local = await this.ports.store.list(target.identity);
     if (
       this.ports.generation() !== generation ||
       this.ports.target()?.identity !== target.identity
@@ -176,19 +173,6 @@ export class CheckpointService {
       ) {
         continue;
       }
-      // 来源必须由绑定提供，且角色/群聊身份与谱系均一致，不能按名称搜索别的聊天。
-      if (
-        source &&
-        (point.lineageId !== source.lineageId ||
-          point.source.kind !== target.kind ||
-          (point.source.kind === "character" &&
-            target.kind === "character" &&
-            point.source.avatarUrl !== target.avatarUrl) ||
-          (point.source.kind === "group" &&
-            source.identity.split(":")[1] !== target.identity.split(":")[1]))
-      ) {
-        continue;
-      }
       const existing = entries.get(point.entry.id);
       if (existing && existing.entry.snapshotHash !== point.entry.snapshotHash) {
         throw new Error("文件与本机的同名回溯点内容不一致");
@@ -199,18 +183,7 @@ export class CheckpointService {
         entries.set(point.entry.id, { entry: point.entry, locations: ["local"] });
       }
     }
-    const recommended =
-      source &&
-      recommendCheckpoint(
-        [...entries.values()].map((item) => item.entry),
-        this.ports.lastFloor(),
-      );
-    return [...entries.values()]
-      .sort((a, b) => b.entry.sequence - a.entry.sequence)
-      .map((item) => ({
-        ...item,
-        recommended: Boolean(recommended && item.entry.id === recommended.id),
-      }));
+    return [...entries.values()].sort((a, b) => b.entry.sequence - a.entry.sequence);
   }
   async create(
     label: string | null = null,
@@ -442,19 +415,16 @@ export class CheckpointService {
       }
     }
   }
-  async preview(
-    id: string,
-    source?: { identity: string; lineageId: string },
-  ): Promise<CheckpointPreview> {
+  async preview(id: string): Promise<CheckpointPreview> {
     const context = this.capture();
-    const views = await this.list(source);
+    const views = await this.list();
     this.assertContext(context);
     const view = views.find((point) => point.entry.id === id);
     if (!view) {
       throw new Error("回溯点已删除或淘汰");
     }
     const snapshot = await decodeCheckpoint(
-      await this.readPayload(view.entry, source?.identity ?? context.target.identity),
+      await this.readPayload(view.entry, context.target.identity),
       view.entry.snapshotHash,
     );
     this.assertContext(context);
@@ -462,7 +432,7 @@ export class CheckpointService {
       throw new Error("回溯点修订历史标记与实际内容不一致");
     }
     const token = {};
-    this.previews.set(token, { context, source, entry: view.entry });
+    this.previews.set(token, { context, entry: view.entry });
     return { id, entry: view.entry, snapshot, token };
   }
   async restore(preview: CheckpointPreview): Promise<void> {
@@ -472,7 +442,7 @@ export class CheckpointService {
     }
     const { context } = saved;
     this.assertContext(context);
-    const fresh = await this.preview(saved.entry.id, saved.source);
+    const fresh = await this.preview(saved.entry.id);
     this.assertContext(context);
     if (JSON.stringify(fresh.entry) !== JSON.stringify(saved.entry)) {
       throw new Error("回溯点内容已变化，请重新预览");

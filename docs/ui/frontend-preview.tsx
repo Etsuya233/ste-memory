@@ -1413,7 +1413,6 @@ function Preview() {
               tools={toolsFixture.tools}
               workspace={workspace}
               status={status}
-              checkpoints={checkpointFixture.ui}
               persistence={persistence}
               hasPendingSnapshotWrites={snapshotSaveFixture.hasPendingWrites}
               onClose={() => setOpen(false)}

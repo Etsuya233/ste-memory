@@ -255,7 +255,6 @@ function StFrontend({
           settings={settings}
           active={open}
           status={status}
-          checkpoints={tools.checkpoints}
           persistence={persistence}
           hasPendingSnapshotWrites={() => runtime.persistence.hasPendingWrites()}
           onClose={() => setOpen(false)}

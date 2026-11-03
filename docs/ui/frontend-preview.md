@@ -168,7 +168,7 @@ verify-connections 仍查找“查询 Agent”；verify-cleaning 假设初始无
 
 ## 记忆回溯验收（2026-11-03）
 
-独立预览使用真实回溯服务、压缩协议和专用 IndexedDB，聊天文件采用模拟 metadata；入口为设置 → 记忆回溯。回溯点只关联楼层，消息编辑、删除、swipe 或末层变化不自动停用记忆，也不阻断主动恢复。分支保持复制原有记忆和新建空间，并按关联楼层推荐存档。
+独立预览使用真实回溯服务、压缩协议和专用 IndexedDB，聊天文件采用模拟 metadata；入口为设置 → 记忆回溯。回溯点只关联楼层，消息编辑、删除、swipe 或末层变化不自动停用记忆，也不阻断主动恢复。分支仅提供复制原有记忆和新建空间，回溯点在设置页选择恢复。
 
 window.frontendPreview.checkpoints 提供 setMessages(count)、failNextLocal()、failNextRestore() 和目录检查；setMessages 仅设置聊天层数，恢复失败在应用模拟数据前抛错。新版 verify-checkpoints.mjs 共 23 项全部通过，覆盖份数、修订开关、管理、楼层变化后主动恢复、无额外聊天状态控件、恢复失败提示且原数据保留、成功恢复和聊天隔离；原有 verify-frontend.mjs 主流程回归也全部通过。
 

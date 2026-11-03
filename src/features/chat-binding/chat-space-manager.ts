@@ -168,7 +168,6 @@ export class ChatSpaceManager {
       binding.version === 2 &&
       binding.chatIdentity.replace(/^char:[^:]+:/, "") === target.chatId;
     if (binding.version === 2 && binding.chatIdentity !== target.identity && !sameImportedFile) {
-      this.ports.persistence.remember(target, unit, binding);
       return this.publish({
         kind: "branch-detected",
         binding,

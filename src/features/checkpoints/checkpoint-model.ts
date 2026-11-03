@@ -137,12 +137,3 @@ export function retainCheckpoints(catalog: CheckpointCatalog, count: number): Ch
     ),
   };
 }
-
-export function recommendCheckpoint(
-  entries: readonly CheckpointEntry[],
-  lastFloor: number,
-): CheckpointEntry | undefined {
-  return entries
-    .filter((entry) => entry.floor <= lastFloor)
-    .sort((a, b) => b.floor - a.floor || b.sequence - a.sequence)[0];
-}

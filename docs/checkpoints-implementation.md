@@ -6,7 +6,7 @@
 
 实际类型定义在 [checkpoint-model.ts](../src/features/checkpoints/checkpoint-model.ts)。镜像外壳 v4 的 checkpoints 包含 restoredFrom 与 catalog；目录保存谱系、修订号、nextSequence、条目、按内容摘要引用的载荷及 automaticBaseline。条目通过 floor 保存数值楼层关联，不包含聊天正文或指纹。
 
-自动点 floor 取成功任务结束楼层，初始化点与手动点取当前聊天末层，空聊天为 -1。楼层只用于展示和推荐，恢复没有正文内容或楼层范围限制。
+自动点 floor 取成功任务结束楼层，初始化点与手动点取当前聊天末层，空聊天为 -1。楼层只用于展示，恢复没有正文内容或楼层范围限制。
 
 载荷复用 MemorySpaceBackup。按创建时开关复制投影 history，确定性序列化 UTF-8、计算 SHA-256 并 gzip 压缩。SHA-256 仅用于载荷校验和去重，不对聊天消息求摘要。文件保存 Base64，IndexedDB v14 的 memoryCheckpoints 保存二进制，两处按聊天文件归属分别保留最近 N 份。文件裁剪同时回收无引用载荷，本机历史独立于旧空间辅助清理。
 
@@ -30,12 +30,12 @@ release 清除普通聊天的 content、checkpoints 和 pending 引用，保存�
 
 恢复调用既有 cloneMemorySnapshot 和 ChatSpaceManager 候选路径，生成新本地实体身份、保留 stableId，随后沿用原有保存、固定文件核验与辅助清理。SQLite 激活成功前不改原目录或累计基准；保存或清理失败继续同一候选，通过原有顶部保存重试收口，不增加新的全局消费者门控或回滚协议。
 
-原有 resolveBranch 的复制/新建能力保持。分支列表合并继承的文件点与由源绑定确认的原聊天本机点，核对头像或群聊归属及谱系。recommendCheckpoint 按 floor 不大于目标末层选择楼层最近、同层序号最新的点。较晚点仍可主动恢复，分支目录不按消息内容过滤。
+原有 resolveBranch 的复制/新建能力保持，分支页面不接入回溯点服务。回溯列表只读取当前聊天文件目录及当前聊天的本机目录，不读取源聊天的本机历史。
 
 ## 前端与验证
 
-设置页复用 SettingsEditor、PageSection、表单和滚动组件；列表与分支共用 CheckpointList，展示关联楼层、时间、来源、处理区间及历史范围。分支显示推荐标记，普通管理列表不维护额外聊天状态。fixture.setMessages(count) 只调整当前楼层数量，failNextRestore() 在应用数据前模拟一次恢复失败。
+设置页复用 SettingsEditor、PageSection、表单和滚动组件；设置页使用 CheckpointList，展示关联楼层、时间、来源、处理区间及历史范围。管理列表不维护额外聊天状态。fixture.setMessages(count) 只调整当前楼层数量，failNextRestore() 在应用数据前模拟一次恢复失败。
 
-测试关注载荷往返、修订历史、自动间隔、关联楼层、两个位置的保留与错误重试、源归属、按楼层推荐、恢复失败、预设基准重置和 release 释放内存。运行时对照 93829ca 删除本功能新增的消息、SQLite、宏、公共读取、向量和助手拦截；已有填表事务校验及聊天上下文归属继续沿用。
+测试关注载荷往返、修订历史、自动间隔、关联楼层、两个位置的保留与错误重试、本机点归属、恢复失败、预设基准重置和 release 释放内存。运行时对照 93829ca 删除本功能新增的消息、SQLite、宏、公共读取、向量和助手拦截；已有填表事务校验及聊天上下文归属继续沿用。
 
 浏览器验收入口与记录见[前端开发与验收](./ui/frontend-preview.md)。未对真实用户 ST 聊天执行写入验收；小中大快照、峰值内存及 ST 保存/回读性能仍需后续测量。

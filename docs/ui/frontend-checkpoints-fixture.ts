@@ -90,9 +90,9 @@ export function createFrontendCheckpoints(options: {
   });
   const ui: CheckpointUiServices = {
     service: {
-      list: (source) => {
+      list: () => {
         ensure();
-        return service.list(source);
+        return service.list();
       },
       create: async (name) => {
         ensure();
@@ -108,13 +108,12 @@ export function createFrontendCheckpoints(options: {
         return service.contextKey();
       },
       subscribe: service.subscribe,
-      preview: (id, source) => service.preview(id, source),
+      preview: (id) => service.preview(id),
       restore: (preview) => service.restore(preview),
       rename: (id, name) => service.rename(id, name),
       remove: (id) => service.remove(id),
       applyRetention: () => service.applyRetention(),
     },
-    source: () => undefined,
     exportFile: async (id, raw = false) => {
       if (raw) {
         downloadTextFile(
