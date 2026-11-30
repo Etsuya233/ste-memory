@@ -75,6 +75,15 @@ try {
   );
   check("confirmation cancels selected running task", (await runningStatus()) === "interrupted");
 
+  const progress = page
+    .getByRole("heading", { name: "填表进度", exact: true })
+    .locator("xpath=ancestor::section[1]");
+  const progressRetry = progress.getByRole("button", { name: "重试", exact: true });
+  check(
+    "progress retry targets the blocked queue head ahead of recent history",
+    (await progressRetry.getAttribute("data-task-key")) === "space-a-failed-fill",
+  );
+
   await page.locator('[data-action="cancel-task"][data-task-key="space-a-failed-fill"]').click();
   await page.evaluate(() => window.frontendPreview.switchChat("b"));
   await page.getByRole("alertdialog").waitFor({ state: "detached" });
@@ -127,7 +136,7 @@ try {
   check("batch confirmation cancels captured selection", true);
   await page.getByRole("tab", { name: "填表任务", exact: true }).click();
   const pending = page.locator('[data-fill-task="space-b-failed-fill"]');
-  for (const status of ["failed", "interrupted"]) {
+  for (const status of ["interrupted", "failed"]) {
     await page.evaluate((status) => window.frontendPreview.setPendingFillCommit(status), status);
     await pending.getByText(status === "failed" ? "失败" : "已中断", { exact: true }).waitFor();
     check(
@@ -154,7 +163,26 @@ try {
   check(
     "cancelling a batch releases the queue without replay",
     (await snapshot()).fillTasks.find((task) => task.runId === "space-b-failed-fill").status ===
-      "interrupted",
+      "failed",
+  );
+  await progress.getByRole("button", { name: "取消任务", exact: true }).click();
+  await button("确认取消任务").click();
+  await page
+    .locator('[data-fill-task="space-b-running-fill"]')
+    .getByText("已中断", { exact: true })
+    .waitFor();
+  check(
+    "cancelling every task leaves progress without a task or its actions",
+    (await progress.locator("[data-task-key]").count()) === 0 &&
+      (await pending.getByText("失败", { exact: true }).isVisible()),
+  );
+
+  await page.evaluate(() => window.frontendPreview.switchChat("a"));
+  await progressRetry.click();
+  await progress.getByText("等待中", { exact: true }).waitFor();
+  check(
+    "top retry shows the queued task without another retry button",
+    (await progressRetry.count()) === 0,
   );
   check("no browser exceptions", errors.length === 0);
 } finally {

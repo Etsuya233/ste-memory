@@ -84,6 +84,18 @@ function startTestRuntime(
   });
 }
 
+function interceptStGeneration() {
+  const host = globalThis as typeof globalThis & {
+    steMemoryGenerationInterceptor(
+      chat: unknown[],
+      contextSize: number,
+      abort: (immediately: boolean) => void,
+      type: string,
+    ): void;
+  };
+  host.steMemoryGenerationInterceptor([], 0, vi.fn(), "normal");
+}
+
 describe("startSteMemory（组合根：持久层 + 事件桥 + 首次同步）", () => {
   it("公开聊天按当前对话清洗配置读取，并拒绝悬空规则和旧对话", async () => {
     const db = createTestDatabase();
@@ -2399,7 +2411,7 @@ describe("已激活候选的核验恢复", () => {
   });
 });
 
-it("切回对话后手动重试只放行所选自动任务，后续自动任务仍等待有效回复", async () => {
+it.each(["切回对话", "宿主提前退出"] as const)("自动任务失败后手动重试（%s）", async (scenario) => {
   const db = createTestDatabase();
   const { context, handlers } = fakeStContext({
     chat: [{ mes: "第一问", is_user: true }],
@@ -2442,6 +2454,7 @@ it("切回对话后手动重试只放行所选自动任务，后续自动任务�
   });
   const reply = async () => {
     await handlers.get("generation_started")!("normal", {}, false);
+    interceptStGeneration();
     context.chat = [...context.chat!, { mes: "有效回复" }];
     handlers.get("message_received")!(context.chat.length - 1, "normal");
     handlers.get("generation_ended")!();
@@ -2454,6 +2467,31 @@ it("切回对话后手动重试只放行所选自动任务，后续自动任务�
       expect(head).toMatchObject({ automatic: true, status: "failed", blocksQueue: true });
       return head!;
     });
+    if (scenario === "宿主提前退出") {
+      await handlers.get("generation_started")!("normal", {}, false);
+      interceptStGeneration();
+      const replacement = await runtime.autoFill.retryTaskManually(spaceId, failed.runId);
+      expect(replacement.queuePosition).toBe(failed.queuePosition);
+      expect(await runtime.tasks.pendingTasks(spaceId)).toMatchObject([
+        { runId: replacement.runId, status: "queued" },
+      ]);
+      expect(await db.memoryFillTasks.get(failed.runId)).toMatchObject({
+        status: "failed",
+        blocksQueue: false,
+      });
+      await runtime.tasks.cancel(spaceId, replacement.runId);
+      expect(await runtime.tasks.pendingTasks(spaceId)).toEqual([]);
+      handlers.get("generation_ended")!();
+
+      // 斜杠命令可在 STARTED 之后直接返回，此时没有拦截器调用或结束事件。
+      await handlers.get("generation_started")!("normal", {}, false);
+      const retried = await runtime.autoFill.retryTaskManually(spaceId, failed.runId);
+      await vi.waitFor(async () =>
+        expect((await db.memoryFillTasks.get(retried.runId))?.status).toBe("succeeded"),
+      );
+      expect(requests).toBe(2);
+      return;
+    }
     context.chat = [...context.chat!, { mes: "第二问", is_user: true }, { mes: "第二答" }];
     const manual = await runtime.tasks.submit({ memorySpaceId: spaceId, from: 2, to: 3 });
     context.chat = [...context.chat!, { mes: "第三问", is_user: true }];
@@ -2535,10 +2573,12 @@ it("真实 ST 事件桥进入时只通知，收到有效 AI 楼层并结束生�
     await handlers.get("generation_started")!("normal", {}, true);
     handlers.get("generation_ended")!();
     await handlers.get("generation_started")!("normal", {}, false);
+    interceptStGeneration();
     handlers.get("generation_ended")!(); // 请求失败，没有收到 AI 消息。
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(submit).not.toHaveBeenCalled();
     await handlers.get("generation_started")!("normal", {}, false);
+    interceptStGeneration();
     context.chat = [...context.chat!, { mes: "新的有效回复" }];
     handlers.get("message_received")!(3, "normal");
     expect(submit).not.toHaveBeenCalled();
@@ -2550,6 +2590,7 @@ it("真实 ST 事件桥进入时只通知，收到有效 AI 楼层并结束生�
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(submit).toHaveBeenCalledOnce();
     await handlers.get("generation_started")!("normal", {}, false);
+    interceptStGeneration();
     const stoppedGeneration = runtime.autoFill.getGenerationState();
     handlers.get("generation_stopped")!();
     context.chat = [...context.chat!, { mes: "停止后迟到的回复" }];
@@ -2561,6 +2602,7 @@ it("真实 ST 事件桥进入时只通知，收到有效 AI 楼层并结束生�
     expect(submit).toHaveBeenCalledOnce();
 
     await handlers.get("generation_started")!("normal", {}, false);
+    interceptStGeneration();
     expect(runtime.autoFill.getGenerationState()).not.toEqual(stoppedGeneration);
     handlers.get("generation_ended")!();
     context.chat = [...context.chat!, { mes: "结束事件之后到达的有效回复" }];

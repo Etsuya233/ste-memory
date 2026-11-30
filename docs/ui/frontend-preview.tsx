@@ -922,6 +922,22 @@ async function seedSearch() {
 }
 const fillTasks: FillTaskView[] = Object.values(contexts).flatMap((context): FillTaskView[] => [
   {
+    runId: `${context.spaceId}-running-fill`,
+    memorySpaceId: context.spaceId,
+    from: 8,
+    to: 11,
+    blockSize: 2,
+    chatId: context.chatKey,
+    status: "running",
+    errorMessage: null,
+    createdAt: date,
+    updatedAt: date,
+    kind: "floor",
+    initText: null,
+    processedCount: 1,
+    totalCount: 4,
+  },
+  {
     runId: `${context.spaceId}-failed-fill`,
     memorySpaceId: context.spaceId,
     from: 4,
@@ -937,22 +953,6 @@ const fillTasks: FillTaskView[] = Object.values(contexts).flatMap((context): Fil
     processedCount: 0,
     totalCount: 4,
     blocksQueue: true,
-  },
-  {
-    runId: `${context.spaceId}-running-fill`,
-    memorySpaceId: context.spaceId,
-    from: 8,
-    to: 11,
-    blockSize: 2,
-    chatId: context.chatKey,
-    status: "running",
-    errorMessage: null,
-    createdAt: date,
-    updatedAt: date,
-    kind: "floor",
-    initText: null,
-    processedCount: 1,
-    totalCount: 4,
   },
 ]);
 const vectorTasks: VectorTask[] = Object.values(contexts).flatMap((context) =>
@@ -1064,8 +1064,13 @@ const taskServices: TasksServices = {
       if (index < 0) {
         throw new Error("任务不存在");
       }
-      const task = { ...fillTasks[index]!, status: "interrupted" as const, blocksQueue: false };
-      delete task.pendingCommit;
+      const previous = fillTasks[index]!;
+      const task: FillTaskView = {
+        ...previous,
+        status: previous.status === "failed" ? "failed" : "interrupted",
+        blocksQueue: false,
+        pendingCommit: undefined,
+      };
       fillTasks[index] = task;
       return structuredClone(task);
     },

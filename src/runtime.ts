@@ -353,14 +353,6 @@ export async function startSteMemory(
 
   // 填表任务（ticket 13）：ProposalAgent 的只读端口/提交上下文与面板服务共用同一组
   // repository；SQLite提交、文件保存与批次确认明确分阶段，不把它们表示为共同事务。
-  Object.assign(globalThis, {
-    steMemoryGenerationInterceptor: (
-      _chat: unknown,
-      _contextSize: number,
-      abort: (immediately: boolean) => void,
-      type: unknown,
-    ) => adapter.interceptGeneration(abort, type),
-  });
   const makeReader = (
     repos: SqliteRepositories,
     view: "write" | "committed",
@@ -1107,6 +1099,20 @@ export async function startSteMemory(
     return state;
   }
 
+  Object.assign(globalThis, {
+    steMemoryGenerationInterceptor: (
+      _chat: unknown,
+      _contextSize: number,
+      abort: (immediately: boolean) => void,
+      type: unknown,
+    ) => {
+      // ST 可在 STARTED 后提前退出且不发 ENDED，进入提示词流程时才暂停填表。
+      const generation = adapter.interceptGeneration(abort, type);
+      if (generation) {
+        autoFill.generationStarted(generation);
+      }
+    },
+  });
   adapter.registerEventBridge({
     onChatChanged: () => {
       const stoppingAutoFill = autoFill.chatChanged();
@@ -1138,12 +1144,7 @@ export async function startSteMemory(
         ? macro.messageSent(adapter.getMessageAt(floor), generation)
         : undefined;
     },
-    onGenerationStarted: (type, options, dryRun) => {
-      macro.started(type, options, dryRun);
-      if (!dryRun && type !== "quiet" && type !== "impersonate") {
-        autoFill.generationStarted(options.generation);
-      }
-    },
+    onGenerationStarted: (type, options, dryRun) => macro.started(type, options, dryRun),
     onGenerationAfterCommands: (type, options, dryRun) => {
       let lastUserMessage: string | null = null;
       for (let floor = adapter.chatMessageCount() - 1; floor >= 0; floor--) {

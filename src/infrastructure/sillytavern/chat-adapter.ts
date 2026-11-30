@@ -887,7 +887,10 @@ export class StChatAdapter {
   }
 
   /** ST 的提示词拦截入口；取消中的旧发送必须在新 STARTED 放行前退出。 */
-  interceptGeneration(abort: (immediately: boolean) => void, type: unknown): void {
+  interceptGeneration(
+    abort: (immediately: boolean) => void,
+    type: unknown,
+  ): GenerationIdentity | undefined {
     if (type === "quiet" || type === "impersonate") {
       return;
     }
@@ -913,6 +916,7 @@ export class StChatAdapter {
     if (prompt.kind !== "idle") {
       this.#prompt = { ...prompt, kind: "prompted" };
     }
+    return generation.identity;
   }
 
   /**

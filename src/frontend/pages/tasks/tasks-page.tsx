@@ -143,7 +143,6 @@ function TasksMain({
       (task) => task.kind === "floor" && (task.status === "queued" || task.status === "running"),
     ),
   });
-  const running = state.pending.find((task) => task.status === "running");
   const queued = state.pending.filter((task) => task.status !== "running");
   const history = state.history.filter(
     (task) => !state.pending.some((pending) => pending.runId === task.runId),
@@ -282,8 +281,7 @@ function TasksMain({
             <TabsContent value="fill" className="ste:space-y-4">
               <ProgressSection
                 coverage={coverage}
-                running={running}
-                last={history[0]}
+                head={state.pending[0]}
                 busy={state.busy}
                 writeBlocked={!!writeBlockReason}
                 onSelectRange={applyFillRange}
@@ -614,8 +612,7 @@ function FloorProgressForm({
 
 function ProgressSection({
   coverage,
-  running,
-  last,
+  head,
   busy,
   onSelectRange,
   onOpenLog,
@@ -624,8 +621,7 @@ function ProgressSection({
   writeBlocked,
 }: {
   coverage: ReturnType<typeof buildCoverageViewModel>;
-  running: FillTaskView | undefined;
-  last: FillTaskView | undefined;
+  head: FillTaskView | undefined;
   busy: boolean;
   onSelectRange: (range: { readonly from: number; readonly to: number }) => void;
   onOpenLog: (key: string, summary?: string) => void;
@@ -641,18 +637,16 @@ function ProgressSection({
       }
     >
       <div className="ste:flex ste:flex-col ste:gap-3">
-        {running ? (
-          <RunningTask task={running} busy={busy} onOpenLog={onOpenLog} onCancel={onCancel} />
-        ) : last ? (
-          <LastResult
-            task={last}
+        {head?.status === "running" ? (
+          <RunningTask task={head} busy={busy} onOpenLog={onOpenLog} onCancel={onCancel} />
+        ) : head ? (
+          <FillTaskSummary
+            task={head}
             busy={busy || writeBlocked}
             onOpenLog={onOpenLog}
             onRetry={onRetry}
           />
-        ) : (
-          <p className="ste:text-sm ste:text-muted-foreground">还没有填表任务。</p>
-        )}
+        ) : null}
         <CoverageBar coverage={coverage} onSelectRange={onSelectRange} />
       </div>
     </PageSection>
@@ -715,7 +709,7 @@ function RunningTask({
   );
 }
 
-function LastResult({
+function FillTaskSummary({
   task,
   busy,
   onOpenLog,
