@@ -39,8 +39,14 @@ export class DexieVectorIndexRepository implements VectorIndexRepository {
   async getTask(id: string): Promise<VectorTask | undefined> {
     return this.db.vectorTasks.get(id);
   }
-  async listTasks(): Promise<VectorTask[]> {
-    return this.db.vectorTasks.toArray();
+  async listTasks(scope?: Required<VectorScope>): Promise<VectorTask[]> {
+    if (scope === undefined) {
+      return this.db.vectorTasks.toArray();
+    }
+    return this.db.vectorTasks
+      .where("[memorySpaceId+tableId+recordId]")
+      .equals([scope.memorySpaceId, scope.tableId, scope.recordId])
+      .toArray();
   }
   async deleteTasks(scope: VectorScope): Promise<void> {
     const rows = await this.db.vectorTasks

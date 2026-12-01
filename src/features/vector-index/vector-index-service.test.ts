@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type {
   MemoryField,
   MemoryFieldRepository,
@@ -49,7 +49,14 @@ function setup(createTaskId?: () => string) {
       tasks.set(item.id, item);
     },
     getTask: async (id) => tasks.get(id),
-    listTasks: async () => [...tasks.values()],
+    listTasks: async (scope) =>
+      [...tasks.values()].filter(
+        (task) =>
+          scope === undefined ||
+          (task.memorySpaceId === scope.memorySpaceId &&
+            task.tableId === scope.tableId &&
+            task.recordId === scope.recordId),
+      ),
     deleteTasks: async () => {
       tasks.clear();
     },
@@ -104,7 +111,9 @@ async function tick() {
 describe("VectorIndexService", () => {
   it("连接缺失时仍可识别空输入并清理该组旧向量", async () => {
     const ctx = setup();
+    const listTasks = vi.spyOn(ctx.repository, "listTasks");
     await ctx.service.submit(scope, { source: "manual" });
+    expect(listTasks).toHaveBeenCalledWith(scope);
     await tick();
     ctx.pending[0]!.resolve([1, 2]);
     await tick();
@@ -230,9 +239,9 @@ describe("VectorIndexService", () => {
       entered = resolve;
     });
     let first = true;
-    ctx.repository.listTasks = async () => {
-      if (!first) {
-        return originalList();
+    ctx.repository.listTasks = async (scope) => {
+      if (!first || scope !== undefined) {
+        return originalList(scope);
       }
       first = false;
       const empty = await originalList();

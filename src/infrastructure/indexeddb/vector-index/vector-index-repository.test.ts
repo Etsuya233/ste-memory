@@ -1,11 +1,56 @@
 import "../test-support.ts";
 import { Dexie } from "dexie";
-import { describe, expect, it } from "vitest";
-import type { MemorySpaceId, MemoryTableId } from "../../../features/memory/index.ts";
+import { describe, expect, it, vi } from "vitest";
+import type {
+  MemoryRecordId,
+  MemorySpaceId,
+  MemoryTableId,
+} from "../../../features/memory/index.ts";
 import { createTestDatabase } from "../test-support.ts";
 import { DexieVectorIndexRepository } from "./vector-index-repository.ts";
 
 describe("DexieVectorIndexRepository", () => {
+  it("通过复合索引读取同一记录的各组任务", async () => {
+    const db = createTestDatabase();
+    const repository = new DexieVectorIndexRepository(db);
+    const scope = {
+      memorySpaceId: "space" as MemorySpaceId,
+      tableId: "table" as MemoryTableId,
+      recordId: "record" as MemoryRecordId,
+    };
+    await db.vectorTasks.bulkAdd(
+      [
+        { ...scope, id: "1", groupId: "summary" },
+        { ...scope, id: "2", groupId: "details" },
+        { ...scope, id: "3", memorySpaceId: "other-space" as MemorySpaceId, groupId: "summary" },
+        { ...scope, id: "4", tableId: "other-table" as MemoryTableId, groupId: "summary" },
+        { ...scope, id: "5", recordId: "other-record" as MemoryRecordId, groupId: "summary" },
+      ].map((target) => ({
+        ...target,
+        recordDisplayText: "记录",
+        groupName: "分组",
+        fingerprint: "fingerprint",
+        input: "输入",
+        model: "m",
+        version: "v",
+        dimensions: 2,
+        source: "manual",
+        force: false,
+        predecessorId: null,
+        status: "queued",
+        waitReason: null,
+        error: null,
+        createdAt: "2026-01-01",
+        startedAt: null,
+        endedAt: null,
+      })),
+    );
+
+    const where = vi.spyOn(db.vectorTasks, "where");
+    expect((await repository.listTasks(scope)).map((task) => task.id)).toEqual(["1", "2"]);
+    expect(where).toHaveBeenCalledExactlyOnceWith("[memorySpaceId+tableId+recordId]");
+  });
+
   it("升级后可按空间、表与所选组读取已有向量", async () => {
     const name = "ste-memory-v15-vector-groups";
     const old = new Dexie(name);

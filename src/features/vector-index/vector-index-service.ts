@@ -146,10 +146,20 @@ export class VectorIndexService {
         counts.skipped++;
         continue;
       }
-      const id = vectorId(scope.memorySpaceId, target.table.id, target.record.id, target.groupId);
-      const tasks = (await this.repository.listTasks()).filter(
+      const recordScope = {
+        memorySpaceId: scope.memorySpaceId,
+        tableId: target.table.id,
+        recordId: target.record.id,
+      };
+      const id = vectorId(
+        recordScope.memorySpaceId,
+        recordScope.tableId,
+        recordScope.recordId,
+        target.groupId,
+      );
+      const tasks = (await this.repository.listTasks(recordScope)).filter(
         (task) =>
-          vectorId(task.memorySpaceId, task.tableId, task.recordId, task.groupId) === id &&
+          task.groupId === target.groupId &&
           task.fingerprint === target.fingerprint &&
           active.has(task.status),
       );
@@ -204,13 +214,9 @@ export class VectorIndexService {
           counts.skipped++;
           continue;
         }
-        const reusable = (
-          await this.repository.listVectors({
-            memorySpaceId: target.record.memorySpaceId,
-            tableId: target.table.id,
-            recordId: target.record.id,
-          })
-        ).find((vector) => vector.fingerprint === target.fingerprint);
+        const reusable = (await this.repository.listVectors(recordScope)).find(
+          (vector) => vector.fingerprint === target.fingerprint,
+        );
         if (reusable) {
           await this.repository.saveVector({ ...reusable, id, groupId: target.groupId });
           counts.skipped++;

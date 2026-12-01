@@ -123,7 +123,7 @@ export interface VectorPreview {
 export interface VectorIndexRepository {
   saveTask(task: VectorTask): Promise<void>;
   getTask(id: string): Promise<VectorTask | undefined>;
-  listTasks(): Promise<VectorTask[]>;
+  listTasks(scope?: Required<VectorScope>): Promise<VectorTask[]>;
   deleteTasks(scope: VectorScope): Promise<void>;
   saveVector(vector: RecordVector): Promise<void>;
   getVector(id: string): Promise<RecordVector | undefined>;

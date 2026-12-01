@@ -85,7 +85,8 @@ function fixture() {
       tasks.set(task.id, task);
     },
     getTask: async (id) => tasks.get(id),
-    listTasks: async () => [...tasks.values()],
+    listTasks: async (scope) =>
+      [...tasks.values()].filter((task) => scope === undefined || inScope(task, scope)),
     deleteTasks: async (scope) => {
       for (const [id, task] of tasks) {
         if (inScope(task, scope)) {
