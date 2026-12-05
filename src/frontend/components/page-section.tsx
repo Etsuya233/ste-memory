@@ -17,7 +17,10 @@ export function PageSection({
   children: ReactNode;
 }) {
   return (
-    <section className="ste:overflow-hidden ste:rounded-xl ste:border ste:border-border" {...props}>
+    <section
+      className="ste:shrink-0 ste:overflow-hidden ste:rounded-xl ste:border ste:border-border"
+      {...props}
+    >
       <header className="ste:flex ste:flex-wrap ste:items-center ste:justify-between ste:gap-2 ste:border-b ste:border-border ste:px-4 ste:py-2.5">
         <h2 className="ste:text-sm ste:font-semibold">{title}</h2>
         {meta || action ? (

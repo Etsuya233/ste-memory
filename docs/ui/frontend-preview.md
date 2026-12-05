@@ -82,6 +82,7 @@ node verify-workbench.mjs
 node verify-task-cancellation.mjs
 node verify-floor-progress.mjs
 node verify-connections.mjs
+node verify-settings-section-scroll.mjs
 node verify-search.mjs
 node verify-cleaning.mjs
 node verify-macros.mjs
