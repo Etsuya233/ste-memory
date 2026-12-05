@@ -12,6 +12,7 @@ import type { RecordVector, VectorEmbeddingPort } from "../vector-index/index.ts
 import { createInProcessSqliteMemoryClient } from "../../infrastructure/sqlite/node-client.ts";
 import type { SqliteMemoryClient } from "../../infrastructure/sqlite/types.ts";
 import { createMacroEvaluationBatch, type MacroEvaluationBatch } from "./macro-evaluation.ts";
+import { renderMacroResult } from "./macro-result-render.ts";
 import { QueryVectorCache } from "../semantic-query/query-vector-cache.ts";
 import { STORY_MEMORY_PRESET } from "../table-presets/story-memory-preset.ts";
 import { instantiateTablePreset } from "../table-presets/preset-instantiation.ts";
@@ -247,6 +248,114 @@ it("剧情预设有效信息差宏仅返回有效记录，结束后退出结果�
   const next = await setup(ended, false, false);
   expect((await next.batch.evaluate(macro.expression)).rows).toEqual([]);
   expect(ended.records).toHaveLength(3);
+});
+
+it("剧情前情优先保留最近两条，候选查询只选择连续的较早来源", async () => {
+  const empty = fixture(0);
+  let id = 0;
+  const structure = instantiateTablePreset(
+    STORY_MEMORY_PRESET,
+    empty.space.id,
+    {
+      table: () => `t${++id}` as never,
+      field: () => `f${++id}` as never,
+      group: () => `g${++id}`,
+    },
+    stamp,
+  );
+  const summary = structure.tables.find((table) => table.key === "plot_summaries")!;
+  const recap = structure.tables.find((table) => table.key === "plot_recap")!;
+  const field = (tableId: string, key: string) =>
+    structure.fields.find((field) => field.tableId === tableId && field.key === key)!.id;
+  const baseRecord = fixture(1).records[0]!;
+  const summaries = [
+    { id: "record-a", stableId: "summary-3", label: "第三条", createdAt: stamp },
+    { id: "record-b", stableId: "summary-2", label: "第二条", createdAt: stamp },
+    { id: "record-c", stableId: "summary-1", label: "第一条", createdAt: stamp },
+    {
+      id: "record-d",
+      stableId: "summary-0",
+      label: "第四条",
+      createdAt: "2026-10-25T00:00:00.000Z",
+    },
+  ].map(({ id, stableId, label, createdAt }) => ({
+    ...baseRecord,
+    id: id as never,
+    stableId,
+    tableId: summary.id,
+    createdAt,
+    payload: {
+      [field(summary.id, "summary")]: label,
+      [field(summary.id, "details")]: `${label}正文`,
+    },
+  }));
+  const recapRecord = {
+    ...baseRecord,
+    id: "recap" as never,
+    stableId: "recap",
+    tableId: recap.id,
+    payload: {
+      [field(recap.id, "details")]: "前两条的累计正文",
+      [field(recap.id, "covered_summary")]: summaries[1]!.id,
+    },
+  };
+  const snapshot: MemorySpaceBackup = { ...empty, ...structure, records: summaries };
+  const macro = structure.macros.find((macro) => macro.name === "剧情前情")!;
+  const candidates = {
+    language: "sql" as const,
+    sql: recap.prompt.match(/```sql\n([\s\S]+?)\n```/)![1]!,
+  };
+  const evaluate = async (records: MemorySpaceBackup["records"], expression = macro.expression) => {
+    const { batch } = await setup({ ...snapshot, records }, false, false);
+    return batch.evaluate(expression);
+  };
+  const recentRows = [["最近剧情总结\n第三条\n第三条正文"], ["第四条\n第四条正文"]];
+  const allRows = [...recentRows, ["较早的未覆盖总结\n第一条\n第一条正文"], ["第二条\n第二条正文"]];
+  const coveredSummaryField = field(recap.id, "covered_summary");
+  const withBoundary = (boundary: typeof baseRecord.id | null) => [
+    ...summaries,
+    { ...recapRecord, payload: { ...recapRecord.payload, [coveredSummaryField]: boundary } },
+  ];
+  expect((await evaluate([])).rows).toEqual([]);
+  expect((await evaluate([], candidates)).rows).toEqual([]);
+  expect((await evaluate(summaries.slice(0, 2), candidates)).rows).toEqual([]);
+  expect((await evaluate(summaries)).rows).toEqual(allRows);
+  expect((await evaluate(withBoundary(null))).rows).toEqual(allRows);
+  for (const boundary of [summaries[1]!.id, summaries[0]!.id, summaries[3]!.id]) {
+    expect((await evaluate(withBoundary(boundary))).rows).toEqual([
+      ["前情提要\n前两条的累计正文"],
+      ...recentRows,
+    ]);
+    expect((await evaluate(withBoundary(boundary), candidates)).rows).toEqual([]);
+  }
+  expect((await evaluate(summaries, candidates)).rows).toEqual([
+    ["record-c", "第一条", "第一条正文"],
+    ["record-b", "第二条", "第二条正文"],
+  ]);
+  expect((await evaluate(withBoundary(summaries[2]!.id), candidates)).rows).toEqual([
+    ["record-b", "第二条", "第二条正文"],
+  ]);
+  const detailsField = field(summary.id, "details");
+  const backlog = Array.from({ length: 5 }, (_, index) => ({
+    ...summaries[2]!,
+    id: `record-backlog-${index}` as never,
+    stableId: `summary-backlog-${index}`,
+    createdAt: "2026-10-23T00:00:00.000Z",
+    payload: {
+      [field(summary.id, "summary")]: `更早总结 ${index}`,
+      [detailsField]: String(index).repeat(2000),
+    },
+  }));
+  const accumulated = [...summaries, ...backlog];
+  expect((await evaluate(accumulated, candidates)).rows.map((row) => row[0])).toEqual([
+    "record-backlog-0",
+    "record-backlog-1",
+    "record-backlog-2",
+  ]);
+  const rendered = renderMacroResult(macro, await evaluate(accumulated), 2000);
+  expect(rendered.truncated).toBe(true);
+  expect(rendered.text).toContain("最近剧情总结\n第三条\n第三条正文\n第四条\n第四条正文");
+  expect(rendered.text).not.toContain("更早总结 4");
 });
 
 it("scores every record and group before Query filtering, and shares embedding with SQL sources", async () => {

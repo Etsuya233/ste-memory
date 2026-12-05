@@ -2,6 +2,7 @@ import { MEMORY_SNAPSHOT_SCHEMA_VERSION } from "../../features/memory-snapshot/s
 import type { Database, Sqlite3Static } from "@sqlite.org/sqlite-wasm";
 import { SemanticScoresModule } from "./semantic-scores-module.ts";
 import { PublicSqlDatabase } from "./public-query.ts";
+import { MEMORY_SQL_SYSTEM_COLUMNS } from "../../features/public-read/database-api.ts";
 import type {
   MemoryDatabaseSchema,
   MemoryRegisterViewsInput,
@@ -148,11 +149,7 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
         .map((table) => [
           sqliteIdentifierKey(table.key),
           new Set([
-            "$record_id",
-            "$stable_id",
-            "$display_text",
-            "$created_at",
-            "$updated_at",
+            ...MEMORY_SQL_SYSTEM_COLUMNS,
             ...this.entities(db, "field")
               .filter((f) => f.tableId === table.id && f.enabled)
               .map((f) => sqliteIdentifierKey(f.key)),

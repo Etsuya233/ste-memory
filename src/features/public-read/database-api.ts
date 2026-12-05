@@ -1,5 +1,13 @@
 import type { MemoryField, MemorySpace, MemoryTable } from "../memory/index.ts";
 
+export const MEMORY_SQL_SYSTEM_COLUMNS = [
+  "$record_id",
+  "$stable_id",
+  "$display_text",
+  "$created_at",
+  "$updated_at",
+] as const;
+
 export type MemorySqlScalar = string | number | null;
 export interface MemoryDatabaseBinding {
   readonly chatIdentity: string;

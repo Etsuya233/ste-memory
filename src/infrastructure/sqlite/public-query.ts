@@ -1,4 +1,5 @@
 import type { Database, Sqlite3Static } from "@sqlite.org/sqlite-wasm";
+import { MEMORY_SQL_SYSTEM_COLUMNS } from "../../features/public-read/database-api.ts";
 import type {
   MemoryDatabaseQueryInput,
   MemoryDatabaseQueryResult,
@@ -10,7 +11,6 @@ import type {
 
 const key = (name: string): string => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
-const systemColumns = ["$record_id", "$stable_id", "$display_text", "$created_at", "$updated_at"];
 const maxValueBytes = 1024 * 1024;
 const maxResultBytes = 2 * 1024 * 1024;
 interface Registration {
@@ -37,7 +37,7 @@ export class PublicSqlDatabase {
       tables.map((table) => [
         table.key,
         [
-          ...systemColumns,
+          ...MEMORY_SQL_SYSTEM_COLUMNS,
           ...fields.filter((field) => field.tableId === table.id).map((field) => field.key),
         ],
       ]),

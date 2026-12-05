@@ -26,6 +26,7 @@ import {
 import { createChatMirrorFile } from "./features/chat-mirror/index.ts";
 import { CHAT_METADATA_CHAT_SCOPE_MACROS_KEY } from "./infrastructure/sillytavern/chat-adapter.ts";
 import { SYSTEM_TABLE_PRESET } from "./features/table-presets/system-preset.ts";
+import { STORY_MEMORY_PRESET } from "./features/table-presets/story-memory-preset.ts";
 import type { MemorySpaceBackup } from "./features/backup/index.ts";
 import type { MemoryMacro, MemorySpaceId } from "./features/memory/index.ts";
 import { UNSAVED_CHAT_MESSAGE } from "./features/chat-binding/chat-space-manager.ts";
@@ -558,6 +559,156 @@ describe("startSteMemory（组合根：持久层 + 事件桥 + 首次同步）",
         .at(-1)!
         .file.data.tables.filter((table) => table.key === "pending_table"),
     ).toHaveLength(1);
+  });
+
+  it("按 Key 升级剧情记忆，保留旧总结和自定义宏并启用前情宏", async () => {
+    const db = createTestDatabase();
+    const registered = new Map<string, (context: unknown) => string>();
+    const { context } = fakeStContext({
+      extensionSettings: {},
+      macros: {
+        register: (name, options) => void registered.set(name, options.handler),
+        registry: { unregisterMacro: (name) => registered.delete(name) },
+      },
+    });
+    const ports = createRuntimeTestPorts(() => context);
+    const runtime = await startTestRuntime(() => context, {
+      createDb: () => db,
+      log: fakeLog(),
+      ...ports,
+      now: () => "2026-11-30T10:00:00.000Z",
+    });
+    const identity = "char:3:story";
+    const initial = await runtime.backup.exportCurrentSpace();
+    const spaceId = initial.space.id;
+    const preset = STORY_MEMORY_PRESET;
+    const legacy = {
+      ...preset,
+      prompt: "只依据正文和已有记录填写。",
+      tables: preset.tables.filter((table) => table.key !== "plot_recap"),
+      macros: preset.macros!.filter((macro) => macro.name !== "剧情前情"),
+    };
+    await runtime.presetApply.applyPreset(spaceId, legacy, {
+      chatIdentity: identity,
+      refreshMacros: () => runtime.macro.kick(),
+    });
+    const old = await runtime.backup.exportCurrentSpace();
+    const customized = old.space.macros.map((macro) =>
+      macro.name === "未总结纪要"
+        ? { ...macro, output: { format: "json" as const, maxChars: 40 } }
+        : macro,
+    );
+    await runtime.settingsService.setChatScopeMacros(customized);
+    const summaries = old.tables.find((table) => table.key === "plot_summaries")!;
+    const summary = old.fields.find(
+      (field) => field.tableId === summaries.id && field.key === "summary",
+    )!;
+    const details = old.fields.find(
+      (field) => field.tableId === summaries.id && field.key === "details",
+    )!;
+    const first = (await runtime.records.create(spaceId, summaries.id, {
+      payload: { [summary.id]: "灯塔来信", [details.id]: "守夜人找到一封信。" },
+    }))!;
+    await runtime.records.create(spaceId, summaries.id, {
+      payload: { [summary.id]: "沿岸送信", [details.id]: "邮差沿海岸去送信。" },
+    });
+    await runtime.records.create(spaceId, summaries.id, {
+      payload: { [summary.id]: "海港会合", [details.id]: "两人在海港会合。" },
+    });
+    await runtime.records.update(spaceId, summaries.id, first.id, {
+      expectedRevisionId: first.revisionId,
+      revisionSource: "user",
+      patch: { [details.id]: "守夜人在灯塔里找到一封信。" },
+    });
+    const before = await runtime.backup.exportCurrentSpace();
+    const plan = await runtime.presetUpdate.preview(spaceId, preset, identity);
+    const changes = presetUpdateChanges(plan.nodes);
+    const macroChange = changes.find((change) => change.macroName === "剧情前情")!;
+    expect(changes.filter((change) => change.entity === "macro")).toEqual([macroChange]);
+    expect(changes).toContainEqual(
+      expect.objectContaining({
+        entity: "space",
+        property: "prompt",
+        before: legacy.prompt,
+        after: preset.prompt,
+      }),
+    );
+    const cancelTasks = vi.spyOn(runtime.tasks, "cancelAll");
+    await expect(runtime.presetUpdate.apply(plan, [macroChange.id], identity)).rejects.toThrow(
+      /plot_recap/,
+    );
+    expect(cancelTasks).not.toHaveBeenCalled();
+    expect(await runtime.backup.exportCurrentSpace()).toEqual(before);
+    const cancelAll = runtime.tasks.cancelAll.bind(runtime.tasks);
+    cancelTasks.mockImplementationOnce(async (id) => {
+      await cancelAll(id);
+      await runtime.tasks.markFloorStatuses(id, 0, 0, "processed");
+    });
+    expect(
+      await runtime.presetUpdate.apply(
+        plan,
+        changes.map((change) => change.id),
+        identity,
+      ),
+    ).toEqual({ issues: [] });
+    const upgraded = await runtime.backup.exportCurrentSpace();
+    expect(upgraded.space.prompt).toBe(preset.prompt);
+    expect(upgraded.floorLedger).toMatchObject([{ floor: 0, status: "processed" }]);
+    expect(upgraded.records).toEqual(before.records);
+    expect(upgraded.history).toEqual(before.history);
+    expect(upgraded.space.macros.slice(0, -1)).toEqual(before.space.macros);
+    expect(upgraded.space.macros.at(-1)).toMatchObject({
+      name: "剧情前情",
+      enabled: true,
+      expression: { language: "sql", usesSemantic: false },
+    });
+    expect(ports.snapshotWrites.at(-1)?.file.data.space.macros).toEqual(upgraded.space.macros);
+    const recap = upgraded.tables.find((table) => table.key === "plot_recap")!;
+    const recapDetails = upgraded.fields.find(
+      (field) => field.tableId === recap.id && field.key === "details",
+    )!;
+    const boundary = upgraded.fields.find(
+      (field) => field.tableId === recap.id && field.key === "covered_summary",
+    )!;
+    expect(boundary.referenceTableId).toBe(summaries.id);
+    const tied = upgraded.records
+      .filter((record) => record.tableId === summaries.id)
+      .sort((a, b) => (a.stableId < b.stableId ? -1 : 1));
+    expect(tied.map((record) => record.createdAt)).toEqual(Array(3).fill(first.createdAt));
+    const [covered, ...recent] = tied;
+    const bodies = tied.map((record) => String(record.payload[details.id]));
+    const readRecap = async () => {
+      await runtime.macro.prepare("继续");
+      return registered.get("ste")!({ unnamedArgs: ["剧情前情"] });
+    };
+    const fallback = await readRecap();
+    for (const body of bodies) {
+      expect(fallback).toContain(body);
+    }
+    const positions = bodies.map((body) => fallback.indexOf(body));
+    expect(positions.slice(1)).toEqual(positions.slice(1).toSorted((a, b) => a - b));
+    const recapRecord = (await runtime.records.create(spaceId, recap.id, {
+      payload: {
+        [recapDetails.id]: "旧事压缩成了一句。",
+        [boundary.id]: covered!.id,
+      },
+    }))!;
+    const rendered = await readRecap();
+    expect(rendered).toContain("旧事压缩成了一句。");
+    for (const record of recent) {
+      expect(rendered).toContain(record.payload[details.id]);
+    }
+    const recentPositions = bodies.slice(1).map((body) => rendered.indexOf(body));
+    expect(recentPositions).toEqual(recentPositions.toSorted((a, b) => a - b));
+    expect(rendered).not.toContain(covered!.payload[details.id]);
+    await runtime.records.update(spaceId, recap.id, recapRecord.id, {
+      expectedRevisionId: recapRecord.revisionId,
+      revisionSource: "user",
+      patch: { [boundary.id]: null },
+    });
+    expect(await readRecap()).toBe(fallback);
+    const repeated = await runtime.presetUpdate.preview(spaceId, preset, identity);
+    expect(presetUpdateChanges(repeated.nodes)).toEqual([]);
   });
 
   it("预设比较读取期间切到同 ID 的另一聊天，不取消新聊天任务", async () => {

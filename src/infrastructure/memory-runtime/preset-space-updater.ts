@@ -2,6 +2,7 @@ import type { MemorySpaceBackup } from "../../features/backup/backup-file.ts";
 import type { ChatSpaceManager } from "../../features/chat-binding/chat-space-manager.ts";
 import type { FillTaskService } from "../../features/fill-tasks/fill-task-service.ts";
 import type { MemoryMacroService } from "../../features/macros/memory-macro-service.ts";
+import { restoredMemoryMacros, type MemoryMacro } from "../../features/macros/macro-expression.ts";
 import {
   createReadTimeDisplayTextResolver,
   effectiveVectorIndexGroups,
@@ -15,6 +16,7 @@ import type { ResolvedTablePreset } from "../../features/table-presets/preset-mo
 import {
   buildPresetUpdate,
   previewPresetUpdate,
+  presetUpdateFingerprint,
   type PresetSpaceUpdateService,
   type PresetUpdatePlan,
   type PresetUpdateOutcome,
@@ -37,6 +39,10 @@ interface PresetSpaceUpdaterPorts {
   readonly saveSnapshot: (unit: MemorySpaceBackup) => Promise<void>;
   readonly retrieval: Pick<VectorRetrievalService, "invalidate">;
   readonly macro: Pick<MemoryMacroService, "kick">;
+  readonly classifyMacros: (
+    unit: MemorySpaceBackup,
+    macros: readonly MemoryMacro[],
+  ) => Promise<readonly MemoryMacro[]>;
   readonly vector: Pick<VectorIndexService, "reconcile">;
   readonly vectors: VectorIndexRepository;
   readonly ids: PresetInstantiationIds;
@@ -90,12 +96,30 @@ export class PresetSpaceUpdater implements PresetSpaceUpdateService {
     if (!previewUnit) {
       throw new Error("记忆空间不存在");
     }
-    // 先验证比较仍有效，才停止现有任务；真正提交前还会在独占区重新核对。
-    buildPresetUpdate(previewUnit, plan, selectedIds, this.ports.ids, this.ports.now());
+    // 在停止任务前验证所选变更和新增宏的依赖，提交前再核对比较基线。
+    let prepared = buildPresetUpdate(
+      previewUnit,
+      plan,
+      selectedIds,
+      this.ports.ids,
+      this.ports.now(),
+    );
+    const existingMacros = previewUnit.space.macros;
+    const additions = prepared.space.macros.slice(existingMacros.length);
+    if (additions.length) {
+      const classified = await this.ports.classifyMacros(prepared, additions);
+      prepared = {
+        ...prepared,
+        space: {
+          ...prepared.space,
+          macros: [...existingMacros, ...restoredMemoryMacros(classified)],
+        },
+      };
+    }
     this.assertTarget(target);
     await this.ports.tasks.cancelAll(plan.spaceId);
     await this.ports.memory.whenIdle(plan.spaceId);
-    const { saving } = await this.commitUpdate(plan, selectedIds, target);
+    const { saving } = await this.commitUpdate(plan, prepared, target);
     return this.finishAfterSave(target, saving);
   }
 
@@ -130,7 +154,7 @@ export class PresetSpaceUpdater implements PresetSpaceUpdateService {
 
   private commitUpdate(
     plan: PresetUpdatePlan,
-    selectedIds: readonly string[],
+    prepared: MemorySpaceBackup,
     target: UpdateTarget,
   ): Promise<{ saving: Promise<void> }> {
     return this.ports.memory.exclusive(plan.spaceId, async (token) => {
@@ -139,7 +163,14 @@ export class PresetSpaceUpdater implements PresetSpaceUpdateService {
       if (!unit) {
         throw new Error("记忆空间不存在");
       }
-      const next = await this.updateSnapshot(unit, plan, selectedIds);
+      if (presetUpdateFingerprint(unit) !== plan.baseline) {
+        throw new Error("空间内容已变化，请重新比较后执行");
+      }
+      const next = await this.updateDisplayText({
+        ...prepared,
+        // 楼层进度独立于比较基线，保留停止任务后读到的最新进度。
+        floorLedger: unit.floorLedger,
+      });
       this.assertTarget(target);
       // SQLite 先建库并提交，校验失败保留原库；此处不清除任务或向量。
       await this.ports.memory.replace(next, token);
@@ -148,12 +179,7 @@ export class PresetSpaceUpdater implements PresetSpaceUpdateService {
     });
   }
 
-  private async updateSnapshot(
-    unit: MemorySpaceBackup,
-    plan: PresetUpdatePlan,
-    selectedIds: readonly string[],
-  ): Promise<MemorySpaceBackup> {
-    const next = buildPresetUpdate(unit, plan, selectedIds, this.ports.ids, this.ports.now());
+  private async updateDisplayText(next: MemorySpaceBackup): Promise<MemorySpaceBackup> {
     const display = createReadTimeDisplayTextResolver({
       getTable: async (id) => next.tables.find((table) => table.id === id),
       getFields: async (id) => next.fields.filter((field) => field.tableId === id),

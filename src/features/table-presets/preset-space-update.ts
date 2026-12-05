@@ -13,11 +13,12 @@ import type { ResolvedTablePreset, TablePresetDisplayStrategy } from "./preset-m
 
 export interface PresetUpdateChange {
   readonly id: string;
-  readonly entity: "space" | "table" | "field" | "vector" | "group";
+  readonly entity: "space" | "table" | "field" | "vector" | "group" | "macro";
   readonly action: "create" | "update" | "delete";
   readonly tableKey?: string;
   readonly fieldKey?: string;
   readonly groupKey?: string;
+  readonly macroName?: string;
   readonly property?: "prompt" | "name" | "enabled" | "displayStrategy" | "updateMode";
   readonly before?: unknown;
   readonly after?: unknown;
@@ -137,6 +138,7 @@ export function previewPresetUpdate(
       change.tableKey,
       change.fieldKey,
       change.groupKey,
+      change.macroName,
       change.property,
       change.action,
     ]);
@@ -349,6 +351,24 @@ export function previewPresetUpdate(
       );
     }
   }
+  const macroNodes = (preset.macros ?? [])
+    .filter((macro) => !unit.space.macros.some((current) => current.name === macro.name))
+    .map((macro) =>
+      leaf(macro.name, {
+        entity: "macro",
+        action: "create",
+        macroName: macro.name,
+        after: macro,
+      }),
+    );
+  if (macroNodes.length) {
+    nodes.push({
+      id: "macros",
+      label: "对话宏",
+      note: "同名宏保留当前定义",
+      children: macroNodes,
+    });
+  }
   return {
     spaceId: unit.space.id,
     spaceName: unit.space.name,
@@ -396,8 +416,11 @@ export function buildPresetUpdate(
       );
     }),
   );
+  const selectedMacroNames = new Set(
+    changes.filter((change) => change.entity === "macro").map((change) => change.macroName),
+  );
   const target = instantiateTablePreset(
-    preset,
+    { ...preset, macros: preset.macros?.filter((macro) => selectedMacroNames.has(macro.name)) },
     unit.space.id,
     {
       table: () => tableIds[tableIndex++]!,
@@ -408,7 +431,7 @@ export function buildPresetUpdate(
   );
   let tables = [...unit.tables],
     fields = [...unit.fields];
-  let space = unit.space;
+  let space = { ...unit.space, macros: [...unit.space.macros, ...target.macros] };
   const deletedTableIds = new Set<string>(),
     deletedFieldIds = new Set<string>();
   for (const change of changes) {
@@ -437,6 +460,7 @@ export function buildPresetUpdate(
     if (
       change.entity === "space" ||
       change.entity === "group" ||
+      change.entity === "macro" ||
       (change.entity === "table" && change.action !== "update")
     ) {
       continue;

@@ -12,6 +12,7 @@ import { MEMORY_SNAPSHOT_SCHEMA_VERSION } from "./features/memory-snapshot/snaps
 import { QueryChatStore } from "./features/query-chat/session-store.ts";
 import { PublicMemoryReader, type MemoryReadApi } from "./features/public-read/public-read-api.ts";
 import { createMemoryChatApi } from "./features/public-read/chat-api.ts";
+import { MEMORY_SQL_SYSTEM_COLUMNS } from "./features/public-read/database-api.ts";
 import { IndexedDbAssistantSessions } from "./infrastructure/indexeddb/assistant-session-repository.ts";
 import { HttpRerankPort } from "./infrastructure/sillytavern/embedding/http-rerank.ts";
 import type { RerankPort } from "./features/semantic-query/rerank.ts";
@@ -383,10 +384,7 @@ export async function startSteMemory(
           continue;
         }
         allowedTables[table.key] = [
-          "$record_id",
-          "$display_text",
-          "$created_at",
-          "$updated_at",
+          ...MEMORY_SQL_SYSTEM_COLUMNS,
           ...(await repos.fields.list(id, table.id))
             .filter((field) => field.enabled)
             .map((field) => field.key),
@@ -1246,6 +1244,7 @@ export async function startSteMemory(
     saveSnapshot,
     retrieval,
     macro,
+    classifyMacros,
     vector,
     vectors: vectorRepository,
     getSelectionKey: memorySelectionKey,

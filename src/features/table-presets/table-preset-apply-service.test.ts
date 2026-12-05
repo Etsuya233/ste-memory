@@ -593,12 +593,17 @@ it("新预设保留共用规则与纪要归属引用，另存可往返，已有�
   expect(stored.prompt).toBe(STORY_MEMORY_PRESET.prompt);
   const tables = await services.tables.list(fresh.id);
   const fields = (await services.memoryStore.snapshot(fresh.id))!.fields;
-  expect(tables).toHaveLength(9);
-  expect(fields).toHaveLength(49);
+  expect(tables).toHaveLength(10);
+  expect(fields).toHaveLength(51);
   const chronicle = tables.find((table) => table.key === "chronicle")!;
   const summary = tables.find((table) => table.key === "plot_summaries")!;
+  const recap = tables.find((table) => table.key === "plot_recap")!;
   expect(
     fields.find((field) => field.tableId === chronicle.id && field.key === "plot_summary")
+      ?.referenceTableId,
+  ).toBe(summary.id);
+  expect(
+    fields.find((field) => field.tableId === recap.id && field.key === "covered_summary")
       ?.referenceTableId,
   ).toBe(summary.id);
   expect(fields.filter((field) => field.type === "datetime")).toHaveLength(7);

@@ -48,7 +48,7 @@ export function createQuerySqlTool(
     description: [
       "只读 SQL 查询当前记忆空间，支持 AND/OR、括号、JOIN、聚合与子查询。",
       "表名和列名使用摘要中的表 Key、字段 Key；名称用双引号引用，字符串用单引号。",
-      '系统列："$record_id"、"$display_text"、"$created_at"、"$updated_at"。引用列保存记录 ID，JOIN 目标表的 "$record_id"。',
+      '系统列："$record_id"、"$stable_id"、"$display_text"、"$created_at"、"$updated_at"。引用列保存记录 ID，JOIN 目标表的 "$record_id"；"$stable_id" 在分支副本中保持一致，可用于稳定排序。',
       "列表列为 JSON 数组，可用 json_each(列) 查询成员；布尔值为 0/1，空值使用 IS NULL。",
       "只选需要的列，先按条件缩小范围并加 LIMIT；每次最多返回100行，执行预算由宿主限制。",
       deps.query
