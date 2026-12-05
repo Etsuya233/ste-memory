@@ -67,6 +67,8 @@ export function createEsbuildOptions(outdir: string, dev: boolean): BuildOptions
       __STE_MEMORY_VERSION__: JSON.stringify(readPackageVersion()),
       // React 生产/开发构建分支（react-dom 内部读 NODE_ENV）
       "process.env.NODE_ENV": JSON.stringify(dev ? "development" : "production"),
+      // Pi 只在 Bun 沙盒中通过 node:fs 读取 /proc/self/environ。
+      "process.versions.bun": "undefined",
     },
   };
 }

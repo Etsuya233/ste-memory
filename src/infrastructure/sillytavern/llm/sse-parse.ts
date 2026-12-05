@@ -13,26 +13,40 @@ export class SseEventParser {
 
   /** 喂入一段文本，返回其中完整事件的 data 字符串列表（空 data 事件忽略） */
   push(chunk: string): string[] {
-    this.#buffer += chunk;
-    const events = this.#buffer.split(/\r\n\r\n|\r\r|\n\n/g);
-    // 最后一段没有空行结尾 → 留在缓冲等下一块（可能被后续块补全）
-    this.#buffer = events.pop() ?? "";
-    return events
-      .filter((event) => event.length > 0)
-      .map(extractData)
+    return this.pushFrames(chunk)
+      .map(extractSseData)
       .filter((data) => data.length > 0);
+  }
+
+  /** 保留事件和原有分隔符，供需要透传原始事件的调用方使用。 */
+  pushFrames(chunk: string): string[] {
+    this.#buffer += chunk;
+    const frames: string[] = [];
+    let consumed = 0;
+    for (const boundary of this.#buffer.matchAll(/\r\n\r\n|\r\r|\n\n/g)) {
+      const end = boundary.index + boundary[0].length;
+      frames.push(this.#buffer.slice(consumed, end));
+      consumed = end;
+    }
+    this.#buffer = this.#buffer.slice(consumed);
+    return frames;
   }
 
   /** 流结束：把残留缓冲作为最后一个事件吐出（不做完整性要求——由调用方决定） */
   finish(): string[] {
+    const rest = this.finishFrame();
+    return rest.length > 0 ? [extractSseData(rest)] : [];
+  }
+
+  finishFrame(): string {
     const rest = this.#buffer;
     this.#buffer = "";
-    return rest.length > 0 ? [extractData(rest)] : [];
+    return rest;
   }
 }
 
 /** 从事件块提取 data 字段：多行 data 按 \n 连接；空 data 返回空串（调用方跳过） */
-function extractData(event: string): string {
+export function extractSseData(event: string): string {
   const lines = event.split(/\n|\r|\r\n/g);
   const data: string[] = [];
   for (const line of lines) {

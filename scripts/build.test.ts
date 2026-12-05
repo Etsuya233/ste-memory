@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { build } from "esbuild";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { buildExtension, readPackageVersion } from "./build-lib.ts";
+import { buildExtension, createEsbuildOptions, readPackageVersion } from "./build-lib.ts";
 
 function tempOutdir(): string {
   return mkdtempSync(path.join(tmpdir(), "ste-memory-build-"));
@@ -59,15 +60,17 @@ describe("esbuild 构建链", () => {
   );
 
   it(
-    "bundle 无裸 node_modules import（无 import 语句、无 node_modules 路径）",
+    "浏览器 bundle 无外部模块依赖或 node_modules 路径",
     async () => {
       const outdir = tempOutdir();
       try {
-        await buildExtension({ outdir });
+        const { metafile } = await build({
+          ...createEsbuildOptions(outdir, false),
+          metafile: true,
+        });
+        // SDK 错误文本可能包含 import 示例，依赖记录只检查实际模块引用。
+        expect(Object.values(metafile.outputs).flatMap((output) => output.imports)).toEqual([]);
         const bundle = readFileSync(path.join(outdir, "index.js"), "utf8");
-
-        expect(bundle).not.toMatch(/from\s+["']/);
-        expect(bundle).not.toMatch(/import\s*\(/);
         expect(bundle).not.toContain("node_modules");
       } finally {
         rmSync(outdir, { recursive: true, force: true });
