@@ -710,6 +710,22 @@ describe("createStLlmPort（读 ST 当前配置）", () => {
     expect(typeof port.streamFn).toBe("function");
   });
 
+  it.each([undefined, "", 0, -1, "abc", 1.5])(
+    "ST 输出预算为 %j 时，请求省略 max_tokens",
+    async (value) => {
+      const fetchMock = mockFetch(() => sseResponse([sseEvent(textChunk("好", "stop"))]));
+      const port = createStLlmPort(
+        () =>
+          fakeContext({
+            chatCompletionSettings: { chat_completion_source: "openai", openai_max_tokens: value },
+          }),
+        { fetchImpl: fetchMock.fn, getCsrfToken: async () => "t" },
+      );
+      await (await port.streamFn(port.model, { messages: [] })).result();
+      expect(JSON.parse(fetchMock.calls[0]!.init?.body as string)).not.toHaveProperty("max_tokens");
+    },
+  );
+
   it("生成源未知 → 中文报错", () => {
     expect(() => createStLlmPort(() => fakeContext({ chatCompletionSettings: {} }))).toThrow(
       /Chat Completion 源未知/,
@@ -736,6 +752,7 @@ describe("createStLlmPort（读 ST 当前配置）", () => {
     const body = JSON.parse(fetchMock.calls[0]!.init?.body as string);
     expect(body.chat_completion_source).toBe("openai");
     expect(body.model).toBe("gpt-4o");
+    expect(body.max_tokens).toBe(1024);
   });
 });
 describe("StBackendsLlmAdapter 连接标签（ADR 0010：错误带连接名前缀）", () => {
@@ -885,15 +902,19 @@ describe("createAgentConnectionLlmPort（ADR 0010：Agent 连接端口工厂）"
     expect(body.chat_completion_source).toBe("custom");
   });
 
-  it("ST 生成源未知时仍可构造：连接自带 URL/Key/模型，参数用 ST 默认值兜底", () => {
+  it("ST 无生成配置时，独立 Agent 连接照常发送且省略输出预算", async () => {
+    const fetchMock = mockFetch(() => sseResponse([sseEvent(textChunk("好", "stop"))]));
     const port = createAgentConnectionLlmPort(
       { id: "c1", name: "x", baseUrl: "https://x", apiKey: "", model: "m" },
       () => fakeContext({ chatCompletionSettings: {} }),
+      { fetchImpl: fetchMock.fn, getCsrfToken: async () => "t" },
     );
     expect(port.model.id).toBe("m");
     expect((port.model as StBackendsModel).customUrl).toBe("https://x");
     // ST 未配置时的兜底默认值（openai_max_context 缺失 → 4096）
     expect(port.model.contextWindow).toBe(4096);
+    await (await port.streamFn(port.model, { messages: [] })).result();
+    expect(JSON.parse(fetchMock.calls[0]!.init?.body as string)).not.toHaveProperty("max_tokens");
   });
 
   it("连接缺模型名 → 报错指向连接本身（而非误导性 ST 提示）", () => {

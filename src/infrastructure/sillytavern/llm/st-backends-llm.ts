@@ -676,7 +676,7 @@ export function createAgentConnectionLlmPort(
   getContext: () => StContext,
   options: Omit<StBackendsLlmAdapterOptions, "config" | "label"> = {},
 ): LlmPort {
-  // 生成参数读 ST 快照（缺失字段有 ST 默认值兜底，连接不覆盖参数）；
+  // 生成参数读 ST 快照；
   // 不要求 ST 已配置生成源——连接自带 URL/Key/模型，独立于 ST 主连接可用
   const config = readStChatCompletionConfig(getContext());
   const label = agentConnectionLabel(connection.name);
@@ -689,18 +689,7 @@ export function createAgentConnectionLlmPort(
   }
   const adapter = new StBackendsLlmAdapter({ ...options, config, label: connection.name });
   const model: StBackendsModel = {
-    id: connection.model.trim(),
-    name: connection.model.trim(),
-    api: "openai-completions",
-    provider: "sillytavern",
-    // 元数据：同源代理挂载点（请求实际走 /api/backends/chat-completions/generate）
-    baseUrl: "/api/backends/chat-completions",
-    reasoning: false,
-    input: ["text"],
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: config.contextWindow,
-    maxTokens: config.maxTokens,
-    stSource: "custom",
+    ...createStBackendsModel({ ...config, modelName: connection.model.trim(), source: "custom" }),
     customUrl: baseUrl,
     customIncludeHeaders: connectionUpstreamHeaders(connection),
   };

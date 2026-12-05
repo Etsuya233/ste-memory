@@ -93,7 +93,10 @@ export function buildStGenerateBody(
   if (config.presencePenalty !== undefined) {
     body.presence_penalty = config.presencePenalty;
   }
-  body.max_tokens = options?.maxTokens ?? config.maxTokens;
+  const maxTokens = options?.maxTokens ?? config.maxTokens;
+  if (maxTokens !== undefined) {
+    body.max_tokens = maxTokens;
+  }
   if (context.tools && context.tools.length > 0) {
     body.tools = convertTools(context.tools);
     body.tool_choice = "auto";

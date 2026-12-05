@@ -70,13 +70,12 @@ describe("buildStGenerateBody（ST 特有请求形状）", () => {
       {
         source: "custom",
         modelName: "m",
-        maxTokens: 300,
         contextWindow: 4096,
       },
     );
     expect(body.temperature).toBeUndefined();
     expect(body.top_p).toBeUndefined();
-    expect(body.max_tokens).toBe(300);
+    expect(body).not.toHaveProperty("max_tokens");
     expect(body.chat_completion_source).toBe("custom");
   });
 

@@ -19,8 +19,7 @@ export interface StChatCompletionSettings {
   openai_max_context?: unknown;
 }
 
-/** ST 默认值（openai.js default_settings 已核实）：配置缺失/非法时的兜底 */
-export const ST_DEFAULT_MAX_TOKENS = 300;
+/** ST 未提供有效上下文大小时使用的模型元数据。 */
 export const ST_DEFAULT_MAX_CONTEXT = 4096;
 
 /**
@@ -50,8 +49,8 @@ export interface StChatCompletionConfig {
   readonly topP?: number;
   readonly frequencyPenalty?: number;
   readonly presencePenalty?: number;
-  /** 用户输出 token 预算；缺失/非法 → ST 默认 300 */
-  readonly maxTokens: number;
+  /** ST 提供的输出 token 预算；缺失或无效时由上游决定。 */
+  readonly maxTokens?: number;
   /** 用户上下文 token 预算；缺失/非法 → ST 默认 4096 */
   readonly contextWindow: number;
 }
@@ -87,6 +86,7 @@ export function readStChatCompletionConfig(context: StContext): StChatCompletion
     typeof context.getChatCompletionModel === "function"
       ? context.getChatCompletionModel(settings)
       : "";
+  const maxTokens = numberOrUndefined(settings.openai_max_tokens);
   return {
     source,
     modelName: typeof modelName === "string" ? modelName : "",
@@ -94,7 +94,10 @@ export function readStChatCompletionConfig(context: StContext): StChatCompletion
     topP: numberOrUndefined(settings.top_p_openai),
     frequencyPenalty: numberOrUndefined(settings.freq_pen_openai),
     presencePenalty: numberOrUndefined(settings.pres_pen_openai),
-    maxTokens: numberOrDefault(settings.openai_max_tokens, ST_DEFAULT_MAX_TOKENS),
+    maxTokens:
+      maxTokens !== undefined && Number.isSafeInteger(maxTokens) && maxTokens > 0
+        ? maxTokens
+        : undefined,
     contextWindow: numberOrDefault(settings.openai_max_context, ST_DEFAULT_MAX_CONTEXT),
   };
 }
@@ -112,7 +115,8 @@ export function createStBackendsModel(config: StChatCompletionConfig): StBackend
     input: ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: config.contextWindow,
-    maxTokens: config.maxTokens,
+    // pi 的模型元数据必须有数值。未知时以上下文窗口为上界；请求单独读取 config。
+    maxTokens: config.maxTokens ?? config.contextWindow,
     stSource: config.source,
   };
 }
