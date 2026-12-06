@@ -675,7 +675,7 @@ describe("startSteMemory（组合根：持久层 + 事件桥 + 首次同步）",
       .filter((record) => record.tableId === summaries.id)
       .sort((a, b) => (a.stableId < b.stableId ? -1 : 1));
     expect(tied.map((record) => record.createdAt)).toEqual(Array(3).fill(first.createdAt));
-    const [covered, ...recent] = tied;
+    const [covered, ...uncovered] = tied;
     const bodies = tied.map((record) => String(record.payload[details.id]));
     const readRecap = async () => {
       await runtime.macro.prepare("继续");
@@ -686,7 +686,7 @@ describe("startSteMemory（组合根：持久层 + 事件桥 + 首次同步）",
       expect(fallback).toContain(body);
     }
     const positions = bodies.map((body) => fallback.indexOf(body));
-    expect(positions.slice(1)).toEqual(positions.slice(1).toSorted((a, b) => a - b));
+    expect(positions).toEqual(positions.toSorted((a, b) => a - b));
     const recapRecord = (await runtime.records.create(spaceId, recap.id, {
       payload: {
         [recapDetails.id]: "旧事压缩成了一句。",
@@ -695,11 +695,11 @@ describe("startSteMemory（组合根：持久层 + 事件桥 + 首次同步）",
     }))!;
     const rendered = await readRecap();
     expect(rendered).toContain("旧事压缩成了一句。");
-    for (const record of recent) {
+    for (const record of uncovered) {
       expect(rendered).toContain(record.payload[details.id]);
     }
-    const recentPositions = bodies.slice(1).map((body) => rendered.indexOf(body));
-    expect(recentPositions).toEqual(recentPositions.toSorted((a, b) => a - b));
+    const uncoveredPositions = bodies.slice(1).map((body) => rendered.indexOf(body));
+    expect(uncoveredPositions).toEqual(uncoveredPositions.toSorted((a, b) => a - b));
     expect(rendered).not.toContain(covered!.payload[details.id]);
     await runtime.records.update(spaceId, recap.id, recapRecord.id, {
       expectedRevisionId: recapRecord.revisionId,

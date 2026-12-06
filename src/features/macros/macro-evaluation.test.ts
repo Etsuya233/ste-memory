@@ -1,5 +1,6 @@
 import type { RerankPort } from "../semantic-query/rerank.ts";
 import type { RerankSettings } from "../settings/rerank-settings.ts";
+import { DEFAULT_SETTINGS } from "../settings/plugin-settings.ts";
 import { MemoryMacroService, type MemoryMacroExecutionContext } from "./memory-macro-service.ts";
 import type { MemoryMacro } from "./macro-expression.ts";
 import { createQuerySqlTool } from "../agent/tools/query/query-sql-tool.ts";
@@ -250,7 +251,7 @@ it("剧情预设有效信息差宏仅返回有效记录，结束后退出结果�
   expect(ended.records).toHaveLength(3);
 });
 
-it("剧情前情优先保留最近两条，候选查询只选择连续的较早来源", async () => {
+it("剧情前情依次展开提要、未覆盖的总结和未总结的纪要", async () => {
   const empty = fixture(0);
   let id = 0;
   const structure = instantiateTablePreset(
@@ -265,6 +266,7 @@ it("剧情前情优先保留最近两条，候选查询只选择连续的较早�
   );
   const summary = structure.tables.find((table) => table.key === "plot_summaries")!;
   const recap = structure.tables.find((table) => table.key === "plot_recap")!;
+  const chronicle = structure.tables.find((table) => table.key === "chronicle")!;
   const field = (tableId: string, key: string) =>
     structure.fields.find((field) => field.tableId === tableId && field.key === key)!.id;
   const baseRecord = fixture(1).records[0]!;
@@ -289,6 +291,22 @@ it("剧情前情优先保留最近两条，候选查询只选择连续的较早�
       [field(summary.id, "details")]: `${label}正文`,
     },
   }));
+  const plotSummaryField = field(chronicle.id, "plot_summary");
+  const chronicles = [
+    { id: "note-2", label: "第二则", reference: { [plotSummaryField]: null } },
+    { id: "note-1", label: "第一则", reference: {} },
+    { id: "note-0", label: "已总结", reference: { [plotSummaryField]: summaries[0]!.id } },
+  ].map(({ id, label, reference }) => ({
+    ...baseRecord,
+    id: id as never,
+    stableId: id,
+    tableId: chronicle.id,
+    payload: {
+      [field(chronicle.id, "summary")]: label,
+      [field(chronicle.id, "details")]: `${label}纪要`,
+      ...reference,
+    },
+  }));
   const recapRecord = {
     ...baseRecord,
     id: "recap" as never,
@@ -309,22 +327,30 @@ it("剧情前情优先保留最近两条，候选查询只选择连续的较早�
     const { batch } = await setup({ ...snapshot, records }, false, false);
     return batch.evaluate(expression);
   };
-  const recentRows = [["最近剧情总结\n第三条\n第三条正文"], ["第四条\n第四条正文"]];
-  const allRows = [...recentRows, ["较早的未覆盖总结\n第一条\n第一条正文"], ["第二条\n第二条正文"]];
+  const summaryRows = (start: number) =>
+    ["第一条", "第二条", "第三条", "第四条"]
+      .slice(start)
+      .map((label, index) => [`${index === 0 ? "未覆盖的剧情总结\n" : ""}${label}\n${label}正文`]);
+  const chronicleRows = [["未总结纪要\n第一则\n第一则纪要"], ["第二则\n第二则纪要"]];
+  const allRows = [...summaryRows(0), ...chronicleRows];
   const coveredSummaryField = field(recap.id, "covered_summary");
   const withBoundary = (boundary: typeof baseRecord.id | null) => [
     ...summaries,
+    ...chronicles,
     { ...recapRecord, payload: { ...recapRecord.payload, [coveredSummaryField]: boundary } },
   ];
   expect((await evaluate([])).rows).toEqual([]);
   expect((await evaluate([], candidates)).rows).toEqual([]);
   expect((await evaluate(summaries.slice(0, 2), candidates)).rows).toEqual([]);
-  expect((await evaluate(summaries)).rows).toEqual(allRows);
+  expect((await evaluate(chronicles.slice(0, 2))).rows).toEqual(chronicleRows);
+  expect((await evaluate([...summaries, ...chronicles])).rows).toEqual(allRows);
   expect((await evaluate(withBoundary(null))).rows).toEqual(allRows);
-  for (const boundary of [summaries[1]!.id, summaries[0]!.id, summaries[3]!.id]) {
+  const boundaries = [summaries[1]!.id, summaries[0]!.id, summaries[3]!.id];
+  for (const [index, boundary] of boundaries.entries()) {
     expect((await evaluate(withBoundary(boundary))).rows).toEqual([
       ["前情提要\n前两条的累计正文"],
-      ...recentRows,
+      ...summaryRows(index + 2),
+      ...chronicleRows,
     ]);
     expect((await evaluate(withBoundary(boundary), candidates)).rows).toEqual([]);
   }
@@ -346,16 +372,21 @@ it("剧情前情优先保留最近两条，候选查询只选择连续的较早�
       [detailsField]: String(index).repeat(2000),
     },
   }));
-  const accumulated = [...summaries, ...backlog];
+  const accumulated = [...summaries, ...backlog, ...chronicles];
   expect((await evaluate(accumulated, candidates)).rows.map((row) => row[0])).toEqual([
     "record-backlog-0",
     "record-backlog-1",
     "record-backlog-2",
   ]);
-  const rendered = renderMacroResult(macro, await evaluate(accumulated), 2000);
-  expect(rendered.truncated).toBe(true);
-  expect(rendered.text).toContain("最近剧情总结\n第三条\n第三条正文\n第四条\n第四条正文");
-  expect(rendered.text).not.toContain("更早总结 4");
+  const accumulatedResult = await evaluate(accumulated);
+  const rendered = renderMacroResult(macro, accumulatedResult, DEFAULT_SETTINGS.macroLimit);
+  expect(rendered.truncated).toBe(false);
+  expect(rendered.text).toContain("更早总结 4");
+  expect(rendered.text).toContain("第四条\n第四条正文\n未总结纪要");
+  const limited = renderMacroResult(macro, accumulatedResult, 2500);
+  expect(limited.truncated).toBe(true);
+  expect(limited.text).toContain("未覆盖的剧情总结\n更早总结 0");
+  expect(limited.text).not.toContain("第四条");
 });
 
 it("scores every record and group before Query filtering, and shares embedding with SQL sources", async () => {

@@ -36,7 +36,6 @@ export const STORY_MEMORY_PRESET: ResolvedTablePreset = {
     "人物、关系、地点、物品、纪要、重要事件、世界状态、剧情总结、前情提要与信息差；纪要通过所属总结维护压缩归属，前情提要压缩较早的总结，信息差追踪重要认知差异。",
   builtIn: true,
   prompt:
-    "当前空间启用了前情提要表（plot_recap）时，每批首次调用工具用 query_sql 原样执行该表的候选查询。有候选时，先读旧提要并用一次 mutate 写入正文和覆盖引用，成功后再查询或填写人物、纪要等表。查询返回零行时，直接处理本批剧情。\n\n" +
     "依据正文、明确设定和已有记录填写，不补造事实；时间可按约定估算。明确表达的情绪可记录；人物说法、判断、传闻、猜测和误解须写明归属及不确定性，不当作客观事实。\n未提及且无失效证据的旧值保留，人物未出场也不清除其身份、关系、伤病或持有物。\n只改证据支持的部分：稳定信息保留，当前状态覆盖，重要经历与结果合并增补，同一事实不重复追加。\n当前状态明确结束、物品不再持有或旧状态不适用时，才移除失效状态，其余有效内容保留；已经结束但仍能解释人物选择或关系发展的重要历史经历继续保留。\n新记录的未知可选字段留空。旧信息是否仍有效无法确认时，在相关状态文本中注明最后已知时间与情况，不将旧状态写成实时状态。\n同一变化涉及多表时同步更新有据字段，如转交物品时更新持有者和近况。人物与关系经历保留持续影响，纪要保存过程，重要事件保存确定安排与重要进展。处理完本轮事件后，逐个检查相关人物是否产生影响身份、目标、重要选择、长期处境或核心关系的新经历；关系表或纪要已有记录不代表人物经历无需更新，没有重要新增则不更新。更新经历前读取完整旧值，新增优先 edit_text append，纠错与压缩优先局部 replace。\n区分当前叙事、回忆和未来计划，按事件发生时间记录。填表批次只限定输入范围，可跨多轮并生成多条纪要。\n保留身份、因果、承诺、关键变化与结果，合并重复，不凑字数。期望篇幅无最低字数，重要内容可超出参考篇幅，但须符合硬上限；超限时先去修辞、重复表述和动作过程，再将反复日常合并为模式；保留关键转折、承诺、边界和未解决影响，新事件重要性不足只写纪要。禁止用“前略”“同前”“其余不变”替代旧事实。纪要可按独立事件分条，原话保留完整语义。引用只指向已确认记录，不凭同名合并身份。\n\n统一使用 YYYY-MM-DD HH:mm:ss，值内不附“约”“计划”“实际”或时段文字；字段类型校验格式和日期，叙述文本可保留自然语言。\n\n有明确时间则采用；模糊时间结合前后事件、已有记录和世界状态估算，保持先后顺序。缺时分秒可取代表值：上午 09:00:00、下午 15:00:00、傍晚 18:00:00、晚上 21:00:00，有更准确线索时调整。日期未知时结合设定与已有时间建立统一故事日期基准，“第 N 天”“次日”据此换算，不随现实日期改变。\n\n无线索时新记录可留空，世界状态已有时间则保留；未来事件日期待定时留空，不估造日程。结束不得早于开始，只有发生时点且持续时间未知时可只填开始。获得明确时间后修正估算，并同步受影响的纪要、总结和重要事件。\n\n重要事件可填确定的计划或实际时间，性质写入事件说明、进展与结果，实际明确后更新字段；不凭估算推定举办、结束或结果。总结沿用来源时间，不重复估算；模糊程度影响理解时，在叙述字段保留“下午”“约”等原意。",
   macros: [
     {
@@ -77,38 +76,34 @@ export const STORY_MEMORY_PRESET: ResolvedTablePreset = {
       enabled: true,
       expression: {
         language: "sql",
-        sql: `${recapBoundarySql}, recent AS (
-  SELECT "$record_id" AS record_id
-  FROM plot_summaries
-  ORDER BY "$created_at" COLLATE BINARY DESC, "$stable_id" COLLATE BINARY DESC
-  LIMIT 2
-), context_rows AS (
-  SELECT 0 AS section, NULL AS created_at, NULL AS stable_id,
-         '前情提要' || char(10) || details AS content
+        sql: `${recapBoundarySql}, context_rows AS (
+  SELECT 0 AS section, NULL AS created_at, NULL AS stable_id, details AS content
   FROM recap CROSS JOIN boundary
   UNION ALL
-  SELECT CASE WHEN r.record_id IS NOT NULL THEN 1 ELSE 2 END,
-         s."$created_at", s."$stable_id", s.summary || char(10) || s.details
+  SELECT 1, s."$created_at", s."$stable_id", s.summary || char(10) || s.details
   FROM plot_summaries s
   LEFT JOIN boundary b ON 1 = 1
-  LEFT JOIN recent r ON r.record_id = s."$record_id"
-  WHERE r.record_id IS NOT NULL OR b.stable_id IS NULL
+  WHERE b.stable_id IS NULL
      OR (s."$created_at", s."$stable_id") > (b.created_at, b.stable_id)
+  UNION ALL
+  SELECT 2, c."$created_at", c."$stable_id", c.summary || char(10) || c.details
+  FROM chronicle c
+  WHERE c.plot_summary IS NULL
 )
 SELECT CASE
   WHEN row_number() OVER (
     PARTITION BY section ORDER BY created_at COLLATE BINARY, stable_id COLLATE BINARY
   ) = 1 THEN CASE section
-    WHEN 1 THEN '最近剧情总结' || char(10)
-    WHEN 2 THEN '较早的未覆盖总结' || char(10)
-    ELSE ''
-  END
+    WHEN 0 THEN '前情提要'
+    WHEN 1 THEN '未覆盖的剧情总结'
+    WHEN 2 THEN '未总结纪要'
+  END || char(10)
   ELSE ''
 END || content AS content
 FROM context_rows
 ORDER BY section, created_at COLLATE BINARY, stable_id COLLATE BINARY`,
       },
-      output: { format: "text", maxChars: 8000 },
+      output: { format: "text", maxChars: null },
     },
     {
       id: "story-information-gaps",
@@ -919,9 +914,10 @@ ORDER BY section, created_at COLLATE BINARY, stable_id COLLATE BINARY`,
       name: "前情提要",
       description: "一条累计提要，压缩较早的剧情总结，保留仍影响后续的主线与因果。",
       prompt:
-        "每批首次调用工具用 query_sql 原样执行下面的候选查询。它按创建时间和稳定标识排序，跳过已覆盖的总结，保留最新两条，最多返回三条待合并的连续来源。\n" +
-        `\`\`\`sql\n${recapCandidatesSql}\n\`\`\`\n` +
-        "有候选就先读取完整旧提要，按顺序合并候选，用一次 mutate 创建或更新正文和已覆盖至，写入成功后再处理其他表。全表只维护一条，有旧记录时更新原记录；提要或边界失效时按候选从头重建。已覆盖至填写实际纳入的最后一条候选的 record_id。\n零行时直接处理剧情，保留提要及其引用。事务内新建总结后，若本批合并未满三条，可复查并仅取新结果中剩余额度内的最早候选。积压留给后续批次。保留原总结和纪要。\n已覆盖的总结或其来源纪要有明确的纠错、补漏或重新分组证据时，核对受影响的来源，修订对应总结并同步修正提要。只纠错时保留原有有效边界。",
+        "本表维护一条累计前情提要。后台填表先处理本批剧情。如果本批新建了剧情总结，或用户明确要求补写前情提要，在提交前用 query_sql 执行一次下方候选查询。普通问答按需读取已有提要。\n\n" +
+        "候选查询排除最新两条总结，最多返回三条尚未覆盖的较早总结。没有候选时保留原提要。有候选时，读取完整旧提要，按查询顺序合并来源。已有提要就更新原记录，否则创建一条。正文和「已覆盖至」用一次 mutate 写入，后者引用实际纳入的最后一条总结的 record_id。旧提要或覆盖引用失效且有候选时，按候选从头重建。保留原总结和纪要。\n\n" +
+        "已覆盖的总结或其来源纪要有明确的纠错、补漏或重新分组证据时，核对受影响的来源，修订对应总结并同步修正提要。仅纠错时沿用有效的「已覆盖至」。\n\n" +
+        `\`\`\`sql\n${recapCandidatesSql}\n\`\`\``,
       enabled: true,
       displayStrategy: { type: "template", template: "前情提要（截至 {covered_summary}）" },
       fields: [

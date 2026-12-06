@@ -71,7 +71,7 @@ export interface PluginSettings {
   /** 记忆宏全局前缀（ticket 15 生效；默认建议 {{ste}}，用户可直接粘贴进提示词预设）：
    * {{前缀}} = 默认快照；{{前缀::名字}} = 内置宏/视图/对话宏（对话 > 全局 > 内置） */
   readonly macroName: string;
-  /** 记忆宏输出上限（字符，ticket 15；超出从尾部截断并附标记；默认 2000） */
+  /** 记忆宏输出上限（字符）。超出时从尾部截断并附标记。 */
   readonly macroLimit: number;
   /** Agent 提示词预设（ticket 17 生效）：全局预设列表 + 活动预设 */
   readonly agentPresets: AgentPresetSettings;
@@ -104,7 +104,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   history: DEFAULT_HISTORY_SETTINGS,
   enabled: true,
   macroName: "{{ste}}",
-  macroLimit: 2000,
+  macroLimit: 1_000_000,
   agentPresets: DEFAULT_AGENT_PRESET_SETTINGS,
   agentConnections: [],
   fillTaskConnectionId: undefined,

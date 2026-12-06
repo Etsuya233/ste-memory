@@ -46,12 +46,13 @@ describe("mergeSettings（旧数据/损坏数据补齐默认值，向前兼容�
     expect(merged).toEqual(DEFAULT_SETTINGS);
   });
 
-  it("宏上限：非法值（负数/非数/NaN）回退默认 2000，合法值保留", () => {
-    expect(mergeSettings({ macroLimit: -1 }).macroLimit).toBe(2000);
-    expect(mergeSettings({ macroLimit: "2000" }).macroLimit).toBe(2000);
-    expect(mergeSettings({ macroLimit: Number.NaN }).macroLimit).toBe(2000);
+  it("宏上限缺失或非法时默认一百万，合法值保留", () => {
+    expect(mergeSettings({}).macroLimit).toBe(1_000_000);
+    expect(mergeSettings({ macroLimit: -1 }).macroLimit).toBe(1_000_000);
+    expect(mergeSettings({ macroLimit: "2000" }).macroLimit).toBe(1_000_000);
+    expect(mergeSettings({ macroLimit: Number.NaN }).macroLimit).toBe(1_000_000);
     expect(mergeSettings({ macroLimit: 0 }).macroLimit).toBe(0);
-    expect(mergeSettings({ macroLimit: 8000 }).macroLimit).toBe(8000);
+    expect(mergeSettings({ macroLimit: 2000 }).macroLimit).toBe(2000);
   });
 
   it("agentPresets 缺失/损坏：回退默认（空预设列表 + 系统默认活动）", () => {
