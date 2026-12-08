@@ -11,6 +11,8 @@ import { MacrosPage, type MacroServices } from "./macros-page.tsx";
 import { AgentPresetsPage } from "./agent-presets-page.tsx";
 import { TablePresetsPage } from "./table-presets-page.tsx";
 import type { PresetSettingsServices } from "./preset-settings-services.ts";
+import { listTablePresets } from "../../../features/table-presets/preset-model.ts";
+import { SYSTEM_TABLE_PRESET } from "../../../features/table-presets/system-preset.ts";
 import type { RecordsContext } from "../records-workspace.ts";
 import { LogsPage } from "../activity/logs-page.tsx";
 import { MaintenancePage, type MaintenanceServices } from "../maintenance/maintenance-page.tsx";
@@ -132,7 +134,7 @@ function buildEntrySummaries(
   const activePreset = settings.agentPresets.presets.find(
     (preset) => preset.id === settings.agentPresets.activePresetId,
   );
-  const defaultTablePreset = settings.tablePresets.userPresets.find(
+  const defaultTablePreset = listTablePresets(settings.tablePresets, SYSTEM_TABLE_PRESET).find(
     (preset) => preset.id === settings.tablePresets.defaultPresetId,
   );
   return {
@@ -155,8 +157,8 @@ function buildEntrySummaries(
       ? `${settings.agentPresets.presets.length} 个自定义 · ${activePreset?.name ?? "系统默认"}`
       : "系统默认",
     "table-presets": settings.tablePresets.userPresets.length
-      ? `${settings.tablePresets.userPresets.length} 个自定义 · ${defaultTablePreset?.name ?? "系统预设"}`
-      : "系统预设",
+      ? `${settings.tablePresets.userPresets.length} 个自定义 · ${defaultTablePreset?.name ?? "系统默认"}`
+      : (defaultTablePreset?.name ?? "系统默认"),
     cleaning: `${settings.cleaningRules.length} 条全局规则`,
     macros: `${settings.macros.length} 个全局宏`,
     logs: "运行记录与错误",

@@ -1,7 +1,15 @@
 import { useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, Plus, Trash2 } from "lucide-react";
-import type { MemoryField, MemoryFieldId } from "../../../features/memory/index.ts";
-import type { ResolvedTablePreset } from "../../../features/table-presets/preset-model.ts";
+import type {
+  MemoryField,
+  MemoryFieldId,
+  VectorIndexConfiguration,
+} from "../../../features/memory/index.ts";
+import type {
+  ResolvedTablePreset,
+  TablePresetField,
+  TablePresetTable,
+} from "../../../features/table-presets/preset-model.ts";
 import { Button } from "../../primitives/button.tsx";
 import {
   Item,
@@ -22,7 +30,9 @@ import { ConfirmAction, usePageLeave } from "../../components/confirmation.tsx";
 import { usePageScroll } from "../../components/use-page-scroll.ts";
 import { PageEmpty, StatusNotice } from "../../components/page-state.tsx";
 import { emptyFieldDraft } from "../../models/memory/field-editor-model.ts";
+import type { DisplayStrategyDraft } from "../../models/memory/display-strategy-model.ts";
 import { presetDisplayStrategySummary } from "../../models/settings/table-preset-editor-model.ts";
+import type { FieldEditorDraft, TableDraft } from "../tables/tables-workspace.ts";
 import type { SettingsSubpageProps } from "./connection-settings-editor.tsx";
 import {
   checkedPresetDraft,
@@ -39,6 +49,147 @@ interface Editing {
   index: number | null;
 }
 
+/** 详情页直接进入某个表格/字段/配置时使用的初始位置。 */
+export type TablePresetStructureTarget =
+  | { readonly kind: "manage" }
+  | { readonly kind: "table"; readonly tableKey: string }
+  | { readonly kind: "new-table" }
+  | { readonly kind: "field"; readonly tableKey: string; readonly fieldKey: string }
+  | { readonly kind: "new-field"; readonly tableKey: string }
+  | { readonly kind: "display"; readonly tableKey: string }
+  | { readonly kind: "vector"; readonly tableKey: string };
+
+function tableEditorDraft(table: TablePresetTable | null): TableDraft {
+  return table
+    ? {
+        key: table.key,
+        name: table.name,
+        description: table.description,
+        prompt: table.prompt,
+        enabled: table.enabled,
+      }
+    : { key: "", name: "", description: "", prompt: "", enabled: true };
+}
+
+function fieldEditorDraft(field: TablePresetField | null): FieldEditorDraft {
+  return field
+    ? {
+        ...field,
+        optionsText: field.options.join("\n"),
+        referenceTableId: field.referenceTableKey ?? "",
+        maxChars: field.maxChars?.toString() ?? "",
+        valuePattern: field.valuePattern ?? "",
+        valuePatternMessage: field.valuePatternMessage ?? "",
+      }
+    : {
+        ...emptyFieldDraft("short_text"),
+        maxChars: "",
+        valuePattern: "",
+        valuePatternMessage: "",
+      };
+}
+
+function displayEditorDraft(table: TablePresetTable): DisplayStrategyDraft {
+  const strategy = table.displayStrategy;
+  return strategy?.type === "field"
+    ? { type: "field", fieldId: strategy.fieldKey, template: "" }
+    : strategy?.type === "template"
+      ? { type: "template", fieldId: "", template: strategy.template }
+      : { type: "field", fieldId: "", template: "" };
+}
+
+function vectorEditorDraft(table: TablePresetTable): VectorIndexConfiguration {
+  return {
+    enabled: table.vectorIndex?.enabled ?? false,
+    source: "custom",
+    updateMode: table.vectorIndex?.updateMode ?? "manual",
+    groups:
+      table.vectorIndex?.groups.map((group, index) => ({
+        id: `preset-group-${index}`,
+        key: group.key,
+        name: group.name,
+        fieldIds: group.fieldKeys.map((key) => key as MemoryFieldId),
+      })) ?? [],
+  };
+}
+
+function tableEditor(table: TablePresetTable | null): SchemaEditor {
+  return {
+    kind: "table",
+    original: table !== null,
+    dirty: false,
+    draft: tableEditorDraft(table),
+  };
+}
+
+function fieldEditor(field: TablePresetField | null): SchemaEditor {
+  return {
+    kind: "field",
+    original: false,
+    dirty: false,
+    draft: fieldEditorDraft(field),
+  };
+}
+
+function displayEditor(table: TablePresetTable): SchemaEditor {
+  return { kind: "display", dirty: false, draft: displayEditorDraft(table) };
+}
+
+function vectorEditor(table: TablePresetTable): SchemaEditor {
+  return { kind: "vector", dirty: false, draft: vectorEditorDraft(table) };
+}
+
+function targetTableIndex(
+  value: ResolvedTablePreset,
+  target: TablePresetStructureTarget | null | undefined,
+): number | null {
+  if (!target || target.kind === "manage" || target.kind === "new-table") {
+    return null;
+  }
+  const index = value.tables.findIndex((table) => table.key === target.tableKey);
+  return index >= 0 ? index : null;
+}
+
+function targetEditing(
+  value: ResolvedTablePreset,
+  target: TablePresetStructureTarget | null | undefined,
+  tableIndex: number | null,
+): Editing | null {
+  if (!target || target.kind === "manage") {
+    return null;
+  }
+  if (target.kind === "new-table") {
+    const editor = tableEditor(null);
+    return { draft: editor, initial: editor, index: null };
+  }
+  if (tableIndex === null) {
+    return null;
+  }
+  const table = value.tables[tableIndex]!;
+  if (target.kind === "table") {
+    const editor = tableEditor(table);
+    return { draft: editor, initial: editor, index: tableIndex };
+  }
+  if (target.kind === "field") {
+    const index = table.fields.findIndex((field) => field.key === target.fieldKey);
+    if (index < 0) {
+      return null;
+    }
+    const editor = fieldEditor(table.fields[index]!);
+    return { draft: editor, initial: editor, index };
+  }
+  if (target.kind === "new-field") {
+    const editor = fieldEditor(null);
+    return { draft: editor, initial: editor, index: null };
+  }
+  if (target.kind === "display") {
+    const editor = displayEditor(table);
+    return { draft: editor, initial: editor, index: null };
+  }
+  const editor = vectorEditor(table);
+  return { draft: editor, initial: editor, index: null };
+}
+
 /** Edits stay in the parent preset draft. Only its final Save writes global settings. */
 export function TablePresetStructureEditor({
   services,
@@ -49,14 +200,22 @@ export function TablePresetStructureEditor({
   dirty,
   onChange,
   onDiscard,
+  initialTarget,
+  returnAfterComplete = false,
 }: SettingsSubpageProps & {
   value: ResolvedTablePreset;
   dirty: boolean;
   onChange: (value: ResolvedTablePreset) => void;
   onDiscard: () => void;
+  initialTarget?: TablePresetStructureTarget | null;
+  /** 从详情页的单个编辑入口进入时，完成/取消表单后直接回到详情页。 */
+  returnAfterComplete?: boolean;
 }) {
-  const [tableIndex, setTableIndex] = useState<number | null>(null);
-  const [editing, setEditing] = useState<Editing | null>(null);
+  const initialTableIndex = targetTableIndex(value, initialTarget);
+  const [tableIndex, setTableIndex] = useState<number | null>(initialTableIndex);
+  const [editing, setEditing] = useState<Editing | null>(() =>
+    targetEditing(value, initialTarget, initialTableIndex),
+  );
   const [error, setError] = useState<string | null>(null);
   const [deletion, setDeletion] = useState<{
     table: number;
@@ -100,6 +259,9 @@ export function TablePresetStructureEditor({
       localLeave.requestLeave(() => {
         setEditing(null);
         setError(null);
+        if (returnAfterComplete) {
+          onBack();
+        }
       });
     } else if (table) {
       setTableIndex(null);
@@ -187,53 +349,18 @@ export function TablePresetStructureEditor({
       }
       setEditing(null);
       setError(null);
+      if (returnAfterComplete) {
+        onBack();
+      }
     });
   }
   function editField(index: number | null) {
     const field = index === null ? null : table!.fields[index]!;
-    begin(
-      {
-        kind: "field",
-        original: false,
-        dirty: false,
-        draft: field
-          ? {
-              ...field,
-              optionsText: field.options.join("\n"),
-              referenceTableId: field.referenceTableKey ?? "",
-              maxChars: field.maxChars?.toString() ?? "",
-              valuePattern: field.valuePattern ?? "",
-              valuePatternMessage: field.valuePatternMessage ?? "",
-            }
-          : {
-              ...emptyFieldDraft("short_text"),
-              maxChars: "",
-              valuePattern: "",
-              valuePatternMessage: "",
-            },
-      },
-      index,
-    );
+    begin(fieldEditor(field), index);
   }
   function editTable(index: number | null) {
     const source = index === null ? null : value.tables[index]!;
-    begin(
-      {
-        kind: "table",
-        original: source !== null,
-        dirty: false,
-        draft: source
-          ? {
-              key: source.key,
-              name: source.name,
-              description: source.description,
-              prompt: source.prompt,
-              enabled: source.enabled,
-            }
-          : { key: "", name: "", description: "", prompt: "", enabled: true },
-      },
-      index,
-    );
+    begin(tableEditor(source), index);
   }
   const schema: SchemaFieldsState = {
     tables: value.tables.map((table) => ({ id: table.key, name: table.name })),
@@ -416,27 +543,8 @@ export function TablePresetStructureEditor({
                 <div role="listitem">
                   <Item
                     render={<button type="button" />}
-                    className="ste:rounded-none ste:border-0 ste:px-4 ste:py-3 ste:text-left ste:hover:bg-muted/50 ste:focus-visible:ring-inset"
-                    onClick={() =>
-                      begin({
-                        kind: "display",
-                        dirty: false,
-                        draft:
-                          table.displayStrategy?.type === "field"
-                            ? {
-                                type: "field",
-                                fieldId: table.displayStrategy.fieldKey,
-                                template: "",
-                              }
-                            : table.displayStrategy?.type === "template"
-                              ? {
-                                  type: "template",
-                                  fieldId: "",
-                                  template: table.displayStrategy.template,
-                                }
-                              : { type: "field", fieldId: "", template: "" },
-                      })
-                    }
+                    className="ste:appearance-none ste:rounded-none ste:border-0 ste:bg-transparent ste:px-4 ste:py-3 ste:text-left ste:text-foreground ste:hover:bg-muted/50 ste:focus-visible:ring-inset"
+                    onClick={() => begin(displayEditor(table))}
                   >
                     <ItemContent>
                       <span className="ste:min-w-0 ste:break-words ste:text-sm">
@@ -451,25 +559,8 @@ export function TablePresetStructureEditor({
                 <div role="listitem">
                   <Item
                     render={<button type="button" />}
-                    className="ste:rounded-none ste:border-0 ste:px-4 ste:py-3 ste:text-left ste:hover:bg-muted/50 ste:focus-visible:ring-inset"
-                    onClick={() =>
-                      begin({
-                        kind: "vector",
-                        dirty: false,
-                        draft: {
-                          enabled: table.vectorIndex?.enabled ?? false,
-                          source: "custom",
-                          updateMode: table.vectorIndex?.updateMode ?? "manual",
-                          groups:
-                            table.vectorIndex?.groups.map((group, index) => ({
-                              id: `preset-group-${index}`,
-                              key: group.key,
-                              name: group.name,
-                              fieldIds: group.fieldKeys.map((key) => key as MemoryFieldId),
-                            })) ?? [],
-                        },
-                      })
-                    }
+                    className="ste:appearance-none ste:rounded-none ste:border-0 ste:bg-transparent ste:px-4 ste:py-3 ste:text-left ste:text-foreground ste:hover:bg-muted/50 ste:focus-visible:ring-inset"
+                    onClick={() => begin(vectorEditor(table))}
                   >
                     <ItemContent>
                       <span className="ste:text-sm">编辑向量分组</span>

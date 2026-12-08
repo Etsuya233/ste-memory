@@ -32,7 +32,7 @@ try {
     await rows.first().click();
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "导出草稿", exact: true }).click(),
+      page.locator('[data-action="export-table-preset"]:visible').first().click(),
     ]);
     const stream = await download.createReadStream();
     let text = "";

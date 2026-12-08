@@ -48,7 +48,7 @@ try {
     .locator('[data-action="open-table-preset"]')
     .filter({ hasText: "结构深度验收" })
     .click();
-  await button("编辑表格与字段结构").click();
+  await button("管理表格结构").click();
   await openTable("人物");
   await button("编辑向量分组").click();
   await page.getByRole("switch", { name: "启用向量索引", exact: true }).click();

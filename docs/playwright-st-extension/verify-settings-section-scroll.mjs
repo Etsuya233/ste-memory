@@ -105,7 +105,7 @@ try {
   await field("预设名称").fill("滚动验收预设");
   await action("save-changes").click();
   await presets.filter({ hasText: "滚动验收预设" }).click();
-  await button("编辑表格与字段结构").click();
+  await button("管理表格结构").click();
   await page
     .locator('[data-action="open-preset-structure-table"]')
     .filter({ hasText: "人物" })

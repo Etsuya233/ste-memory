@@ -54,7 +54,7 @@ try {
   );
   await field("预设名称").fill("增量验收");
   await field("跨表填写规则").fill("保留现有记忆，只更新勾选项");
-  await button("编辑表格与字段结构").click();
+  await button("管理表格结构").click();
   await openTable("人物");
   await page.getByRole("button", { name: /名称 · name · short_text/ }).click();
   await field("名称").fill("人物名称");
@@ -80,7 +80,7 @@ try {
     beforeSchema.tables.length === 6 && beforeSchema.fields.some((field) => field.name === "名称"),
   );
   await action("open-preset-update").scrollIntoViewIfNeeded();
-  const detailScroll = page.locator("#settings-table-preset").locator("..");
+  const detailScroll = page.locator('form[id^="settings-table-preset"]').locator("..");
   const previousTop = await detailScroll.evaluate((el) => el.scrollTop);
   await action("open-preset-update").click();
   await compare();

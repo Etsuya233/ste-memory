@@ -39,6 +39,7 @@ async function downloadJson() {
 }
 try {
   await page.goto(url);
+  const initialAgentPresetCount = (await settings()).agentPresets.presets.length;
   await action("nav-settings").click();
   await button("Agent 提示词预设").click();
   await action("open-agent-preset").click();
@@ -95,7 +96,7 @@ try {
   check(
     "deleting active agent preset restores builtin selection",
     (await settings()).agentPresets.activePresetId === "systemDefault" &&
-      (await settings()).agentPresets.presets.length === 0,
+      (await settings()).agentPresets.presets.length === initialAgentPresetCount,
   );
   await field("导入 Agent 预设 JSON").setInputFiles({
     name: "agent-preset.json",
@@ -103,13 +104,15 @@ try {
     buffer: Buffer.from(JSON.stringify(agentFile)),
   });
   await page.waitForFunction(
-    () => window.frontendPreview.settingsSnapshot().agentPresets.presets.length === 1,
+    (count) => window.frontendPreview.settingsSnapshot().agentPresets.presets.length === count,
+    initialAgentPresetCount + 1,
   );
+  const importedAgentSettings = (await settings()).agentPresets;
   check(
     "agent import creates and activates a fresh preset",
-    (await settings()).agentPresets.presets[0].id !== preset.id &&
-      (await settings()).agentPresets.activePresetId ===
-        (await settings()).agentPresets.presets[0].id,
+    importedAgentSettings.presets.some((item) => item.id === importedAgentSettings.activePresetId) &&
+      importedAgentSettings.activePresetId !== preset.id &&
+      importedAgentSettings.presets.length === initialAgentPresetCount + 1,
   );
   await back();
 
@@ -175,7 +178,7 @@ try {
     .locator('[data-action="open-table-preset"]')
     .filter({ hasText: "当前空间结构 (2)" })
     .click();
-  await button("复制为用户预设").click();
+  await button("创建副本").click();
   await page.waitForFunction(
     () => window.frontendPreview.settingsSnapshot().tablePresets.userPresets.length === 3,
   );
@@ -183,6 +186,7 @@ try {
     "table copy retains rules",
     (await settings()).tablePresets.userPresets[2].prompt === "合并跨表上下文后填写。",
   );
+  await back();
   await page
     .locator('[data-action="open-table-preset"]')
     .filter({ hasText: "当前空间结构" })
