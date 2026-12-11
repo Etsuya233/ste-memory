@@ -262,6 +262,12 @@ ST 入口由 `host/st-entry.tsx` Portal 到顶栏与魔法棒菜单，沿用宿�
 遇到 `max(16px, var(...))` 等声明，先在浏览器确定它来自哪个样式文件、匹配哪个元素，再调整对应规则。
 控件字号使用公共组件的类型尺度；避免在页面内复制字号覆盖或用全局根字号补偿局部冲突。
 
+### 已修复：ST 主题覆盖表单文字颜色
+
+ST 自定义 CSS 的全局选择器可直接匹配 `input`、`textarea` 和 `select`，覆盖控件原本从插件继承的字色。
+公共 `Input`、`Textarea` 和 `NativeSelect` 使用 `ste:text-inherit` 显式继承父元素字色，沿用现有的 important 工具类。
+`verify-frontend.mjs` 在明暗两种模式下注入 ST 字色规则，验证记录搜索框、表格选择框和 Agent 输入框。
+
 ### 已修复：全局文字阴影
 
 ST 的全局 `text-shadow` 既可能被继承，也可能直接匹配输入框等元素。旧 `.ui-theme` 曾清除阴影，

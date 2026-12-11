@@ -20,6 +20,12 @@ const check = (name, value) => {
   console.log(`PASS ${name}`);
 };
 const snapshot = () => page.evaluate(() => window.frontendPreview.snapshot());
+const inheritsTextColor = (locator) =>
+  locator.evaluate(async (element) => {
+    void getComputedStyle(element).color;
+    await Promise.allSettled(element.getAnimations().map((animation) => animation.finished));
+    return getComputedStyle(element).color === getComputedStyle(element.parentElement).color;
+  });
 async function switchChat(key) {
   await page.getByRole("combobox", { name: "预览对话", exact: true }).selectOption(key);
   await page.waitForFunction(
@@ -32,6 +38,36 @@ async function switchChat(key) {
   );
 }
 try {
+  for (const tone of ["light", "dark"]) {
+    await page.goto(tone === "dark" ? `${url}/?dark` : url);
+    await action("open-record").waitFor();
+    await page.addStyleTag({
+      content: `
+        :root { --SmartThemeBodyColor: #e0e7ef; }
+        body :is(input[type="search"], textarea, select) { color: var(--SmartThemeBodyColor); }
+      `,
+    });
+    check(
+      `${tone} record search keeps the plugin text color under an ST theme`,
+      await inheritsTextColor(page.getByRole("searchbox", { name: "搜索记录" })),
+    );
+    check(
+      `${tone} native select keeps the plugin text color under an ST theme`,
+      await inheritsTextColor(page.getByRole("combobox", { name: "记忆表格", exact: true })),
+    );
+    await action("nav-query").click();
+    const newSession = action("assistant-new");
+    const prompt = action("query-chat-input");
+    await newSession.or(prompt).first().waitFor();
+    if (await newSession.count()) {
+      await newSession.click();
+    }
+    await prompt.fill("待发送的消息");
+    check(
+      `${tone} Agent prompt keeps the plugin text color under an ST theme`,
+      await inheritsTextColor(prompt),
+    );
+  }
   await page.goto(url);
   await action("open-record").waitFor();
   // Match ST's universal text shadow, loaded after the plugin stylesheet.
