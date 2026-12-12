@@ -37,6 +37,7 @@ export function SettingsEditor({
   children,
   contentProps,
   showSaveActions = true,
+  saveLabel,
 }: Omit<SettingsSubpageProps, "services"> & {
   title: string;
   subtitle?: string;
@@ -52,6 +53,7 @@ export function SettingsEditor({
   contentProps?: Pick<ComponentProps<"div">, "ref" | "onScroll">;
   /** 只读详情不需要保存栏；离开保护仍沿用同一份 dirty/busy。 */
   showSaveActions?: boolean;
+  saveLabel?: string;
 }) {
   const { requestLeave, confirmation } = usePageLeave({
     dirty: navigationDirty,
@@ -97,7 +99,13 @@ export function SettingsEditor({
         </form>
       </PageContent>
       {showSaveActions ? (
-        <SaveActions formId={scope} busy={busy} dirty={dirty} onCancel={back} />
+        <SaveActions
+          formId={scope}
+          busy={busy}
+          dirty={dirty}
+          onCancel={back}
+          saveLabel={saveLabel}
+        />
       ) : null}
       {confirmation}
     </div>

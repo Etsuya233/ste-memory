@@ -47,6 +47,14 @@ export interface SearchServices {
   service: Pick<VectorRetrievalService, "getState" | "subscribe" | "ranges" | "search" | "cancel">;
   assertContext: (context: RecordsContext) => void;
 }
+export interface SearchDraft {
+  epoch: number;
+  query: string;
+  topK: string;
+  threshold: string;
+  custom: boolean;
+  selection: readonly RetrievalSelection[];
+}
 export interface SearchPageProps extends SearchServices {
   context: RecordsContext | null;
   controls: PageControls;
@@ -54,7 +62,8 @@ export interface SearchPageProps extends SearchServices {
   connection: EmbeddingConnection | undefined;
   onRecord: (tableId: MemoryTableId, recordId: MemoryRecordId) => void | Promise<void>;
   onIndex: () => void;
-  onSettings: () => void;
+  draft?: SearchDraft;
+  onSettings: (draft: SearchDraft) => void;
   onBack?: () => void;
 }
 
@@ -123,12 +132,15 @@ export function SearchPage(props: SearchPageProps) {
 function SearchSession(props: SearchPageProps & { state: RetrievalState }) {
   const { service, state, context, connection } = props;
   const id = useId();
-  const [query, setQuery] = useState(state.request?.query ?? "");
-  const [topK, setTopK] = useState(String(state.request?.topK ?? 10));
-  const [threshold, setThreshold] = useState(String(state.request?.minimumScore ?? ""));
-  const [custom, setCustom] = useState(state.request?.selection !== null && !!state.request);
+  const draft = props.draft?.epoch === state.epoch ? props.draft : undefined;
+  const [query, setQuery] = useState(draft?.query ?? state.request?.query ?? "");
+  const [topK, setTopK] = useState(draft?.topK ?? String(state.request?.topK ?? 10));
+  const [threshold, setThreshold] = useState(
+    draft?.threshold ?? String(state.request?.minimumScore ?? ""),
+  );
+  const [custom, setCustom] = useState(draft?.custom ?? state.request?.selection != null);
   const [selection, setSelection] = useState<readonly RetrievalSelection[]>(
-    state.request?.selection ?? [],
+    draft?.selection ?? state.request?.selection ?? [],
   );
   const [ranges, setRanges] = useState<readonly RetrievalRange[]>([]);
   const [rangeError, setRangeError] = useState<string | null>(null);
@@ -217,7 +229,13 @@ function SearchSession(props: SearchPageProps & { state: RetrievalState }) {
           title="先配置向量连接"
           description="配置 Embedding 连接并建立索引后，就能按含义检索记忆。"
         >
-          <Button onClick={props.onSettings}>配置向量连接</Button>
+          <Button
+            onClick={() =>
+              props.onSettings({ epoch: state.epoch, query, topK, threshold, custom, selection })
+            }
+          >
+            配置向量连接
+          </Button>
         </PageEmpty>
       ) : null}
       <form

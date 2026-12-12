@@ -181,6 +181,7 @@ try {
   check("vector batch cancellation works", true);
   await action("nav-settings").click();
   const originalSettings = await page.evaluate(() => window.frontendPreview.settingsSnapshot());
+  await action("open-settings-basic").click();
   const timeout = page.getByLabel("每批填写 Agent 超时（秒）", { exact: true });
   await timeout.fill("777");
   await action("nav-records").click();
@@ -204,7 +205,16 @@ try {
   await action("nav-records").click();
   await button("放弃修改并继续").click();
   await action("nav-settings").click();
+  await action("open-settings-basic").click();
   check("discard timeout returns saved value", (await timeout.inputValue()) === "777");
+  await page.getByLabel("入口位置", { exact: true }).selectOption("wand");
+  await timeout.fill("778");
+  await action("cancel-edit").click();
+  await button("放弃修改并继续").click();
+  check(
+    "discarding the timeout keeps the immediately saved launcher position",
+    (await action("open-settings-basic").innerText()).includes("魔法棒 · 777 秒"),
+  );
   check(
     "chat persistence exposes force sync without an optional mirror switch",
     (await action("force-sync-memory").isEnabled()) &&

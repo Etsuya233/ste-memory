@@ -32,7 +32,7 @@ async function save() {
 try {
   await page.goto(url);
   await action("nav-settings").click();
-  await button("Agent 连接与模型").click();
+  await button("Agent 连接").click();
   await action("create-connection").click();
   await field("连接名称").fill("独立测试连接");
   await field("API Base URL").fill("https://chat.example/v1/chat/completions/");
@@ -98,7 +98,7 @@ try {
     (id) => window.frontendPreview.settingsSnapshot().fillTaskConnectionId === id,
     connection.id,
   );
-  await field("查询 Agent").selectOption(connection.id);
+  await page.getByRole("combobox", { name: "Agent", exact: true }).selectOption(connection.id);
   await page.waitForFunction(
     (id) => window.frontendPreview.settingsSnapshot().queryChatConnectionId === id,
     connection.id,

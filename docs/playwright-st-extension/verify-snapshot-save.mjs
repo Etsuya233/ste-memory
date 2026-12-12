@@ -49,7 +49,16 @@ try {
     timeout: window.frontendPreview.settingsSnapshot().fillAgentTimeoutSeconds,
   }));
   const timeout = page.getByLabel("每批填写 Agent 超时（秒）", { exact: true });
+  await action("open-settings-basic").click();
   await timeout.fill("601");
+  await action("page-back").click();
+  await page.getByRole("button", { name: "保留编辑" }).click();
+  check(
+    "returning to sync protects the draft",
+    (await timeout.inputValue()) === "601" && (await forceSync.count()) === 0,
+  );
+  await action("page-back").click();
+  await page.getByRole("button", { name: "放弃修改并继续" }).click();
   await page.evaluate(() => window.frontendPreview.delayNextForceSync(400));
   await forceSync.click();
   await waitForResult("正在核验聊天文件");
@@ -59,7 +68,6 @@ try {
     "one click starts one sync",
     (await page.evaluate(() => window.frontendPreview.forceSyncCalls())) === 1,
   );
-  check("force sync preserves unsubmitted form values", (await timeout.inputValue()) === "601");
   check(
     "force sync never submits form drafts",
     JSON.stringify(

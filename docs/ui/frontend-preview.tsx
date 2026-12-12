@@ -636,11 +636,12 @@ const settingsService = new SettingsService({
   getChatScopeMacros: () => chatMacros.get(contexts[current].chatKey) ?? [],
   getChatContext: () => contexts[current].chatKey,
 });
+declare const __STE_MEMORY_VERSION__: string;
 const settingsServices: SettingsServices = {
   settings: settingsService,
   testAgentConnection: async () => ({ ok: true, models: ["preview-chat", "preview-reasoning"] }),
   onChanged: () => notifySettingsChanged(),
-  version: "preview",
+  version: __STE_MEMORY_VERSION__,
 };
 const cleaningServices: CleaningServices = {
   readSelection: () => cleaningSelections.get(contexts[current].chatKey),

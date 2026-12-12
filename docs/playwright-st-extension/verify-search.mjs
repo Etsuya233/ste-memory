@@ -47,6 +47,9 @@ try {
   await openSearch();
   await page.getByText("先配置向量连接", { exact: true }).waitFor();
   check("missing connection provides setup action", await button("配置向量连接").isVisible());
+  await action("retrieval-query").fill("未提交的搜索");
+  await page.getByRole("button", { name: /搜索选项/ }).click();
+  await action("retrieval-top-k").fill("19");
   await button("配置向量连接").click();
   await page.getByRole("heading", { name: "Embedding 连接", exact: true }).waitFor();
   check(
@@ -54,7 +57,24 @@ try {
     await page.getByRole("heading", { name: "Embedding 连接", exact: true }).isVisible(),
   );
   await action("page-back").click();
-  await action("open-settings-search").click();
+  check(
+    "returning from connection settings resumes the search draft",
+    (await action("retrieval-query").inputValue()) === "未提交的搜索",
+  );
+  await page.getByRole("button", { name: /搜索选项/ }).click();
+  check(
+    "unsent options survive the detour",
+    (await action("retrieval-top-k").inputValue()) === "19",
+  );
+  await button("配置向量连接").click();
+  const previewChat = page.getByRole("combobox", { name: "预览对话", exact: true });
+  await previewChat.selectOption("b");
+  await previewChat.selectOption("a");
+  await action("page-back").click();
+  check(
+    "switching chats during setup invalidates the original draft even on return",
+    (await action("retrieval-query").inputValue()) === "",
+  );
   await page.getByLabel("管理索引", { exact: true }).click();
   check(
     "search index action opens the shared tables page",
@@ -85,10 +105,10 @@ try {
     await hit.getByText(/索引更新/).isVisible(),
   );
   await action("retrieval-open-record").click();
-  await page.getByRole("region", { name: "记录详情", exact: true }).waitFor();
+  await page.getByRole("form", { name: "记录详情", exact: true }).waitFor();
   check(
     "result opens shared record detail and evidence",
-    await page.getByRole("region", { name: "记录详情", exact: true }).isVisible(),
+    await page.getByRole("form", { name: "记录详情", exact: true }).isVisible(),
   );
   await openSearch();
   check(

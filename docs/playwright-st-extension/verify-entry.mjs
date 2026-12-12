@@ -42,6 +42,7 @@ try {
   await page.locator('[data-action="open-frontend"]').first().waitFor();
   await page.locator('[data-action="open-frontend"]').first().click();
   await panel.locator('[data-action="nav-settings"]').click();
+  await panel.locator('[data-action="open-settings-basic"]').click();
   const placement = panel.getByLabel("入口位置", { exact: true });
   await placement.selectOption("top");
   await close();

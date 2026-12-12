@@ -1,7 +1,24 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { ChatSnapshotSaveStatus } from "../../../features/chat-mirror/chat-snapshot-persistence.ts";
 import { SnapshotSyncControl } from "./snapshot-sync-control.tsx";
-import { ChevronRight, Settings } from "lucide-react";
+import {
+  Archive,
+  Braces,
+  ChevronRight,
+  Database,
+  Eraser,
+  ListOrdered,
+  MessagesSquare,
+  Network,
+  Plug,
+  ScanSearch,
+  ScrollText,
+  Settings,
+  SlidersHorizontal,
+  Table2,
+  Timer,
+  type LucideIcon,
+} from "lucide-react";
 import { AutoFillSettingsPage } from "./auto-fill-settings-page.tsx";
 import { ConnectionsPage } from "./connections-page.tsx";
 import { EmbeddingSettingsPage } from "./embedding-settings-page.tsx";
@@ -19,42 +36,30 @@ import { MaintenancePage, type MaintenanceServices } from "../maintenance/mainte
 import { MemoryHistoryPage } from "../maintenance/memory-history-page.tsx";
 import { MemoryHistorySettingsPage } from "./memory-history-settings-page.tsx";
 import type { QueryServices } from "../query/query-page.tsx";
-import { SearchPage, type SearchServices, type SearchPageProps } from "../search/search-page.tsx";
+import {
+  SearchPage,
+  type SearchDraft,
+  type SearchServices,
+  type SearchPageProps,
+} from "../search/search-page.tsx";
 import { SqlPage, type SqlServices } from "../sql/sql-page.tsx";
 import type { LogRepository } from "../../../features/logging/log.ts";
-import {
-  isEntryPlacement,
-  type PluginSettings,
-} from "../../../features/settings/plugin-settings.ts";
-import { Button } from "../../primitives/button.tsx";
-import { Input } from "../../primitives/input.tsx";
-import { NativeSelect, NativeSelectOption } from "../../primitives/native-select.tsx";
-import { Field, FieldLabel, FieldDescription } from "../../primitives/field.tsx";
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemGroup,
-  ItemTitle,
-} from "../../primitives/item.tsx";
+import type { PluginSettings } from "../../../features/settings/plugin-settings.ts";
+import { BasicSettingsPage } from "./basic-settings-page.tsx";
+import { Item, ItemGroup, ItemMedia, ItemTitle } from "../../primitives/item.tsx";
 import { PageHeader, PageContent, type PageControls } from "../../components/page-layout.tsx";
 import { PageSection } from "../../components/page-section.tsx";
 import { SwitchField } from "../../components/form-fields.tsx";
 import { StatusNotice } from "../../components/page-state.tsx";
 import { usePageLeave, type RegisterLeaveGuard } from "../../components/confirmation.tsx";
 import { usePageScroll } from "../../components/use-page-scroll.ts";
-import {
-  saveFillTimeout,
-  setPluginEnabled,
-  type SettingsSaveResult,
-  type SettingsServices,
-} from "./settings-actions.ts";
+import { setPluginEnabled, type SettingsServices } from "./settings-actions.ts";
 
 export type { SettingsServices } from "./settings-actions.ts";
 
 export type SettingsSection =
   | "overview"
+  | "basic"
   | "connections"
   | "embedding"
   | "rerank"
@@ -98,28 +103,29 @@ const settingGroups = [
   {
     label: "连接与填写",
     items: [
-      ["connections", "Agent 连接与模型"],
-      ["embedding", "Embedding 连接"],
-      ["rerank", "重排设置"],
-      ["auto-fill", "自动填表"],
+      ["connections", "Agent 连接", Plug],
+      ["embedding", "Embedding 连接", Network],
+      ["rerank", "重排设置", ListOrdered],
+      ["auto-fill", "自动填表", Timer],
     ],
   },
   {
     label: "预设与规则",
     items: [
-      ["agent-presets", "Agent 提示词预设"],
-      ["table-presets", "表格预设"],
-      ["cleaning", "清洗规则"],
-      ["macros", "记忆宏"],
+      ["agent-presets", "Agent 提示词预设", MessagesSquare],
+      ["table-presets", "表格预设", Table2],
+      ["cleaning", "清洗规则", Eraser],
+      ["macros", "记忆宏", Braces],
     ],
   },
   {
     label: "工具与维护",
+    wide: true,
     items: [
-      ["logs", "运行日志"],
-      ["search", "向量搜索"],
-      ["maintenance", "备份与空间维护"],
-      ["sql", "SQL 控制台"],
+      ["logs", "运行日志", ScrollText],
+      ["search", "向量搜索", ScanSearch],
+      ["maintenance", "备份与空间维护", Archive],
+      ["sql", "SQL 控制台", Database],
     ],
   },
 ] as const;
@@ -140,7 +146,7 @@ function buildEntrySummaries(
   return {
     connections: settings.agentConnections.length
       ? `${settings.agentConnections.length} 个连接 · ${fillConnection?.name ?? "填表跟随 ST"}`
-      : "跟随 ST 当前连接",
+      : "跟随 ST",
     embedding: settings.embeddingConnection
       ? `已配置 · ${settings.embeddingConnection.model}`
       : "未配置",
@@ -153,18 +159,12 @@ function buildEntrySummaries(
         : settings.autoFill.mode === "remind"
           ? "仅提醒"
           : "已关闭",
-    "agent-presets": settings.agentPresets.presets.length
-      ? `${settings.agentPresets.presets.length} 个自定义 · ${activePreset?.name ?? "系统默认"}`
-      : "系统默认",
-    "table-presets": settings.tablePresets.userPresets.length
-      ? `${settings.tablePresets.userPresets.length} 个自定义 · ${defaultTablePreset?.name ?? "系统默认"}`
-      : (defaultTablePreset?.name ?? "系统默认"),
-    cleaning: `${settings.cleaningRules.length} 条全局规则`,
+    "agent-presets": activePreset?.name ?? "系统默认",
+    "table-presets": `新空间默认 · ${defaultTablePreset?.name ?? "系统默认"}`,
+    cleaning: `${settings.cleaningRules.length} 条规则`,
     macros: `${settings.macros.length} 个全局宏`,
-    logs: "运行记录与错误",
-    search: context ? "查询当前记忆空间的向量索引" : "打开对话后可用",
-    maintenance: "备份 · 恢复 · 清理",
-    sql: context ? "当前记忆空间" : "打开对话后可用",
+    search: context ? "当前对话" : "打开对话后可用",
+    sql: context ? undefined : "打开对话后可用",
   };
 }
 
@@ -194,7 +194,7 @@ export function SettingsPage(
               }
             : (props.onLogBack ?? detailProps.onBack)
         }
-        title={props.logTitle}
+        title={props.logTitle ?? "运行日志"}
         backLabel={props.logBackLabel}
         context={props.logContext}
         initialKey={importLogKey || props.initialLogKey}
@@ -233,20 +233,11 @@ export function SettingsPage(
   if (section === "history-settings") {
     return <MemoryHistorySettingsPage {...props} onBack={() => setSection("history")} />;
   }
+  if (section === "basic") {
+    return <BasicSettingsPage {...detailProps} />;
+  }
   if (section === "search") {
-    return (
-      <SearchPage
-        {...props.search}
-        context={props.context}
-        controls={props.controls}
-        onBack={detailProps.onBack}
-        active={props.active}
-        connection={props.services.settings.read().embeddingConnection}
-        onRecord={props.onSearchRecord}
-        onIndex={props.onSearchIndex}
-        onSettings={() => setSection("embedding")}
-      />
-    );
+    return <SearchSettingsFlow {...detailProps} />;
   }
   if (section === "sql") {
     return (
@@ -293,6 +284,32 @@ export function SettingsPage(
   return <SettingsOverview {...props} onOpen={setSection} />;
 }
 
+/** Opening Embedding from search should resume the same chat's unsent query. */
+function SearchSettingsFlow(props: SettingsPageProps & { onBack: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<SearchDraft>();
+  if (editing) {
+    return <EmbeddingSettingsPage {...props} onBack={() => setEditing(false)} />;
+  }
+  return (
+    <SearchPage
+      {...props.search}
+      context={props.context}
+      controls={props.controls}
+      onBack={props.onBack}
+      active={props.active}
+      connection={props.services.settings.read().embeddingConnection}
+      onRecord={props.onSearchRecord}
+      onIndex={props.onSearchIndex}
+      draft={draft}
+      onSettings={(value) => {
+        setDraft(value);
+        setEditing(true);
+      }}
+    />
+  );
+}
+
 function SettingsOverview({
   services,
   controls,
@@ -304,195 +321,139 @@ function SettingsOverview({
 }: SettingsPageProps & { onOpen: (section: SettingsSection) => void }) {
   const scroll = usePageScroll(services, "settings-overview", true);
   const [settings, setSettings] = useState(() => services.settings.read());
-  const [timeout, setTimeoutValue] = useState(() => String(settings.fillAgentTimeoutSeconds));
-  const [savedTimeout, setSavedTimeout] = useState(timeout);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
-  const dirty = timeout !== savedTimeout;
-  const { requestLeave, confirmation } = usePageLeave({
-    dirty,
+  const [error, setError] = useState<string | null>(null);
+  const { requestLeave } = usePageLeave({
+    dirty: false,
     busy,
     scope: "global-settings",
     register: registerLeaveGuard,
-    discard: () => setTimeoutValue(savedTimeout),
+    discard: () => {},
   });
-  useEffect(() => {
-    if (!dirty && !busy) {
-      return;
-    }
-    const onUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", onUnload);
-    return () => window.removeEventListener("beforeunload", onUnload);
-  }, [dirty, busy]);
 
-  async function save(operation: () => Promise<SettingsSaveResult>, timeoutChange = false) {
+  async function toggle(value: boolean) {
     setBusy(true);
-    setNotice(null);
+    setError(null);
     try {
-      const result = await operation();
+      const result = await setPluginEnabled(services, value);
       setSettings(result.settings);
-      if (timeoutChange && result.saved) {
-        const value = String(result.settings.fillAgentTimeoutSeconds);
-        setTimeoutValue(value);
-        setSavedTimeout(value);
+      if (result.error) {
+        setError(
+          `${result.saved ? "设置已保存，后续同步或界面刷新失败" : "设置未保存"}：${result.error}`,
+        );
       }
-      setNotice({
-        text: result.error
-          ? `${result.saved ? "设置已保存，后续同步或界面刷新失败" : "设置未保存"}：${result.error}`
-          : "设置已保存。",
-        error: Boolean(result.error),
-      });
     } catch (cause) {
-      setNotice({ text: cause instanceof Error ? cause.message : String(cause), error: true });
+      setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setBusy(false);
     }
   }
 
   const summaries = buildEntrySummaries(settings, context);
+  const placement = { top: "顶栏", wand: "魔法棒", both: "顶栏和魔法棒" }[settings.entryPlacement];
+  function entry(id: SettingsSection, label: string, Icon: LucideIcon, value = summaries[id]) {
+    return (
+      <Item
+        render={<button type="button" />}
+        aria-label={label}
+        title={value ? `${label} · ${value}` : label}
+        data-action={`open-settings-${id}`}
+        className="ste:min-h-11 ste:flex-nowrap ste:gap-2 ste:@min-[316px]:gap-3 ste:rounded-none ste:border-0 ste:px-4 ste:py-2 ste:text-left ste:hover:bg-muted/60 ste:active:bg-muted/60 ste:focus-visible:ring-inset"
+        onClick={() => requestLeave(() => onOpen(id))}
+      >
+        <ItemMedia variant="icon">
+          <Icon aria-hidden="true" />
+        </ItemMedia>
+        <ItemTitle className="ste:flex-1 ste:line-clamp-none">{label}</ItemTitle>
+        {value && (
+          <span className="ste:max-w-[38%] ste:@min-[316px]:max-w-[45%] ste:line-clamp-2 ste:text-right ste:text-xs ste:wrap-anywhere ste:text-muted-foreground">
+            {value}
+          </span>
+        )}
+        <ChevronRight
+          className="ste:size-4 ste:shrink-0 ste:text-muted-foreground"
+          aria-hidden="true"
+        />
+      </Item>
+    );
+  }
 
   return (
     <div className="ste:flex ste:h-full ste:min-h-0 ste:flex-col">
       <PageHeader
         title="设置"
-        subtitle={`全局设置 · v${services.version}`}
+        subtitle={`v${services.version}`}
         icon={Settings}
         {...controls}
         busy={busy}
       />
-      <PageContent ref={scroll.ref} onScroll={scroll.onScroll} className="ste:space-y-4">
-        <SnapshotSyncControl
-          key={JSON.stringify([context?.chatKey, context?.spaceId])}
-          status={persistence}
-          available={context !== null}
-          onSync={onForceSync}
-        />
-        {notice ? (
-          <StatusNotice variant={notice.error ? "destructive" : "default"}>
-            {notice.text}
-          </StatusNotice>
-        ) : null}
-        <PageSection
-          title="基础设置"
-          meta={<span className="ste:text-xs ste:text-muted-foreground">全局生效</span>}
-        >
-          <div className="ste:flex ste:flex-col ste:gap-5">
-            <Field>
-              <FieldLabel htmlFor="settings-entry-placement">入口位置</FieldLabel>
-              <NativeSelect
-                id="settings-entry-placement"
-                value={settings.entryPlacement}
+      <PageContent ref={scroll.ref} onScroll={scroll.onScroll} className="ste:@container">
+        <div className="ste:space-y-3 ste:@min-[316px]:space-y-4">
+          <div className="ste:divide-y ste:divide-border ste:overflow-hidden ste:rounded-xl ste:border ste:border-border ste:@min-[670px]:grid ste:@min-[670px]:grid-cols-[0.9fr_1.2fr_1fr] ste:@min-[670px]:items-center ste:@min-[670px]:divide-x ste:@min-[670px]:divide-y-0 ste:@min-[670px]:py-1.5">
+            <div className="ste:flex ste:min-h-11 ste:items-center ste:px-4 ste:py-2.5">
+              <SwitchField
+                label="启用记忆插件"
+                checked={settings.enabled}
                 disabled={busy}
-                aria-describedby="settings-entry-placement-description"
-                onChange={(event) => {
-                  const placement = event.target.value;
-                  if (!isEntryPlacement(placement)) {
-                    throw new Error("无效的入口位置");
-                  }
-                  void save(async () => {
-                    services.settings.setEntryPlacement(placement);
-                    await services.onChanged();
-                    return { settings: services.settings.read(), saved: true };
-                  });
-                }}
-              >
-                <NativeSelectOption value="top">顶栏</NativeSelectOption>
-                <NativeSelectOption value="wand">魔法棒</NativeSelectOption>
-                <NativeSelectOption value="both">顶栏和魔法棒</NativeSelectOption>
-              </NativeSelect>
-              <FieldDescription id="settings-entry-placement-description">
-                选择记忆工作台的入口，修改后立即保存并生效。
-              </FieldDescription>
-            </Field>
-            <SwitchField
-              label="启用记忆插件"
-              description="关闭后暂停记忆业务和宏；已提交的内容继续保存到对话文件。"
-              checked={settings.enabled}
-              disabled={busy}
-              onCheckedChange={(value) => void save(() => setPluginEnabled(services, value))}
-            />
-            <form
-              className="ste:space-y-3"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!busy && dirty) {
-                  void save(() => saveFillTimeout(services, timeout), true);
+                description={
+                  settings.enabled ? undefined : "记忆和宏已暂停，已提交的内容仍会保存。"
                 }
-              }}
-            >
-              <Field>
-                <FieldLabel htmlFor="settings-fill-timeout">每批填写 Agent 超时（秒）</FieldLabel>
-                <Input
-                  id="settings-fill-timeout"
-                  type="number"
-                  min={30}
-                  max={1800}
-                  step={1}
-                  required
-                  value={timeout}
-                  disabled={busy}
-                  onChange={(event) => setTimeoutValue(event.target.value)}
-                  aria-describedby="settings-fill-timeout-description"
-                />
-                <FieldDescription id="settings-fill-timeout-description">
-                  30–1800 秒的整数，包含当前批次中的重试等待。
-                </FieldDescription>
-              </Field>
-              <div className="ste:flex ste:items-center ste:justify-between ste:gap-3">
-                <span className="ste:text-xs ste:text-muted-foreground">
-                  {dirty ? "超时有未保存修改" : "超时已保存"}
-                </span>
-                <Button type="submit" size="sm" disabled={busy || !dirty}>
-                  {busy ? "正在保存…" : "保存超时"}
-                </Button>
-              </div>
-            </form>
+                onCheckedChange={(value) => void toggle(value)}
+              />
+            </div>
+            <div>
+              {entry(
+                "basic",
+                "基础设置",
+                SlidersHorizontal,
+                `${placement} · ${settings.fillAgentTimeoutSeconds} 秒`,
+              )}
+            </div>
+            <SnapshotSyncControl
+              key={JSON.stringify([context?.chatKey, context?.spaceId])}
+              status={persistence}
+              available={context !== null}
+              onSync={onForceSync}
+            />
           </div>
-        </PageSection>
-        {settingGroups.map((group) => (
-          <PageSection
-            key={group.label}
-            title={group.label}
-            meta={
-              <span className="ste:text-xs ste:text-muted-foreground">{group.items.length} 项</span>
-            }
-            bodyClassName="ste:p-0"
-          >
-            <ItemGroup className="ste:gap-0 ste:divide-y ste:divide-border">
-              {group.items.map(([id, label]) => {
-                const description = summaries[id];
-                return (
-                  <div role="listitem" key={id}>
-                    <Item
-                      render={<button type="button" />}
-                      className="ste:rounded-none ste:border-0 ste:px-4 ste:py-2.5 ste:text-left ste:hover:bg-muted/60 ste:focus-visible:ring-inset"
-                      aria-label={label}
-                      data-action={`open-settings-${id}`}
-                      onClick={() => requestLeave(() => onOpen(id))}
+          {error && <StatusNotice variant="destructive">{error}</StatusNotice>}
+          <div className="ste:grid ste:grid-cols-1 ste:items-start ste:gap-4 ste:@min-[670px]:grid-cols-2">
+            {settingGroups.map((group) => {
+              const tools = "wide" in group && group.wide;
+              return (
+                <div
+                  key={group.label}
+                  className={tools ? "ste:@min-[670px]:col-span-2" : undefined}
+                >
+                  <PageSection title={group.label} bodyClassName="ste:p-0">
+                    <ItemGroup
+                      className={
+                        tools
+                          ? "ste:grid ste:grid-cols-1 ste:gap-0 ste:@min-[670px]:grid-cols-2"
+                          : "ste:gap-0"
+                      }
                     >
-                      <ItemContent>
-                        <ItemTitle>{label}</ItemTitle>
-                        {description ? (
-                          <ItemDescription className="ste:line-clamp-1">
-                            {description}
-                          </ItemDescription>
-                        ) : null}
-                      </ItemContent>
-                      <ItemActions>
-                        <ChevronRight className="ste:size-4 ste:text-muted-foreground" />
-                      </ItemActions>
-                    </Item>
-                  </div>
-                );
-              })}
-            </ItemGroup>
-          </PageSection>
-        ))}
+                      {group.items.map(([id, label, Icon]) => (
+                        <div
+                          role="listitem"
+                          key={id}
+                          className={
+                            tools
+                              ? "ste:border-border ste:not-first:border-t ste:@min-[670px]:even:border-l ste:@min-[670px]:nth-2:border-t-0"
+                              : "ste:border-border ste:not-first:border-t"
+                          }
+                        >
+                          {entry(id, label, Icon)}
+                        </div>
+                      ))}
+                    </ItemGroup>
+                  </PageSection>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </PageContent>
-      {confirmation}
     </div>
   );
 }
