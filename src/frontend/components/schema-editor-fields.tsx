@@ -1,3 +1,4 @@
+import { defaultIdFactory } from "../../common/id.ts";
 import { Plus } from "lucide-react";
 import type { MemoryField, VectorIndexConfiguration } from "../../features/memory/index.ts";
 import { effectiveVectorIndexGroups } from "../../features/memory/index.ts";
@@ -522,7 +523,7 @@ export function SchemaEditorFields({
                 ...draft,
                 [groupProperty]: [
                   ...(draft[groupProperty] ?? []),
-                  { id: crypto.randomUUID(), key: "", name: "", fieldIds: [] },
+                  { id: defaultIdFactory("memory"), key: "", name: "", fieldIds: [] },
                 ],
               },
             })

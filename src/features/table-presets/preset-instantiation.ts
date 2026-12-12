@@ -1,3 +1,4 @@
+import { defaultIdFactory } from "../../common/id.ts";
 import {
   copyMemoryMacros,
   validateMacroDependencies,
@@ -141,7 +142,7 @@ export function instantiateTablePreset(
   return {
     tables,
     fields,
-    macros: copyMemoryMacros(preset.macros ?? [], () => crypto.randomUUID()),
+    macros: copyMemoryMacros(preset.macros ?? [], () => defaultIdFactory("memory")),
   };
 }
 

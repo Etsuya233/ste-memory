@@ -1,3 +1,4 @@
+import { defaultIdFactory } from "../../common/id.ts";
 import type { AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
 import {
   ProposalState,
@@ -187,7 +188,7 @@ export class QueryChatStore {
 
   constructor(
     repository: AssistantSessionRepository,
-    createId: () => string = () => crypto.randomUUID(),
+    createId: () => string = () => defaultIdFactory("memory"),
   ) {
     this.#repository = repository;
     this.#createId = createId;

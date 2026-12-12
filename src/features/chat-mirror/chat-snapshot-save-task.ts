@@ -50,7 +50,7 @@ export class ChatSnapshotSaveTask {
   }
 
   submit(store: ChatSnapshotFileStore): Promise<void> {
-    return store.submit(this.content.target, this.file, this.content.binding);
+    return store.submit(this.content.target, this.file, this.content.binding, this.operation);
   }
 
   async verify(store: ChatSnapshotFileStore): Promise<void> {

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { MemoryStorage } from "./memory-storage.ts";
 import { readFileSync } from "node:fs";
 import type { MemorySpaceId } from "../../features/memory/index.ts";
 import type { ChatSpaceBinding } from "../../features/chat-binding/chat-space-manager.ts";
@@ -15,6 +16,17 @@ const BINDING: ChatSpaceBinding = {
   version: 1,
   spaceId: "space-1" as MemorySpaceId,
 };
+
+it("角色索引与聊天名相同时仍核对角色文件", async () => {
+  const characters = [{ avatar: "alice.png" }];
+  const context = fakeContext({ characterId: 0, characters });
+  const adapter = new StChatAdapter(() => context);
+  const files = adapter.snapshotFileStore(new MemoryStorage());
+  const target = adapter.captureFileTarget()!;
+  await expect(files.read(target)).resolves.toBeUndefined();
+  characters[0]!.avatar = "other.png";
+  await expect(files.read(target)).rejects.toThrow("聊天已切换");
+});
 
 describe("StChatAdapter.recentStoryMessages", () => {
   it("selects the latest eligible window, retaining normal narrator and excluding hidden narrator", () => {

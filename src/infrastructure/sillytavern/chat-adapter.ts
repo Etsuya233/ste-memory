@@ -26,6 +26,7 @@ import {
 } from "../../features/agent-presets/preset-model.ts";
 import type { ChatFileTarget, ChatSnapshotFileStore } from "../../features/chat-mirror/index.ts";
 import { chatIdentityKey } from "../../features/chat-binding/chat-space-manager.ts";
+import type { MemoryStorage } from "./memory-storage.ts";
 import { StChatSnapshotFileStore } from "./chat-snapshot-file-store.ts";
 import {
   formatCleaningRuleSelection,
@@ -389,10 +390,17 @@ export class StChatAdapter {
     return { kind: "character", identity, chatId: snapshot.chatId, avatarUrl };
   }
 
-  get snapshotFileStore(): ChatSnapshotFileStore {
+  snapshotFileStore(storage: MemoryStorage): ChatSnapshotFileStore {
     return new StChatSnapshotFileStore({
       assertActive: (target) => {
-        if (chatIdentityKey(this.getChatSnapshot()) !== target.identity) {
+        const current = this.captureFileTarget();
+        if (
+          current?.identity !== target.identity ||
+          current.kind !== target.kind ||
+          current.chatId !== target.chatId ||
+          (target.kind === "character" &&
+            (current.kind !== "character" || current.avatarUrl !== target.avatarUrl))
+        ) {
           throw new Error("聊天已切换，请返回原聊天后保存");
         }
       },
@@ -403,13 +411,7 @@ export class StChatAdapter {
         }
         return metadata;
       },
-      saveMetadata: () => {
-        const save = this.#getContext().saveMetadata;
-        if (!save) {
-          throw new Error("当前宿主未提供即时元数据保存接口");
-        }
-        return save();
-      },
+      publish: (data, options) => storage.publish(data, options),
       headers: () => {
         const headers = this.#getContext().getRequestHeaders;
         if (!headers) {
@@ -1077,7 +1079,7 @@ function readChatSpaceBinding(metadata: Record<string, unknown> | undefined): Ch
   return { kind: "unrecognized" };
 }
 
-function isChatSpaceBinding(value: unknown): value is ChatSpaceBinding {
+export function isChatSpaceBinding(value: unknown): value is ChatSpaceBinding {
   if (typeof value !== "object" || value === null) {
     return false;
   }

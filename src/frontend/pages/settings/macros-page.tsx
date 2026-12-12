@@ -1,3 +1,4 @@
+import { defaultIdFactory } from "../../../common/id.ts";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronRight, Copy, Plus, Trash2, Variable } from "lucide-react";
 import type { MemoryFieldService, MemoryTableService } from "../../../features/memory/index.ts";
@@ -191,7 +192,7 @@ export function MacrosPage(props: MacrosPageProps) {
   }
   function begin(macro?: MemoryMacro) {
     const initial: MemoryMacro = macro ?? {
-      id: crypto.randomUUID(),
+      id: defaultIdFactory("memory"),
       name: "",
       enabled: false,
       expression: {
@@ -259,6 +260,7 @@ export function MacrosPage(props: MacrosPageProps) {
       );
       if (result.saved) {
         const saved = readCollection(scope, captured).find((item) => item.id === desired.id)!;
+        const receipt = scope === "global" ? "宏已保存" : "对话宏已提交，聊天文件尚未核验";
         const savedDraft = macroEditorDraft(saved, schema[0]?.table.key ?? "");
         patchEditor(
           editKey,
@@ -269,10 +271,10 @@ export function MacrosPage(props: MacrosPageProps) {
             baseline: savedDraft,
             result: null,
             notice: result.error
-              ? `宏已保存，后续刷新失败：${result.error}`
+              ? `${receipt}，后续刷新失败：${result.error}`
               : saved.enabled !== desired.enabled
-                ? "宏已保存。新建语义宏默认停用，确认后可以再次启用。"
-                : "宏已保存。",
+                ? `${receipt}。新建语义宏默认停用，确认后可以再次启用。`
+                : `${receipt}。`,
             error: null,
           },
           operation,

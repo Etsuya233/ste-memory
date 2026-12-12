@@ -14,6 +14,7 @@ import type { VectorIndexService } from "../../features/vector-index/index.ts";
 import type { SqliteMemoryStore } from "./sqlite-memory-store.ts";
 
 interface SpaceLifecyclePorts {
+  readonly storageError?: () => string | undefined;
   readonly memory: SqliteMemoryStore;
   readonly persistence: ChatSnapshotPersistence;
   readonly tasks: Pick<FillTaskService, "cancelAll" | "interruptForChatChange">;
@@ -38,7 +39,7 @@ interface PendingSpaceOperation {
 export type SpaceWriteState =
   | { readonly kind: "editable" }
   | {
-      readonly kind: "synchronizing" | "replacing" | "candidate-unverified";
+      readonly kind: "synchronizing" | "replacing" | "candidate-unverified" | "storage-unavailable";
       readonly identity: string;
       readonly message: string;
     };
@@ -98,6 +99,7 @@ export class MemorySpaceLifecycle {
 
   async forceSync(id: string, assertActive: () => void): Promise<void> {
     assertActive();
+    this.assertStorage();
     const owner = this.owners.get(id);
     if (!owner) {
       throw new Error("当前空间没有聊天归属");
@@ -168,6 +170,10 @@ export class MemorySpaceLifecycle {
 
   getWriteState(id: string): SpaceWriteState {
     const owner = this.owners.get(id);
+    const message = this.ports.storageError?.();
+    if (owner && message) {
+      return { kind: "storage-unavailable", identity: owner.target.identity, message };
+    }
     if (owner && this.synchronizing.has(owner)) {
       return {
         kind: "synchronizing",
@@ -229,7 +235,15 @@ export class MemorySpaceLifecycle {
   }
 
   /** 门控按聊天建立，覆盖旧空间停止与新空间激活，交接给保存任务后释放。 */
+  private assertStorage(): void {
+    const message = this.ports.storageError?.();
+    if (message) {
+      throw new Error(message);
+    }
+  }
+
   assertCanReplace(target: ChatFileTarget): void {
+    this.assertStorage();
     if (
       this.pendingOperations.has(target.identity) ||
       this.ports.persistence.hasPendingReplacement(target.identity)

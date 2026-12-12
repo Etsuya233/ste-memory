@@ -1,3 +1,4 @@
+import { defaultIdFactory } from "../../../common/id.ts";
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "../../primitives/button.tsx";
@@ -56,11 +57,11 @@ export function ConnectionsPage(props: SettingsSubpageProps) {
       {...props}
       notice={notice}
       onEdit={(connection) =>
-        setEditing(createConnectionDraft(connection, () => crypto.randomUUID()))
+        setEditing(createConnectionDraft(connection, () => defaultIdFactory("memory")))
       }
       onCreate={() =>
         setEditing({
-          id: crypto.randomUUID(),
+          id: defaultIdFactory("memory"),
           name: "",
           baseUrl: "",
           apiKey: "",
@@ -275,7 +276,7 @@ function AgentConnectionEditor({
   function addHeader() {
     change({
       ...draft,
-      headerRows: [...draft.headerRows, { id: crypto.randomUUID(), name: "", value: "" }],
+      headerRows: [...draft.headerRows, { id: defaultIdFactory("memory"), name: "", value: "" }],
     });
   }
   function updateHeader(id: string, patch: { name?: string; value?: string }) {

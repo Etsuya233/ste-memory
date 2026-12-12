@@ -1,3 +1,4 @@
+import { defaultIdFactory } from "../../../common/id.ts";
 import { useEffect, useState } from "react";
 import { ChevronRight, Plus, Trash2 } from "lucide-react";
 import {
@@ -135,7 +136,7 @@ export function CleaningRulesPage({
                   setEditor({
                     original: null,
                     rule: {
-                      id: crypto.randomUUID(),
+                      id: defaultIdFactory("memory"),
                       name: "",
                       enabled: true,
                       keepTags: [],

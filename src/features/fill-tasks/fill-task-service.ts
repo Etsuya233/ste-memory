@@ -1,3 +1,4 @@
+import { defaultIdFactory } from "../../common/id.ts";
 /**
  * 自动、手动和初始化填表共用持久化队列；每批独占一个 SQLite 事务。
  * 每批成功后提交保存；失败或取消仅回滚当前批，楼层台账在保存后更新。
@@ -207,7 +208,7 @@ export class FillTaskService {
     this.#createPromptContext = options.createPromptContext;
     this.#logs = options.logs;
     this.#readCleaningRule = options.readCleaningRule ?? (() => undefined);
-    this.#createRunId = options.createRunId ?? (() => crypto.randomUUID());
+    this.#createRunId = options.createRunId ?? (() => defaultIdFactory("memory"));
     this.#createEvidenceId = options.createEvidenceId;
     this.#now = options.now ?? (() => new Date().toISOString());
     this.#logError = options.logError ?? (() => undefined);

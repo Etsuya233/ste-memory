@@ -1,3 +1,5 @@
+import { defaultIdFactory } from "./common/id.ts";
+import { MemoryStorage } from "./infrastructure/sillytavern/memory-storage.ts";
 import { MemoryHistoryService } from "./features/memory-history/history-service.ts";
 import { IndexedDbMemoryHistory } from "./infrastructure/indexeddb/memory-history.ts";
 import { SqliteFloorLedger } from "./infrastructure/memory-runtime/sqlite-floor-ledger.ts";
@@ -246,17 +248,7 @@ export interface StartSteMemoryOptions {
   readonly version?: string;
 }
 
-/**
- * 浏览器 id 工厂：优先 crypto.randomUUID；不可用（非安全上下文）时降级
- * 「前缀-时间戳-随机」，仍满足空间/表格/字段 id 唯一性。
- */
-export function defaultIdFactory(prefix: string): string {
-  const cryptoApi = globalThis.crypto;
-  if (cryptoApi?.randomUUID) {
-    return cryptoApi.randomUUID();
-  }
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-}
+export { defaultIdFactory } from "./common/id.ts";
 
 /**
  * 启动插件运行时（组合根，bootstrap 在 ST 环境可用时调用）：
@@ -278,8 +270,9 @@ export async function startSteMemory(
   const settings = options.settingsStore ?? new StSettingsStore(() => getContext() as StContext);
 
   const adapter = new StChatAdapter(() => getContext() as StContext);
+  const storage = options.snapshotFiles ? undefined : new MemoryStorage();
   const persistence = new ChatSnapshotPersistence(
-    options.snapshotFiles ?? adapter.snapshotFileStore,
+    options.snapshotFiles ?? adapter.snapshotFileStore(storage!),
     () => options.version ?? "",
     {
       read: async (spaceId) => {
@@ -679,6 +672,7 @@ export async function startSteMemory(
     unloadSnapshot: (id, target) => lifecycle.unload(id, target),
     prepareReplacement: (target, id) => lifecycle.prepareReplacement(target, id),
     assertCanReplace: (target) => lifecycle.assertCanReplace(target),
+    readOnly: () => Boolean(storage?.unavailable),
     reportError: (error) => {
       log.error("空间刷新通知失败", error);
       void logs
@@ -852,6 +846,7 @@ export async function startSteMemory(
   );
   await assistantStore.ready;
   const lifecycle: MemorySpaceLifecycle = new MemorySpaceLifecycle({
+    storageError: () => storage?.unavailable,
     memory: memoryStore,
     persistence,
     tasks,
@@ -1188,6 +1183,25 @@ export async function startSteMemory(
     },
   });
 
+  try {
+    storage?.connect(async (snapshot, assertCurrent) => {
+      if (!settings.read().enabled) {
+        throw new Error("请先启用记忆插件");
+      }
+      const normalized = await normalizeImportedSpace(snapshot);
+      assertCurrent();
+      await manager.importSpace(normalized, undefined, {
+        beforeActivate: async () => {
+          storage.assertAvailable();
+          assertCurrent();
+        },
+        // Storage 自行保管恢复前副本，没有需要 Memory 裁剪的历史版本。
+        confirmed: async () => {},
+      });
+    });
+  } catch (error) {
+    log.error("记忆存储注册失败，已切换到只读模式", error);
+  }
   if (settings.read().enabled) {
     try {
       await syncCurrentChat();

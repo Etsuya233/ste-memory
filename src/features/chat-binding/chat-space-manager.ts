@@ -42,6 +42,7 @@ export interface ChatSpaceManagerPorts {
     target: ChatFileTarget,
     oldId: MemorySpaceId | undefined,
   ) => Promise<() => void>;
+  readonly readOnly?: () => boolean;
   readonly assertCanReplace: (target: ChatFileTarget) => void;
   readonly reportError: (error: unknown) => void;
   readonly captureRetirement: (id: MemorySpaceId, target: ChatFileTarget) => () => Promise<void>;
@@ -218,7 +219,11 @@ export class ChatSpaceManager {
         source: unit,
       });
     }
-    if (loaded.replacement || binding.version === 1 || binding.chatIdentity !== target.identity) {
+    // 只读时仍可浏览和导出旧文件。升级和旧台账清理推迟到 Storage 可用后。
+    if (
+      !this.ports.readOnly?.() &&
+      (loaded.replacement || binding.version === 1 || binding.chatIdentity !== target.identity)
+    ) {
       return this.saveCandidate(
         selection,
         () => unit,

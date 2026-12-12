@@ -46,8 +46,13 @@ export type ChatFileTarget =
 export interface ChatSnapshotFileStore {
   /** 读取当前宿主已加载 metadata，普通加载不下载聊天。 */
   read(target: ChatFileTarget): Promise<unknown>;
-  /** 同步更新两键并即时进入原生保存，中间不能 await。 */
-  submit(target: ChatFileTarget, file: ChatMirrorFile, binding: ChatSpaceBinding): Promise<void>;
+  /** 同步发布两键。普通编辑等待本机备份尝试；关键操作等待宿主调用结束。 */
+  submit(
+    target: ChatFileTarget,
+    file: ChatMirrorFile,
+    binding: ChatSpaceBinding,
+    operation?: SnapshotSaveOperation,
+  ): Promise<void>;
   /** 本页返回待确认候选时恢复宿主 metadata，不发保存请求。 */
   restore(target: ChatFileTarget, file: ChatMirrorFile, binding: ChatSpaceBinding): void;
   /** 仅关键操作和强制同步读取固定文件；返回原始两个键。 */
@@ -407,8 +412,8 @@ export class ChatSnapshotPersistence {
     }
     const request: SaveRequest = { task, operationId: ++this.#operationSequence };
     entry.content = task.content;
-    // 普通提交在 SQLite 交接的同一同步步骤发布 metadata 并请求宿主保存。
-    // 宿主自行串行文件保存；本队列等待完成，供强制同步在旧调用结束后捕获核验。
+    // 普通提交在 SQLite 交接的同一同步步骤发布 metadata 并交给 Storage。
+    // 本队列只等待交接完成，强制同步由 Storage 立即请求宿主保存。
     if (task.operation === "update") {
       const completion = Promise.withResolvers<void>();
       entry.save = { kind: "saving", request, attempt: completion.promise };

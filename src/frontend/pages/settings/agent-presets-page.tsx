@@ -1,3 +1,4 @@
+import { defaultIdFactory } from "../../../common/id.ts";
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, Copy, Plus, Trash2, Download } from "lucide-react";
 import { Button } from "../../primitives/button.tsx";
@@ -161,8 +162,11 @@ function AgentPresetList({
       const parsed = parseAgentPresetExport(await file.text());
       const imported = {
         ...parsed,
-        id: crypto.randomUUID(),
-        messages: parsed.messages.map((message) => ({ ...message, id: crypto.randomUUID() })),
+        id: defaultIdFactory("memory"),
+        messages: parsed.messages.map((message) => ({
+          ...message,
+          id: defaultIdFactory("memory"),
+        })),
       };
       const result = await persistSettingsEdit(
         services,
@@ -236,11 +240,11 @@ function AgentPresetList({
                 onClick={() =>
                   onEdit(
                     {
-                      id: crypto.randomUUID(),
+                      id: defaultIdFactory("memory"),
                       name: "",
                       messages: [
                         {
-                          id: crypto.randomUUID(),
+                          id: defaultIdFactory("memory"),
                           name: "",
                           role: "system",
                           content: "",
@@ -355,9 +359,9 @@ function AgentPresetEditor({
   function copy() {
     const next = {
       ...draft,
-      id: crypto.randomUUID(),
+      id: defaultIdFactory("memory"),
       name: `${draft.name} (副本)`,
-      messages: draft.messages.map((message) => ({ ...message, id: crypto.randomUUID() })),
+      messages: draft.messages.map((message) => ({ ...message, id: defaultIdFactory("memory") })),
     };
     setNewPreset(true);
     setBaseline(next);
@@ -551,7 +555,7 @@ function AgentPresetEditor({
                     messages: [
                       ...draft.messages,
                       {
-                        id: crypto.randomUUID(),
+                        id: defaultIdFactory("memory"),
                         name: "",
                         role: "system",
                         content: "",

@@ -98,6 +98,107 @@ function interceptStGeneration() {
 }
 
 describe("startSteMemory（组合根：持久层 + 事件桥 + 首次同步）", () => {
+  it("缺少 Storage 时新聊天不创建空间或写入宿主", async () => {
+    const { context, chatMetadata } = fakeStContext();
+    const runtime = await startTestRuntime(() => context, {
+      createDb: createTestDatabase,
+      log: fakeLog(),
+      snapshotFiles: undefined,
+    });
+    expect(runtime.manager.getStatus()).toMatchObject({
+      kind: "load-error",
+      humanMsg: expect.stringContaining("ste-storage"),
+    });
+    expect(chatMetadata).toEqual({});
+  });
+
+  it.each([undefined, { version: 2 }])(
+    "Storage 不可用时能读取和导出旧版绑定，但不写入或升级 %j",
+    async (api) => {
+      const { context, chatMetadata } = fakeStContext();
+      const source = await startTestRuntime(() => context, {
+        createDb: createTestDatabase,
+        log: fakeLog(),
+      });
+      const snapshot = await source.backup.exportCurrentSpace();
+      chatMetadata.steMemory = { version: 1, spaceId: snapshot.space.id };
+      const original = structuredClone(chatMetadata);
+      vi.stubGlobal("STE_STORAGE_API", api);
+      try {
+        const runtime = await startTestRuntime(() => context, {
+          createDb: createTestDatabase,
+          log: fakeLog(),
+          snapshotFiles: undefined,
+        });
+        expect(await runtime.backup.exportCurrentSpace()).toEqual(snapshot);
+        expect(runtime.getMemoryWriteState()?.kind).toBe("storage-unavailable");
+        await expect(runtime.settingsService.setChatScopeMacros([])).rejects.toThrow("ste-storage");
+        await expect(runtime.forceSyncMemory()).rejects.toThrow("ste-storage");
+        await expect(runtime.manager.importSpace(snapshot)).rejects.toThrow("ste-storage");
+        expect(chatMetadata).toEqual(original);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it("普通提交只等 Storage 交接，手动恢复检查归属、克隆并回读，不依赖安全上下文", async () => {
+    const { context, chatMetadata } = fakeStContext({ getRequestHeaders: () => ({}) });
+    const read = vi.fn(async () => new Response(JSON.stringify([{ chat_metadata: chatMetadata }])));
+    const publish = vi.fn(async (data: Record<string, unknown>, _options?: unknown) => {
+      Object.assign(chatMetadata, structuredClone(data));
+    });
+    const register = vi.fn(
+      (_adapter: {
+        summarize(data: Record<string, unknown>): string;
+        restore(data: Record<string, unknown>, assertCurrent: () => void): Promise<void>;
+      }) => ({ publish, dispose: vi.fn() }),
+    );
+    vi.stubGlobal("fetch", read);
+    vi.stubGlobal("STE_STORAGE_API", { version: 1, register });
+    vi.stubGlobal("crypto", {});
+    try {
+      const runtime = await startTestRuntime(() => context, {
+        createDb: createTestDatabase,
+        log: fakeLog(),
+        snapshotFiles: undefined,
+      });
+      const adapter = register.mock.calls[0]![0];
+      expect(adapter).toMatchObject({ id: "ste-memory", keys: ["steMemory", "steMemoryMirror"] });
+      const saved = structuredClone(chatMetadata);
+      expect(adapter.summarize(saved)).toContain("条记录");
+      const original = await runtime.backup.exportCurrentSpace();
+      expect(read).toHaveBeenCalledOnce();
+      await runtime.settingsService.setChatScopeMacros([]);
+      expect(publish).toHaveBeenLastCalledWith(
+        expect.objectContaining({ steMemoryMirror: expect.any(Object) }),
+        undefined,
+      );
+      expect(read).toHaveBeenCalledOnce();
+      await expect(
+        adapter.restore({ ...saved, steMemory: { version: 1, spaceId: "wrong" } }, vi.fn()),
+      ).rejects.toThrow("绑定");
+      const stale = vi
+        .fn()
+        .mockReturnValueOnce(undefined)
+        .mockReturnValueOnce(undefined)
+        .mockImplementation(() => {
+          throw new Error("聊天已切换");
+        });
+      await expect(adapter.restore(saved, stale)).rejects.toThrow("聊天已切换");
+      expect((await runtime.backup.exportCurrentSpace()).space.id).toBe(original.space.id);
+      await adapter.restore(saved, vi.fn());
+      expect((await runtime.backup.exportCurrentSpace()).space.id).not.toBe(original.space.id);
+      expect(publish).toHaveBeenLastCalledWith(expect.any(Object), {
+        immediate: true,
+        verify: false,
+      });
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("公开聊天按当前对话清洗配置读取，并拒绝悬空规则和旧对话", async () => {
     const db = createTestDatabase();
     const { context } = fakeStContext({

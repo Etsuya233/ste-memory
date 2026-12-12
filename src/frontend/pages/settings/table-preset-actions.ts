@@ -1,3 +1,4 @@
+import { defaultIdFactory } from "../../../common/id.ts";
 import { copyMemoryMacros } from "../../../features/macros/macro-expression.ts";
 import {
   listTablePresets,
@@ -53,13 +54,13 @@ export async function copyPresetAsUserPreset(input: {
   source: ResolvedTablePreset;
 }): Promise<CopiedPresetResult> {
   const { services, presets, source } = input;
-  const id = crypto.randomUUID();
+  const id = defaultIdFactory("memory");
   const now = new Date().toISOString();
   const structure = await presets.validateTablePreset({
     ...source,
     id,
     builtIn: false,
-    macros: copyMemoryMacros(source.macros ?? [], () => crypto.randomUUID()),
+    macros: copyMemoryMacros(source.macros ?? [], () => defaultIdFactory("memory")),
   });
   const name = uniquePresetName(
     presetNames(services.settings.read().tablePresets),
@@ -97,7 +98,7 @@ export async function createBlankTablePreset(input: {
   presets: Pick<PresetSettingsServices, "validateTablePreset">;
 }): Promise<CopiedPresetResult> {
   const { services, presets } = input;
-  const id = crypto.randomUUID();
+  const id = defaultIdFactory("memory");
   const now = new Date().toISOString();
   const name = uniquePresetName(presetNames(services.settings.read().tablePresets), "新建预设");
   const validated = await presets.validateTablePreset({

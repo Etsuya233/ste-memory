@@ -1,3 +1,4 @@
+import { defaultIdFactory } from "../../common/id.ts";
 import {
   memoryMacroSchema,
   parseMemoryMacros,
@@ -238,7 +239,7 @@ export function importTablePreset(
     structure: {
       prompt: imported.prompt,
       tables: imported.tables,
-      macros: copyMemoryMacros(imported.macros ?? [], () => crypto.randomUUID()),
+      macros: copyMemoryMacros(imported.macros ?? [], () => defaultIdFactory("memory")),
     } satisfies TablePresetStructure,
   });
 }

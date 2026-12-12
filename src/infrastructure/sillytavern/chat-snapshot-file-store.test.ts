@@ -14,7 +14,7 @@ const target: ChatFileTarget = {
 function harness() {
   let active = target.identity;
   const metadata: Record<string, unknown> = {};
-  const save = vi.fn(async () => {});
+  const save = vi.fn(async (_options?: { immediate: boolean; verify: boolean }) => {});
   const request = vi.fn<typeof fetch>(
     async () => new Response(JSON.stringify([{ chat_metadata: metadata }])),
   );
@@ -26,7 +26,10 @@ function harness() {
         }
       },
       metadata: () => metadata,
-      saveMetadata: save,
+      publish: (data, options) => {
+        Object.assign(metadata, data);
+        return save(options);
+      },
       headers: () => ({ "Content-Type": "application/json", "X-CSRF-Token": "host" }),
     },
     request,
@@ -73,19 +76,35 @@ describe("ST 原生元数据保存", () => {
     expect((caught as Error).message.length).toBeLessThan(2300);
     expect(h.request.mock.calls[0]![1]?.signal).toBeInstanceOf(AbortSignal);
   });
-  it("加载使用已载metadata，保存只调用原生接口且保留其他键", async () => {
+  it("加载使用已载metadata，普通保存只交给 Storage 且保留其他键", async () => {
     const h = harness();
     h.metadata.other = "宿主数据";
     h.store.restore(target, h.file, h.binding);
     expect(await h.store.read(target)).toEqual(h.file);
     await h.store.submit(target, h.file, h.binding);
-    expect(h.save).toHaveBeenCalledOnce();
+    expect(h.save).toHaveBeenCalledExactlyOnceWith(undefined);
+    await h.store.submit(target, h.file, h.binding, "replacement");
+    await h.store.submit(target, h.file, h.binding, "force-sync");
+    expect(h.save).toHaveBeenCalledTimes(3);
+    expect(h.save).toHaveBeenNthCalledWith(2, { immediate: true, verify: false });
+    expect(h.save).toHaveBeenNthCalledWith(3, { immediate: true, verify: false });
     expect(h.request).not.toHaveBeenCalled();
     expect(h.metadata).toEqual({
       other: "宿主数据",
       steMemory: h.binding,
       steMemoryMirror: h.file,
     });
+  });
+
+  it("宿主修改发布对象不会污染核验和重试快照", async () => {
+    const h = harness();
+    const expected = structuredClone({ steMemory: h.binding, steMemoryMirror: h.file });
+    await h.store.submit(target, h.file, h.binding, "replacement");
+    Object.assign(h.metadata.steMemory as object, { spaceId: "other" });
+    Object.assign((h.metadata.steMemoryMirror as typeof h.file).data.space, { name: "other" });
+    expect(h.metadata).not.toEqual(expected);
+    await h.store.submit(target, h.file, h.binding, "replacement");
+    expect(h.metadata).toEqual(expected);
   });
 
   it("固定目标核验只发get接口并复用宿主请求头，不获取第二份CSRF", async () => {

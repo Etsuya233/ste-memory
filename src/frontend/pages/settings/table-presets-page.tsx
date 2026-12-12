@@ -1,3 +1,4 @@
+import { defaultIdFactory } from "../../../common/id.ts";
 import { useEffect, useRef, useState } from "react";
 import {
   ChevronRight,
@@ -199,7 +200,7 @@ function TablePresetList({
         id: "import-validation",
         builtIn: false,
       });
-      const id = crypto.randomUUID();
+      const id = defaultIdFactory("memory");
       await change(
         (latest) =>
           importTablePreset(
@@ -499,7 +500,7 @@ function CaptureTablePreset({
     setError(null);
     try {
       const structure = await presets.readCurrentStructure(context);
-      const id = crypto.randomUUID();
+      const id = defaultIdFactory("memory");
       const validated = await presets.validateTablePreset({
         ...structure,
         id,

@@ -1,6 +1,7 @@
 import type {
   ChatFileTarget,
   ChatSnapshotFileStore,
+  SnapshotSaveOperation,
 } from "../../features/chat-mirror/chat-snapshot-persistence.ts";
 import type { ChatMirrorFile } from "../../features/chat-mirror/chat-mirror-file.ts";
 import type { ChatSpaceBinding } from "../../features/chat-binding/chat-space-context.ts";
@@ -8,7 +9,10 @@ import type { ChatSpaceBinding } from "../../features/chat-binding/chat-space-co
 interface HostSnapshotAccess {
   assertActive(target: ChatFileTarget): void;
   metadata(): Record<string, unknown>;
-  saveMetadata(): Promise<void>;
+  publish(
+    data: Record<string, unknown>,
+    options?: { immediate: boolean; verify: boolean },
+  ): Promise<void>;
   headers(): Record<string, string>;
 }
 
@@ -33,10 +37,19 @@ export class StChatSnapshotFileStore implements ChatSnapshotFileStore {
     metadata.steMemoryMirror = structuredClone(file);
   }
 
-  submit(target: ChatFileTarget, file: ChatMirrorFile, binding: ChatSpaceBinding): Promise<void> {
-    this.restore(target, file, binding);
-    // ST 内部会吞掉保存错误，Promise 完成只表示宿主调用结束。
-    return this.host.saveMetadata();
+  submit(
+    target: ChatFileTarget,
+    file: ChatMirrorFile,
+    binding: ChatSpaceBinding,
+    operation: SnapshotSaveOperation = "update",
+  ): Promise<void> {
+    this.host.assertActive(target);
+    // 关键操作仍由 Memory 以固定聊天目标核验，核验前不能清理旧空间。
+    return this.host.publish(
+      // 宿主可直接修改 metadata，核验与重试必须保留原始提交。
+      structuredClone({ steMemory: binding, steMemoryMirror: file }),
+      operation === "update" ? undefined : { immediate: true, verify: false },
+    );
   }
 
   async verify(target: ChatFileTarget): Promise<Record<string, unknown>> {

@@ -292,7 +292,7 @@ export function PresetUpdatePage(
               <p>
                 {result.issues.length
                   ? "所选变更已提交，以下同步步骤尚未完成："
-                  : "所选变更已提交，保存和索引核对已完成。"}
+                  : "所选变更已提交，索引已核对。聊天文件尚未核验。"}
               </p>
               {result.issues.map((issue) => (
                 <p key={issue}>{issue}</p>

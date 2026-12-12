@@ -1,3 +1,4 @@
+import { defaultIdFactory } from "../../common/id.ts";
 import {
   effectiveVectorIndexGroups,
   createReadTimeDisplayTextResolver,
@@ -76,7 +77,7 @@ export class VectorIndexService {
     repository: VectorIndexRepository,
     currentSpaceId: () => MemorySpaceId | null,
     readEnabled: () => boolean = () => true,
-    createTaskId: () => string = () => crypto.randomUUID(),
+    createTaskId: () => string = () => defaultIdFactory("memory"),
     readPaused: () => boolean = () => false,
   ) {
     this.tables = tables;

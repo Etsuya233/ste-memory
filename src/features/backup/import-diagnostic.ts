@@ -1,3 +1,4 @@
+import { defaultIdFactory } from "../../common/id.ts";
 import type { LogRepository } from "../logging/log.ts";
 import { errorDetails } from "../logging/error-details.ts";
 
@@ -28,7 +29,7 @@ export type ImportPhase = keyof typeof importPhaseNames;
 
 /** 一次预览和执行共用操作编号，阶段只用于诊断，不参与空间状态判断。 */
 export class ImportDiagnostic {
-  readonly id = `import-${crypto.randomUUID()}`;
+  readonly id = `import-${defaultIdFactory("memory")}`;
   private phase: ImportPhase = "read-backup";
   private readonly started = performance.now();
   private phaseStarted = this.started;
