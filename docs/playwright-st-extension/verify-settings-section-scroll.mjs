@@ -70,8 +70,10 @@ try {
   const connections = page.locator('[data-action="edit-connection"]');
   for (let index = 1; index <= 8; index++) {
     await action("create-connection").click();
-    await field("连接名称").fill("滚动验收连接 " + index);
-    await field("API Base URL").fill("https://gateway.example.test/openai/workspaces/team/api/v1");
+    await field("名称").fill("滚动验收连接 " + index);
+    await field("API 地址（Base URL）").fill(
+      "https://gateway.example.test/openai/workspaces/team/api/v1",
+    );
     await field("模型名称").fill("preview-chat");
     await action("save-changes").click();
     await connections.nth(index - 1).waitFor({ state: "attached" });

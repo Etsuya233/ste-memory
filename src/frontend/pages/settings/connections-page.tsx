@@ -90,6 +90,7 @@ function ConnectionList({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState(savedNotice);
+  const [selectionSaved, setSelectionSaved] = useState(false);
   const scroll = usePageScroll(services, "global-connections-list", true);
   const { requestLeave, confirmation } = usePageLeave({
     dirty: false,
@@ -102,6 +103,7 @@ function ConnectionList({
     setBusy(true);
     setError(null);
     setNotice(null);
+    setSelectionSaved(false);
     try {
       if (
         id &&
@@ -121,7 +123,7 @@ function ConnectionList({
       if (result.error) {
         setError(`${result.saved ? "选择已保存，后续刷新失败" : "选择未保存"}：${result.error}`);
       } else {
-        setNotice("连接选择已保存。");
+        setSelectionSaved(true);
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -147,31 +149,42 @@ function ConnectionList({
         ) : notice ? (
           <StatusNotice>{notice}</StatusNotice>
         ) : null}
-        <PageSection title="默认 Agent 连接">
-          <FieldGroup className="ste:gap-5">
+        <PageSection
+          title="默认连接"
+          meta={
+            <span className="ste:text-xs ste:text-muted-foreground" role="status">
+              {busy
+                ? "保存中…"
+                : selectionSaved
+                  ? "已保存，仅影响新任务"
+                  : "自动保存，仅影响新任务"}
+            </span>
+          }
+          bodyClassName="ste:py-1.5"
+        >
+          <FieldGroup className="ste:gap-0">
             {(
               [
-                ["fillTask", "表格填写 Agent"],
-                ["queryChat", "Agent"],
+                ["fillTask", "表格填写"],
+                ["queryChat", "Agent 对话"],
               ] as const
             ).map(([target, label]) => (
-              <Field key={target}>
+              <Field key={target} orientation="horizontal" className="ste:min-h-12 ste:gap-2">
                 <FieldLabel htmlFor={`connection-${target}`}>{label}</FieldLabel>
                 <NativeSelect
                   id={`connection-${target}`}
-                  className="ste:w-full"
+                  className="ste:min-w-0 ste:w-[65%] ste:max-w-72"
                   disabled={busy}
                   value={agentConnectionSelection(settings, target) ?? ""}
                   onChange={(event) => void select(target, event.target.value)}
                 >
-                  <NativeSelectOption value="">跟随 SillyTavern 当前连接</NativeSelectOption>
+                  <NativeSelectOption value="">跟随 SillyTavern</NativeSelectOption>
                   {settings.agentConnections.map((connection) => (
                     <NativeSelectOption key={connection.id} value={connection.id}>
                       {connection.name}
                     </NativeSelectOption>
                   ))}
                 </NativeSelect>
-                <FieldDescription>选择后立即保存；运行中的任务沿用启动时的连接。</FieldDescription>
               </Field>
             ))}
           </FieldGroup>
@@ -180,9 +193,6 @@ function ConnectionList({
           title="独立连接"
           action={
             <div className="ste:flex ste:flex-wrap ste:items-center ste:gap-2">
-              <span className="ste:text-xs ste:text-muted-foreground">
-                {settings.agentConnections.length} 个
-              </span>
               <Button
                 size="sm"
                 variant="outline"
@@ -207,13 +217,21 @@ function ConnectionList({
                     onClick={() => onEdit(connection)}
                     data-action="edit-connection"
                   >
-                    <ItemContent>
-                      <ItemTitle>{connection.name}</ItemTitle>
-                      <ItemDescription className="ste:break-all">
-                        {connection.baseUrl} · {connection.model}
+                    <ItemContent className="ste:min-w-0">
+                      <ItemTitle className="ste:text-sm ste:break-all">{connection.name}</ItemTitle>
+                      <ItemDescription className="ste:break-all ste:text-xs">
+                        {connection.model}
                       </ItemDescription>
                     </ItemContent>
                     <ItemActions>
+                      <span className="ste:whitespace-nowrap ste:text-xs ste:text-muted-foreground">
+                        {[
+                          settings.fillTaskConnectionId === connection.id && "填表",
+                          settings.queryChatConnectionId === connection.id && "对话",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
                       <ChevronRight className="ste:size-4 ste:text-muted-foreground" />
                     </ItemActions>
                   </Item>
@@ -221,10 +239,7 @@ function ConnectionList({
               ))}
             </ItemGroup>
           ) : (
-            <PageEmpty
-              title="暂无独立连接"
-              description="可以新建 OpenAI 兼容连接，也可以继续跟随 SillyTavern。"
-            />
+            <PageEmpty title="暂无独立连接" />
           )}
         </PageSection>
       </PageContent>
@@ -288,6 +303,7 @@ function AgentConnectionEditor({
   async function runTest() {
     const token = ++testGeneration.current;
     setTesting(true);
+    setModels([]);
     setTestResult(null);
     try {
       const connection = connectionFromDraft(draft);
@@ -300,7 +316,7 @@ function AgentConnectionEditor({
       }
       if (result.ok) {
         setModels(result.models);
-        setTestResult({ error: false, text: `连接成功，获取到 ${result.models.length} 个模型。` });
+        setTestResult({ error: false, text: `已连接 · ${result.models.length} 个模型` });
       } else {
         setTestResult({ error: true, text: result.error });
       }
@@ -380,18 +396,19 @@ function AgentConnectionEditor({
       error={error}
     >
       <PageSection title="连接信息">
-        <FieldGroup className="ste:gap-5">
-          <Field>
-            <FieldLabel htmlFor="agent-connection-name">连接名称</FieldLabel>
+        <FieldGroup className="ste:gap-3">
+          <Field className="ste:gap-1.5">
+            <FieldLabel htmlFor="agent-connection-name">名称</FieldLabel>
             <Input
               id="agent-connection-name"
+              placeholder="例如：日常填表"
               value={draft.name}
               required
               onChange={(event) => change({ ...draft, name: event.target.value })}
             />
           </Field>
-          <Field>
-            <FieldLabel htmlFor="agent-connection-url">API Base URL</FieldLabel>
+          <Field className="ste:gap-1.5">
+            <FieldLabel htmlFor="agent-connection-url">API 地址（Base URL）</FieldLabel>
             <Input
               id="agent-connection-url"
               value={draft.baseUrl}
@@ -400,13 +417,13 @@ function AgentConnectionEditor({
               placeholder="https://example.com/v1"
               onChange={(event) => change({ ...draft, baseUrl: event.target.value })}
             />
-            <FieldDescription>通过 SillyTavern 服务端转发 OpenAI 兼容请求。</FieldDescription>
           </Field>
-          <Field>
+          <Field className="ste:gap-1.5">
             <FieldLabel htmlFor="agent-connection-key">API Key</FieldLabel>
             <SecretInput
               id="agent-connection-key"
               label="API Key"
+              placeholder="可选"
               value={draft.apiKey}
               onChange={(event) => change({ ...draft, apiKey: event.target.value })}
             />
@@ -415,6 +432,13 @@ function AgentConnectionEditor({
       </PageSection>
       <PageSection
         title="模型"
+        meta={
+          testResult && !testResult.error ? (
+            <span role="status" className="ste:text-xs ste:text-muted-foreground">
+              {testResult.text}
+            </span>
+          ) : null
+        }
         action={
           <Button
             type="button"
@@ -428,51 +452,57 @@ function AgentConnectionEditor({
           </Button>
         }
       >
-        <div className="ste:flex ste:flex-col ste:gap-4">
-          {testResult ? (
-            <StatusNotice variant={testResult.error ? "destructive" : "default"}>
-              {testResult.text}
-            </StatusNotice>
-          ) : null}
-          {models.length ? (
-            <Field>
-              <FieldLabel htmlFor="agent-connection-model-list">可用模型</FieldLabel>
-              <NativeSelect
-                id="agent-connection-model-list"
-                className="ste:w-full"
-                value={models.includes(draft.model) ? draft.model : ""}
-                onChange={(event) => change({ ...draft, model: event.target.value })}
-              >
-                <NativeSelectOption value="" disabled>
-                  选择模型
+        <FieldGroup className="ste:gap-3">
+          <Field orientation="horizontal" className="ste:grid ste:grid-cols-[auto_minmax(0,1fr)]">
+            <FieldLabel htmlFor="agent-connection-model-list" className="ste:shrink-0">
+              可用模型
+            </FieldLabel>
+            <NativeSelect
+              id="agent-connection-model-list"
+              className="ste:min-w-0 ste:w-full"
+              disabled={testing || !models.length}
+              value={models.includes(draft.model) ? draft.model : ""}
+              onChange={(event) => change({ ...draft, model: event.target.value })}
+            >
+              <NativeSelectOption value="" disabled>
+                {testing
+                  ? "获取中…"
+                  : models.length
+                    ? "选择模型"
+                    : testResult && !testResult.error
+                      ? "暂无可用模型"
+                      : "测试连接后可选"}
+              </NativeSelectOption>
+              {models.map((model) => (
+                <NativeSelectOption key={model} value={model}>
+                  {model}
                 </NativeSelectOption>
-                {models.map((model) => (
-                  <NativeSelectOption key={model} value={model}>
-                    {model}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
-            </Field>
-          ) : null}
-          <Field>
-            <FieldLabel htmlFor="agent-connection-model">模型名称</FieldLabel>
+              ))}
+            </NativeSelect>
+          </Field>
+          <Field orientation="horizontal" className="ste:grid ste:grid-cols-[auto_minmax(0,1fr)]">
+            <FieldLabel htmlFor="agent-connection-model" className="ste:shrink-0">
+              模型名称
+            </FieldLabel>
             <Input
               id="agent-connection-model"
+              className="ste:min-w-0 ste:w-full"
+              placeholder="可直接输入"
               value={draft.model}
               required
               onChange={(event) => change({ ...draft, model: event.target.value })}
             />
-            <FieldDescription>可以直接填写模型标识，无须先测试连接。</FieldDescription>
           </Field>
-        </div>
+          {testResult?.error && (
+            <StatusNotice variant="destructive">{testResult.text}</StatusNotice>
+          )}
+        </FieldGroup>
       </PageSection>
       <PageSection
         title="自定义请求头"
+
         action={
           <div className="ste:flex ste:flex-wrap ste:items-center ste:gap-2">
-            <span className="ste:text-xs ste:text-muted-foreground">
-              {draft.headerRows.length} 个
-            </span>
             <Button type="button" size="sm" variant="outline" onClick={addHeader}>
               <Plus />
               添加
@@ -480,53 +510,63 @@ function AgentConnectionEditor({
           </div>
         }
       >
-        <div className="ste:flex ste:flex-col ste:gap-4">
-          <FieldDescription>
-            请求头名称不能重复，Content-Type 固定为 application/json。
-          </FieldDescription>
-          {draft.headerRows.map((row, index) => (
-            <div
-              key={row.id}
-              className="ste:flex ste:min-w-0 ste:flex-col ste:gap-3 ste:rounded-lg ste:border ste:border-border ste:bg-muted/30 ste:p-3"
-            >
-              <Field>
-                <FieldLabel htmlFor={`header-name-${row.id}`}>请求头 {index + 1} 名称</FieldLabel>
-                <Input
-                  id={`header-name-${row.id}`}
-                  value={row.name}
-                  required
-                  onChange={(event) => updateHeader(row.id, { name: event.target.value })}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor={`header-value-${row.id}`}>请求头 {index + 1} 值</FieldLabel>
-                <SecretInput
-                  id={`header-value-${row.id}`}
-                  label={`请求头 ${index + 1} 值`}
-                  value={row.value}
-                  onChange={(event) => updateHeader(row.id, { value: event.target.value })}
-                />
-              </Field>
-              <Button
-                type="button"
-                variant="ghost"
-                className="ste:self-start"
-                onClick={() =>
-                  change({
-                    ...draft,
-                    headerRows: draft.headerRows.filter((item) => item.id !== row.id),
-                  })
-                }
+        {draft.headerRows.length ? (
+          <div className="ste:flex ste:flex-col ste:gap-4">
+            <FieldDescription>
+              名称不可重复，Content-Type 固定为 application/json。
+            </FieldDescription>
+            {draft.headerRows.map((row, index) => (
+              <div
+                key={row.id}
+                className="ste:flex ste:min-w-0 ste:flex-col ste:gap-3 ste:rounded-lg ste:border ste:border-border ste:bg-muted/30 ste:p-3"
               >
-                <Trash2 />
-                移除请求头 {index + 1}
-              </Button>
-            </div>
-          ))}
-        </div>
+                <Field className="ste:gap-1.5">
+                  <FieldLabel htmlFor={`header-name-${row.id}`}>请求头 {index + 1} 名称</FieldLabel>
+                  <Input
+                    id={`header-name-${row.id}`}
+                    value={row.name}
+                    required
+                    onChange={(event) => updateHeader(row.id, { name: event.target.value })}
+                  />
+                </Field>
+                <Field className="ste:gap-1.5">
+                  <FieldLabel htmlFor={`header-value-${row.id}`}>请求头 {index + 1} 值</FieldLabel>
+                  <Input
+                    id={`header-value-${row.id}`}
+                    type="text"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    value={row.value}
+                    onChange={(event) => updateHeader(row.id, { value: event.target.value })}
+                  />
+                </Field>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="ste:self-start"
+                  onClick={() =>
+                    change({
+                      ...draft,
+                      headerRows: draft.headerRows.filter((item) => item.id !== row.id),
+                    })
+                  }
+                >
+                  <Trash2 />
+                  移除请求头 {index + 1}
+                </Button>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </PageSection>
       {exists ? (
-        <Button type="button" variant="destructive" onClick={() => setDeleting(true)}>
+        <Button
+          type="button"
+          variant="ghost"
+          className="ste:self-center ste:text-destructive ste:hover:text-destructive"
+          onClick={() => setDeleting(true)}
+        >
           <Trash2 />
           删除连接
         </Button>

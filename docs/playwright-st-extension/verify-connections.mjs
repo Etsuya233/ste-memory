@@ -34,8 +34,8 @@ try {
   await action("nav-settings").click();
   await button("Agent 连接").click();
   await action("create-connection").click();
-  await field("连接名称").fill("独立测试连接");
-  await field("API Base URL").fill("https://chat.example/v1/chat/completions/");
+  await field("名称").fill("独立测试连接");
+  await field("API 地址（Base URL）").fill("https://chat.example/v1/chat/completions/");
   await field("API Key").fill("private-key");
   check(
     "agent key is masked by default",
@@ -51,8 +51,12 @@ try {
   await field("请求头 1 名称").fill("X-Route");
   await field("请求头 1 值").fill("private-route");
   check(
-    "header value is masked by default",
-    (await field("请求头 1 值").getAttribute("type")) === "password",
+    "header values are editable in plain text",
+    (await field("请求头 1 值").getAttribute("type")) === "text",
+  );
+  check(
+    "manual entry available before fetching models",
+    (await field("可用模型").isDisabled()) && (await field("模型名称").isEditable()),
   );
   await action("test-connection").click();
   await field("可用模型").waitFor();
@@ -61,8 +65,12 @@ try {
     "test models populate editable model field",
     (await field("模型名称").inputValue()) === "preview-chat",
   );
-  await field("API Base URL").fill("https://chat.example/v1");
-  check("endpoint change invalidates test model list", (await field("可用模型").count()) === 0);
+  await field("API 地址（Base URL）").fill("https://chat.example/v1");
+  check(
+    "endpoint change invalidates choices but retains model",
+    (await field("可用模型").isDisabled()) &&
+      (await field("模型名称").inputValue()) === "preview-chat",
+  );
   await button("添加").click();
   await field("请求头 2 名称").fill("x-route");
   await field("请求头 2 值").fill("duplicate");
@@ -79,7 +87,7 @@ try {
   await page.getByRole("combobox", { name: "预览对话", exact: true }).selectOption("b");
   check(
     "global connection draft survives chat switch",
-    (await field("连接名称").inputValue()) === "独立测试连接",
+    (await field("名称").inputValue()) === "独立测试连接",
   );
   await save();
   await action("edit-connection").waitFor();
@@ -93,12 +101,12 @@ try {
       connection.model === "preview-chat" &&
       connection.customHeaders["X-Route"] === "private-route",
   );
-  await field("表格填写 Agent").selectOption(connection.id);
+  await field("表格填写").selectOption(connection.id);
   await page.waitForFunction(
     (id) => window.frontendPreview.settingsSnapshot().fillTaskConnectionId === id,
     connection.id,
   );
-  await page.getByRole("combobox", { name: "Agent", exact: true }).selectOption(connection.id);
+  await page.getByRole("combobox", { name: "Agent 对话", exact: true }).selectOption(connection.id);
   await page.waitForFunction(
     (id) => window.frontendPreview.settingsSnapshot().queryChatConnectionId === id,
     connection.id,
