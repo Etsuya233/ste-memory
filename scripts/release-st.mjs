@@ -140,7 +140,9 @@ function writeReleaseReadme(version, sourceBranch, sourceCommit, sourceCommitSho
 
 ## 安装（SillyTavern）
 
-扩展 → Install extension：
+请先安装并启用 [STE Storage](https://github.com/Etsuya233/ste-storage)，分支留空。缺少 STE Storage API v1 时，已有记忆可读取和导出，无法写入聊天。安装两个插件后刷新页面。
+
+接着在扩展管理中安装 STE Memory。
 
 - **URL**：\`https://github.com/Etsuya233/ste-memory\`
 - **Branch or tag name**：\`${RELEASE_BRANCH}\`
