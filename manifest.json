@@ -7,6 +7,6 @@
   "css": "style.css",
   "generate_interceptor": "steMemoryGenerationInterceptor",
   "author": "ste-memory",
-  "version": "0.2.24",
+  "version": "0.2.25",
   "auto_update": false
 }
