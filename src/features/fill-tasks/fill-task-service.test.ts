@@ -760,6 +760,10 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     const streamFn = gatedStreamFn(emptyProposalAgent().respond, 1);
     const harness = await createHarness({ streamFn });
     const { service, spaceId } = harness;
+    const activity: (MemorySpaceId | null)[] = [];
+    const unsubscribe = service.activity.subscribe(() =>
+      activity.push(service.activity.getSpaceId()),
+    );
     const first = await service.submit({ memorySpaceId: spaceId, from: 0, to: 1 });
     await vi.waitFor(() => expect(streamFn.calls.count).toBe(1));
     const second = await service.submit({ memorySpaceId: spaceId, from: 2, to: 3 });
@@ -769,8 +773,11 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     ]);
     await service.cancel(spaceId, second.runId);
     expect(await service.activeTask(spaceId)).toMatchObject({ runId: first.runId });
+    expect(activity).toEqual([spaceId]);
     streamFn.gate.open();
     expect((await waitForTerminal(harness, first.runId)).status).toBe("succeeded");
+    await vi.waitFor(() => expect(activity).toEqual([spaceId, null]));
+    unsubscribe();
     expect(await harness.tasks.find(second.runId)).toMatchObject({ status: "interrupted" });
   });
 
@@ -790,6 +797,7 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     // 取消：立即落为 interrupted（与关 tab 同态，不自动重放）
     const cancelled = await service.cancel(spaceId, view.runId);
     expect(cancelled).toMatchObject({ runId: view.runId, status: "interrupted" });
+    expect(service.activity.getSpaceId()).toBeNull();
     expect(cancelled.errorMessage).toBeNull();
 
     // 放行块 2：Agent 完成后在提交前检查到中断，提案被丢弃、楼层不标记
@@ -906,6 +914,7 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
       runId: view.runId,
       blocksQueue: true,
     });
+    await vi.waitFor(() => expect(harness.service.activity.getSpaceId()).toBeNull());
   });
 
   it("重复处理已成功范围：证据复用既有行（同源唯一不冲突），任务仍成功", async () => {

@@ -181,16 +181,27 @@ describe("VectorIndexService", () => {
 
   it("运行中强制提交仅增加一个后继，取消旧请求不接收迟到结果", async () => {
     const ctx = setup();
+    const activity: (MemorySpaceId | null)[] = [];
+    const unsubscribe = ctx.service.activity.subscribe(() =>
+      activity.push(ctx.service.activity.getSpaceId()),
+    );
     await ctx.service.submit(scope, { source: "manual" });
     await tick();
     await ctx.service.submit(scope, { source: "manual", force: true });
     await ctx.service.submit(scope, { source: "manual", force: true });
     expect(ctx.tasks.size).toBe(2);
     const running = [...ctx.tasks.values()].find((task) => task.status === "running")!;
+    expect(activity).toEqual([space]);
     await ctx.service.cancel(running.id);
+    expect(activity).toEqual([space, null]);
     ctx.pending[0]?.resolve([1, 2]);
     await tick();
     expect(ctx.vectors.size).toBe(0);
+    expect(activity).toEqual([space, null, space]);
+    ctx.pending[1]?.resolve([1, 2]);
+    await tick();
+    expect(activity).toEqual([space, null, space, null]);
+    unsubscribe();
   });
 
   it("重试解除同目标取消抑制", async () => {

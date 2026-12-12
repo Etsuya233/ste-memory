@@ -248,6 +248,10 @@ ST 与插件共处一个文档。Tailwind 类名前缀仅隔离类名，无法�
 ST 入口由 `host/st-entry.tsx` Portal 到顶栏与魔法棒菜单，沿用宿主的 Font Awesome、
 `drawer-icon` 与 `list-group-item` 样式，保持在 `.stm-luma` 主题作用域之外。
 工作台继续由 `FrontendPanel` 隔离主题；入口位置使用既有全局 `entryPlacement` 设置。
+顶栏独立订阅宏准备状态、填表与向量队列的执行空间，以及当前对话和空间内所有 Agent 会话。
+宏计算超过 150ms 才显示翻页，并优先于书写。手动、自动和初始化填表、向量处理、Agent 运行或提交均显示书写，
+排队等待不计入。向量任务间隔不足 150ms 时保持书写。悬停提示列出并行活动，减少动态效果时显示静态图形。
+入口动效由 `host/activity-book.tsx` 提供，样式限定在 `#ste-memory-top-entry`，不影响魔法棒菜单。
 
 新增浮层以 [alert-dialog.tsx](../../src/frontend/primitives/alert-dialog.tsx) 为接线范例：
 `usePrimitivesContainer` 提供 Portal 目标，`usePrimitivesActive` 控制可见生命周期，

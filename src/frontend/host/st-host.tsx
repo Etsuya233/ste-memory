@@ -237,10 +237,18 @@ function StFrontend({
     }),
     [runtime, assertContext],
   );
+  const { enabled, entryPlacement } = runtime.settings.read();
+  const chatKey = chatIdentityKey(runtime.adapter.getChatSnapshot());
   return (
     <>
       <StEntry
-        placement={runtime.settings.read().entryPlacement}
+        placement={entryPlacement}
+        runtime={runtime}
+        context={
+          enabled && status?.kind === "active" && chatKey
+            ? { chatKey, spaceId: status.space.id }
+            : null
+        }
         open={open}
         onOpen={() => setOpen(true)}
       />

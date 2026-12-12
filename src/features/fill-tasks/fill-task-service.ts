@@ -1,4 +1,5 @@
 import { defaultIdFactory } from "../../common/id.ts";
+import { TaskActivity } from "../task-activity.ts";
 /**
  * 自动、手动和初始化填表共用持久化队列；每批独占一个 SQLite 事务。
  * 每批成功后提交保存；失败或取消仅回滚当前批，楼层台账在保存后更新。
@@ -157,6 +158,7 @@ export interface FillTaskServiceOptions {
 }
 
 export class FillTaskService {
+  readonly activity = new TaskActivity();
   readonly #assertCanEditSpace: (id: MemorySpaceId) => void;
   readonly #canStartAutomaticTask: FillTaskServiceOptions["canStartAutomaticTask"];
   readonly #onAutomaticSuccess: FillTaskServiceOptions["onAutomaticSuccess"];
@@ -283,6 +285,9 @@ export class FillTaskService {
             await this.cancel(spaceId, task.runId, "chat-changed");
             break;
           }
+          if (chatEpoch === this.#chatEpoch) {
+            this.activity.set(spaceId);
+          }
           const llm = this.#createLlm();
           const input = structuredClone(
             task.kind === "init"
@@ -308,6 +313,7 @@ export class FillTaskService {
         } catch (error) {
           await this.#failTask(running, error);
         } finally {
+          this.activity.set(null);
           this.#submissionPolicies.delete(task.runId);
         }
       }
@@ -435,6 +441,7 @@ export class FillTaskService {
   async interruptForChatChange(): Promise<void> {
     this.suspend();
     this.#chatEpoch++;
+    this.activity.set(null);
     // 等待项留在任务表，下次获准启动时从持久化配置绑定当前对话。
     this.#submissionPolicies.clear();
     await Promise.all(
@@ -851,6 +858,7 @@ export class FillTaskService {
       }
       control.controller.signal.throwIfAborted();
       if (await this.#tasks.markSucceeded(task.runId)) {
+        this.activity.set(null);
         const savedBatch = committed.lastBatch;
         if (savedBatch?.snapshot) {
           try {

@@ -1,4 +1,5 @@
 import { defaultIdFactory } from "../../common/id.ts";
+import { TaskActivity } from "../task-activity.ts";
 import {
   effectiveVectorIndexGroups,
   createReadTimeDisplayTextResolver,
@@ -51,6 +52,7 @@ export interface VectorTarget {
 }
 
 export class VectorIndexService {
+  readonly activity = new TaskActivity();
   private readonly tables: MemoryTableRepository;
   private readonly fields: MemoryFieldRepository;
   private readonly records: MemoryRecordRepository;
@@ -1015,7 +1017,12 @@ export class VectorIndexService {
           });
           continue;
         }
+        const clearActivity = () => this.activity.set(null);
         try {
+          if (!controller.signal.aborted) {
+            this.activity.set(task.memorySpaceId);
+            controller.signal.addEventListener("abort", clearActivity, { once: true });
+          }
           const values = await this.embedding.embed(task.input, controller.signal);
           await this.changeTasks(async () => {
             const currentTask = await this.repository.getTask(task.id);
@@ -1090,6 +1097,8 @@ export class VectorIndexService {
             this.capacityBlocked = message;
           }
         } finally {
+          controller.signal.removeEventListener("abort", clearActivity);
+          clearActivity();
           this.controllers.delete(task.id);
         }
       }
