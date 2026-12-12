@@ -3,9 +3,7 @@ import {
   validateAutoFillSettings,
   type AutoFillSettings,
 } from "../../../features/fill-tasks/auto-fill-settings.ts";
-import { FieldDescription, FieldGroup } from "../../primitives/field.tsx";
 import { AutoFillFields } from "../../components/auto-fill-fields.tsx";
-import { PageSection } from "../../components/page-section.tsx";
 import { SettingsEditor, type SettingsSubpageProps } from "./connection-settings-editor.tsx";
 import { persistSettingsEdit } from "./connection-settings-model.ts";
 
@@ -60,25 +58,16 @@ export function AutoFillSettingsPage({
       error={notice?.error ? notice.text : null}
       notice={notice && !notice.error ? notice.text : null}
     >
-      <PageSection
-        title="自动填表"
-        meta={
-          <span className="ste:text-xs ste:text-muted-foreground">全局默认 · 对话设置可覆盖</span>
-        }
-      >
-        <FieldGroup className="ste:gap-5">
-          <FieldDescription>
-            每次 AI 回复完成后按楼层间隔检查；用户和 AI 消息均计入楼层。
-          </FieldDescription>
-          <AutoFillFields
-            kind="global"
-            idPrefix="auto-fill"
-            disabled={busy}
-            value={draft}
-            onChange={setDraft}
-          />
-        </FieldGroup>
-      </PageSection>
+      <AutoFillFields
+        kind="global"
+        idPrefix="auto-fill"
+        disabled={busy}
+        value={draft}
+        onChange={(value) => {
+          setNotice(null);
+          setDraft(value);
+        }}
+      />
     </SettingsEditor>
   );
 }

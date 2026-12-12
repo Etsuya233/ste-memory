@@ -192,7 +192,7 @@ try {
     "auto fill dirty back retains draft",
     (await field("触发间隔（层）").inputValue()) === String(originalInterval + 3),
   );
-  await field("触发模式").selectOption("remind");
+  await page.getByRole("tab", { name: "仅提醒", exact: true }).click();
   await save();
   await page.getByText("自动填表设置已保存。", { exact: true }).waitFor();
   check(

@@ -179,11 +179,28 @@ try {
   await save();
   await action("nav-settings").click();
   await button("自动填表").click();
-  await label("触发模式").selectOption("remind");
+  const batch = page.getByRole("button", { name: /^批次与重试/ });
+  const hiding = page.getByRole("button", { name: /^楼层隐藏/ });
+  check(
+    "advanced defaults start collapsed",
+    (await batch.getAttribute("aria-expanded")) === "false" &&
+      (await hiding.getAttribute("aria-expanded")) === "false",
+  );
+  await page.getByRole("tab", { name: "仅提醒" }).click();
   await label("触发间隔（层）").fill("12");
-  await label("每批楼层数").fill("11");
+  await label("延迟填写楼层数").fill("0");
+  await page.getByText("计入最新的 AI 回复，待填满 12 层时提醒。").waitFor();
   await label("延迟填写楼层数").fill("5");
-  await page.getByRole("switch", { name: "成功后自动隐藏楼层", exact: true }).click();
+  await batch.click();
+  await label("每批楼层数").fill("11");
+  await label("每次请求额外重试次数").fill("-1");
+  await batch.click();
+  check("invalid retries cannot be hidden", await label("每次请求额外重试次数").isVisible());
+  await label("每次请求额外重试次数").fill("0");
+  await batch.click();
+  await batch.getByText("每批 11 层 · 不重试").waitFor();
+  await hiding.click();
+  await page.getByRole("switch", { name: "保存成功后自动隐藏", exact: true }).click();
   await label("隐藏时保留最近楼层数").fill("0");
   await action("save-changes").click();
   await page.getByText("自动填表设置已保存。", { exact: true }).waitFor();
@@ -191,6 +208,7 @@ try {
     "global shared fields retain global save behavior",
     (await settings()).autoFill.interval === 12 &&
       (await settings()).autoFill.blockSize === 11 &&
+      (await settings()).autoFill.retries === 0 &&
       (await settings()).autoFill.delayFloors === 5 &&
       (await settings()).autoFill.mode === "remind" &&
       (await settings()).autoFill.hideAfterSuccess === true &&
