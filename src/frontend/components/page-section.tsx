@@ -18,6 +18,7 @@ export function PageSection({
 }) {
   return (
     <section
+      data-page-section=""
       className="ste:shrink-0 ste:overflow-hidden ste:rounded-xl ste:border ste:border-border"
       {...props}
     >

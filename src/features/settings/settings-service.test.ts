@@ -32,6 +32,17 @@ function harness() {
 }
 
 describe("SettingsService", () => {
+  it("外观保存不覆盖其他设置，也不触发任务和索引刷新", () => {
+    const { service, dependencies } = harness();
+    service.setEntryPlacement("wand");
+    service.setAppearance({ active: "st", changes: { radius: 0 }, saved: [] });
+    expect(service.read()).toMatchObject({
+      entryPlacement: "wand",
+      appearance: { active: "st", changes: { radius: 0 } },
+    });
+    expect(dependencies.refreshVectorIndex).not.toHaveBeenCalled();
+    expect(dependencies.syncToCurrentChat).not.toHaveBeenCalled();
+  });
   it("下调历史上限后清理失败仍保留设置，允许按已保存上限重试", async () => {
     const { service, dependencies } = harness();
     const next = { ...service.read().history, limit: 1 };

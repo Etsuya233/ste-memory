@@ -10,6 +10,8 @@
 搜索与分页、详情及证据、编辑和新建、保存失败重试、修订冲突与切对话草稿保留。
 移动与桌面采用同一套页面导航，旧前端入口、页面、组件与样式已移除，共用模型迁入 `src/frontend/models/`。
 表格页支持表与字段管理、显示策略预览、向量配置与补建/重算/清除。
+「设置 → 外观」提供默认、跟随 ST、雪境、墨夜、暖纸和柔雾。主题色、圆角、不透明度及背景模糊实时生效，按用户全局保存。跟随 ST 会读取宿主的颜色变量；保存为主题会固定当下的外观。页头明暗切换仅在当前会话中临时生效。独立预览没有宿主变量时，跟随 ST 使用默认配色。
+
 任务页支持楼层填表、初始化、队列与历史、取消重试、对话自动填表覆盖，以及向量任务筛选和批量取消；
 填表页显示当前任务进度和楼层覆盖条，覆盖条可展开逐层方格、点击未计划区间填入填表范围；提交前确认楼层、批次与生效配置；当前对话可覆盖清洗规则和 Agent 预设。
 离开任务页、关闭工作台或隐藏浏览器后停止轮询，后台任务继续执行。
@@ -67,6 +69,7 @@ cd docs/playwright-st-extension
 pnpm install --frozen-lockfile --ignore-workspace
 # CHROME 为本机 Chrome / Edge / Chromium 路径
 CHROME=/usr/bin/chromium node verify-frontend.mjs
+CHROME=/usr/bin/chromium node verify-appearance.mjs
 ```
 
 Windows PowerShell 可使用：
