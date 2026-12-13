@@ -207,6 +207,7 @@ export function WorkbenchApp(props: WorkbenchProps) {
         </div>
       </div>
       <nav
+        data-slot="workbench-nav"
         aria-label="工作台页面"
         className="ste:flex ste:shrink-0 ste:gap-1 ste:border-t ste:border-border ste:bg-background ste:px-3 ste:pt-2 ste:pb-[max(0.5rem,env(safe-area-inset-bottom))] ste:md:order-first ste:md:w-20 ste:md:flex-col ste:md:justify-start ste:md:border-t-0 ste:md:border-r ste:md:p-2 ste:md:pt-4"
       >

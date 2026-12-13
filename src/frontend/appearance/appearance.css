@@ -29,6 +29,10 @@
   background-color: var(--stm-surface, transparent);
 }
 
+.stm-luma [data-slot="workbench-nav"] {
+  --stm-control-radius: var(--stm-nav-radius);
+}
+
 @layer base {
   /* Only theme the standard controls. Keep round toggles and explicitly square rows. */
   .stm-luma[data-custom-field]
@@ -75,7 +79,6 @@
   font-weight: 600;
 }
 .stm-luma .stm-theme-option:focus-visible,
-.stm-luma .stm-range:focus-visible,
 .stm-luma .stm-color:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
@@ -140,7 +143,6 @@
   border: 1px solid currentColor;
   opacity: 0.26;
 }
-.stm-luma .stm-range,
 .stm-luma .stm-color {
   cursor: pointer;
   padding: 0;
@@ -150,12 +152,6 @@
   background: transparent;
   height: 32px;
   border: none;
-}
-.stm-luma .stm-range {
-  width: 100%;
-  accent-color: var(--primary);
-}
-.stm-luma .stm-color {
   width: 36px;
 }
 .stm-luma .stm-color::-webkit-color-swatch-wrapper {

@@ -1,13 +1,13 @@
 export type Tone = "light" | "dark";
 export interface Adjustments {
   accent: string;
+  background: string;
+  foreground: string;
   radius: number;
   opacity: number;
   blur: number;
 }
 export interface Theme extends Adjustments {
-  background: string;
-  foreground: string;
   border?: string;
   surface?: string;
   field?: string;
@@ -42,8 +42,11 @@ function object(value: unknown): Record<string, unknown> {
 function adjustments(raw: unknown) {
   const values = object(raw);
   const result: Partial<Adjustments> = {};
-  if (isColor(values.accent)) {
-    result.accent = values.accent;
+  for (const key of ["accent", "background", "foreground"] as const) {
+    const color = values[key];
+    if (isColor(color)) {
+      result[key] = color;
+    }
   }
   for (const key of ["radius", "opacity", "blur"] as const) {
     const v = values[key],
@@ -57,10 +60,10 @@ function adjustments(raw: unknown) {
 // Persist only resolved, bounded color/number values. Never store stylesheets or CSS expressions.
 function parseTheme(raw: unknown): Theme | null {
   const data = object(raw);
-  const { accent, radius, opacity, blur } = adjustments(data);
+  const { accent, background, foreground, radius, opacity, blur } = adjustments(data);
   if (
-    !isColor(data.background) ||
-    !isColor(data.foreground) ||
+    !background ||
+    !foreground ||
     !accent ||
     radius === undefined ||
     !opacity ||
@@ -69,8 +72,8 @@ function parseTheme(raw: unknown): Theme | null {
     return null;
   }
   const theme: Theme = {
-    background: data.background,
-    foreground: data.foreground,
+    background,
+    foreground,
     accent,
     radius,
     opacity,

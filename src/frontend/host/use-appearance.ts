@@ -57,7 +57,7 @@ export function useAppearance(service: SettingsService, previewTone?: Tone): App
     hostAvailable: !!host,
     toggleTone: () => {
       const next = tone === "light" ? "dark" : "light";
-      setOverride(next === toneOf(active.theme) ? undefined : next);
+      setOverride(next === toneOf(currentTheme(state, choices)) ? undefined : next);
     },
   };
 }

@@ -8,12 +8,18 @@ import {
   type Theme,
 } from "../../../features/settings/appearance.ts";
 import { AppearanceContext } from "../../appearance/context.ts";
-import { readableText, themeVariables } from "../../appearance/theme.ts";
+import {
+  currentTheme,
+  displayForeground,
+  readableText,
+  themeVariables,
+} from "../../appearance/theme.ts";
 import { ConfirmAction } from "../../components/confirmation.tsx";
 import { PageContent, PageHeader, PageFooter } from "../../components/page-layout.tsx";
 import { PageSection } from "../../components/page-section.tsx";
 import { StatusNotice } from "../../components/page-state.tsx";
 import { Button } from "../../primitives/button.tsx";
+import { Slider } from "../../primitives/slider.tsx";
 import { Input } from "../../primitives/input.tsx";
 import {
   DropdownMenu,
@@ -22,6 +28,12 @@ import {
   DropdownMenuItem,
 } from "../../primitives/dropdown-menu.tsx";
 import type { SettingsSubpageProps } from "./connection-settings-editor.tsx";
+
+const colors = [
+  ["accent", "主题色"],
+  ["background", "背景色"],
+  ["foreground", "前景色"],
+] as const;
 
 const actions = {
   create: "保存为主题",
@@ -32,6 +44,7 @@ const actions = {
 type Edit = { kind: "create" } | { kind: "rename" | "update" | "remove"; choice: ThemeChoice };
 
 function Miniature({ theme }: { theme: Theme }) {
+  const foreground = displayForeground(theme);
   return (
     <span
       aria-hidden="true"
@@ -39,10 +52,10 @@ function Miniature({ theme }: { theme: Theme }) {
       style={{
         ...themeVariables(theme),
         ["--sample-thumb" as string]: readableText(theme.accent),
-        color: theme.foreground,
+        color: foreground,
         backgroundColor: theme.background,
         borderRadius: Math.min(theme.radius, 10),
-        borderColor: theme.border ?? theme.foreground + "26",
+        borderColor: theme.border ?? foreground + "26",
       }}
     >
       <span
@@ -60,7 +73,7 @@ function Miniature({ theme }: { theme: Theme }) {
           className="stm-sample-input"
           style={{
             borderRadius: theme.radius * 0.45,
-            backgroundColor: theme.field ?? theme.foreground + "17",
+            backgroundColor: theme.field ?? foreground + "17",
           }}
         />
         <span className="stm-sample-actions">
@@ -82,6 +95,15 @@ export function AppearancePage({ controls, onBack }: SettingsSubpageProps) {
   const { state, choices, theme, apply } = controller;
   const { saved, active, changes } = state;
   const custom = Object.keys(changes).length > 0;
+  const suggestedText = displayForeground(theme);
+  function changeColor(key: (typeof colors)[number][0], value: string) {
+    const next = { ...changes, [key]: value };
+    // Editing text in a temporary light/dark preview keeps its visible background.
+    if (key === "foreground" && theme.background !== currentTheme(state, choices).background) {
+      next.background = theme.background;
+    }
+    apply({ ...state, changes: next }, key !== "accent");
+  }
   function openEditor(next: Edit) {
     setName(next.kind === "rename" ? next.choice.name : "");
     setEdit(next);
@@ -213,45 +235,57 @@ export function AppearancePage({ controls, onBack }: SettingsSubpageProps) {
             }
             bodyClassName="ste:py-1 ste:px-4"
           >
-            <label className="ste:flex ste:min-h-11 ste:items-center ste:justify-between ste:gap-3 ste:text-sm ste:font-medium">
-              主题色
-              <span className="ste:flex ste:items-center ste:gap-2 ste:text-xs ste:font-normal ste:text-muted-foreground">
-                <span aria-hidden="true">{theme.accent.toUpperCase()}</span>
-                <input
-                  aria-label="主题色"
-                  className="stm-color"
-                  type="color"
-                  value={theme.accent}
-                  onChange={(event) =>
-                    apply({ ...state, changes: { ...changes, accent: event.currentTarget.value } })
-                  }
-                />
-              </span>
-            </label>
+            {colors.map(([key, label]) => (
+              <label
+                key={key}
+                className="ste:flex ste:min-h-11 ste:items-center ste:justify-between ste:gap-3 ste:text-sm ste:font-medium"
+              >
+                {label}
+                <span className="ste:flex ste:items-center ste:gap-2 ste:text-xs ste:font-normal ste:text-muted-foreground">
+                  <span aria-hidden="true">{theme[key].toUpperCase()}</span>
+                  <input
+                    aria-label={label}
+                    className="stm-color"
+                    type="color"
+                    value={theme[key]}
+                    onChange={(event) => changeColor(key, event.currentTarget.value)}
+                  />
+                </span>
+              </label>
+            ))}
+            {suggestedText !== theme.foreground && (
+              <div
+                role="status"
+                className="ste:flex ste:items-center ste:justify-between ste:gap-2 ste:text-xs"
+              >
+                对比度低，暂用{suggestedText === "#ffffff" ? "白色" : "黑色"}文字
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => changeColor("foreground", suggestedText)}
+                >
+                  自动调整
+                </Button>
+              </div>
+            )}
             {(["radius", "opacity", "blur"] as const).map((key) => {
               const [min, max] = adjustmentLimits[key];
               const label = { radius: "圆角", opacity: "不透明度", blur: "背景模糊" }[key];
               const value = theme[key] + (key === "opacity" ? "%" : " px");
               return (
-                <label
+                <div
                   key={key}
                   className="ste:grid ste:min-h-11 ste:grid-cols-[4.25rem_1fr_3rem] ste:items-center ste:gap-3 ste:text-sm ste:font-medium"
                 >
-                  {label}
-                  <input
-                    className="stm-range"
-                    type="range"
+                  <span>{label}</span>
+                  <Slider
                     aria-label={label}
                     aria-valuetext={value}
                     min={min}
                     max={max}
-                    step="1"
                     value={theme[key]}
-                    onChange={(event) =>
-                      apply({
-                        ...state,
-                        changes: { ...changes, [key]: event.currentTarget.valueAsNumber },
-                      })
+                    onValueChange={(next) =>
+                      apply({ ...state, changes: { ...changes, [key]: next } })
                     }
                   />
                   <span
@@ -260,7 +294,7 @@ export function AppearancePage({ controls, onBack }: SettingsSubpageProps) {
                   >
                     {value}
                   </span>
-                </label>
+                </div>
               );
             })}
           </PageSection>

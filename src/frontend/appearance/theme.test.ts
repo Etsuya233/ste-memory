@@ -55,6 +55,30 @@ describe("Memory 外观", () => {
     expect(toneOf(currentTheme(state, choices, "light"))).toBe("light");
     expect(currentTheme(state, choices)).toEqual(defaults.dark);
   });
+  it("独立保存前景色与背景色，过滤无效颜色", () => {
+    const changes = { background: "#f6f0e5", foreground: "#4b3026" };
+    expect(mergeSettings({ appearance: { active: "st", changes } }).appearance.changes).toEqual(
+      changes,
+    );
+    expect(
+      parseAppearance({
+        active: "default",
+        changes: { background: "var(--text)", foreground: "#fff4", accent: "#996622" },
+      }).changes,
+    ).toEqual({ accent: "#996622" });
+  });
+  it("背景明暗变化时适配文字与表面，并保留用户明确选择的颜色", () => {
+    const choices = builtins("light", null);
+    const state = { ...defaultAppearance, active: "snow", changes: { background: "#fff8ef" } };
+    const theme = currentTheme(state, choices);
+    expect(theme.background).toBe("#fff8ef");
+    expect(theme.foreground).toBe(defaults.light.foreground);
+    expect(theme.field).toBeUndefined();
+    const pinned = { ...state, changes: { ...state.changes, foreground: "#532917" } };
+    expect(currentTheme(pinned, choices).foreground).toBe("#532917");
+    expect(currentTheme(pinned, choices, "dark").background).toBe(defaults.dark.background);
+    expect(currentTheme(pinned, choices, "light")).toEqual(currentTheme(pinned, choices));
+  });
   it("低对比度文字自动回退，保留可读的主题文字", () => {
     expect(readableText("#fefefe", "#fafafa")).toBe("#000000");
     expect(readableText("#101010", "#202020")).toBe("#ffffff");

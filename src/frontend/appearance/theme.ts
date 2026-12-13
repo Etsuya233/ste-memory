@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import {
+  adjustmentLimits,
   builtinNames,
   type Theme,
   type ThemeChoice,
@@ -35,10 +36,10 @@ export function luminance(color: string) {
 export function toneOf(theme: Theme): Tone {
   return luminance(theme.background) > 0.18 ? "light" : "dark";
 }
-export function readableText(bg: string, preferred?: string) {
+export function readableText(bg: string, preferred?: string, minimum = 4.5) {
   const l = luminance(bg),
     p = preferred ? luminance(preferred) : 0;
-  if (preferred && (Math.max(l, p) + 0.05) / (Math.min(l, p) + 0.05) >= 4.5) {
+  if (preferred && (Math.max(l, p) + 0.05) / (Math.min(l, p) + 0.05) >= minimum) {
     return preferred;
   }
   return l > 0.179 ? "#000000" : "#ffffff";
@@ -94,24 +95,41 @@ export function builtins(tone: Tone, st: Theme | null): ThemeChoice[] {
 
 export function currentTheme(state: Appearance, choices: ThemeChoice[], override?: Tone) {
   const base = choices.find((c) => c.id === state.active) ?? choices[0]!;
-  const theme = { ...base.theme, ...state.changes };
-  if (!override || override === toneOf(theme)) {
+  const { changes } = state;
+  const theme = { ...base.theme, ...changes };
+  const tone = toneOf(theme);
+  const temporary = override !== undefined && override !== tone;
+  if (!temporary && tone === toneOf(base.theme)) {
+    if (changes.background && !changes.foreground) {
+      theme.foreground = readableText(theme.background, theme.foreground);
+    }
     return theme;
   }
-  const alt = defaults[override];
+  // A surface or field tint from the opposite tone can obscure the new text.
+  const alt = defaults[override ?? tone];
   return {
     ...alt,
-    accent: base.id === "default" && !state.changes.accent ? alt.accent : theme.accent,
+    background: temporary ? alt.background : theme.background,
+    foreground: temporary
+      ? alt.foreground
+      : (changes.foreground ?? readableText(theme.background, alt.foreground)),
+    accent: base.id === "default" && !changes.accent ? alt.accent : theme.accent,
     radius: theme.radius,
     blur: theme.blur,
     opacity: theme.opacity,
   };
 }
 
+// Keep the user's color in the picker even when the panel needs a legible fallback.
+export function displayForeground(theme: Theme) {
+  return readableText(theme.background, theme.foreground, 3);
+}
+
 export function themeVariables(t: Theme): CSSProperties {
   const dark = toneOf(t) === "dark";
   const base = defaults[dark ? "dark" : "light"];
-  const { background: bg, foreground: fg, accent, radius } = t;
+  const { background: bg, accent, radius } = t;
+  const fg = displayForeground(t);
   const panel = "color-mix(in srgb, " + bg + " " + t.opacity + "%, transparent)";
   const subtle = "color-mix(in srgb," + fg + " 8%, " + bg + ")";
   const mix = (percent: number) => "color-mix(in srgb," + fg + " " + percent + "%, " + bg + ")";
@@ -119,6 +137,11 @@ export function themeVariables(t: Theme): CSSProperties {
     "--stm-panel": panel,
     "--stm-blur": t.blur + "px",
     "--stm-control-radius": radius + "px",
+    // Navigation buttons are up to 3.5rem tall. Let CSS clamp the final step to a pill.
+    "--stm-nav-radius":
+      radius === adjustmentLimits.radius[1]
+        ? "9999px"
+        : `calc(1.75rem * ${radius} / ${adjustmentLimits.radius[1]})`,
     "--stm-surface": t.surface ?? "transparent",
   };
   if (radius !== 22) {
