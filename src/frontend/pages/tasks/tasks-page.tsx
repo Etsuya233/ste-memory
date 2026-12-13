@@ -23,6 +23,8 @@ import { PageSection } from "../../components/page-section.tsx";
 import { formatCompactTime } from "../../components/format-time.ts";
 import {
   buildCoverageViewModel,
+  validateFloorRange,
+  validateBlockSize,
   taskRangeText,
   taskStatusViewModel,
   unprocessedRanges,
@@ -76,6 +78,25 @@ export function TasksPage(props: TasksPageProps) {
   ) : (
     <TasksMain {...props} onAutoFill={() => setOverrides(true)} />
   );
+}
+
+function fillRangeHint(total: number, range: { from: string; to: string; block: string }) {
+  if (!total) {
+    return "当前对话没有消息。";
+  }
+  if (!range.from.trim() || !range.to.trim()) {
+    return "请指定楼层范围";
+  }
+  const floors = validateFloorRange(range.from, range.to, total);
+  if (floors.kind === "error") {
+    return "楼层从 0 开始，包含起止楼层";
+  }
+  const block = validateBlockSize(range.block);
+  if (block.kind === "error") {
+    return "每批楼层数须为正整数";
+  }
+  const count = floors.to - floors.from + 1;
+  return `共 ${count} 层 · ${Math.ceil(count / block.value)} 批`;
 }
 
 function TasksMain({
@@ -154,9 +175,15 @@ function TasksMain({
     currentSettings.cleaningRules,
     state.cleaningSelection,
   );
-  const autoFillMode = autoFillModeLabels[autoFill.settings().mode];
+  const { mode, interval } = autoFill.settings();
   const autoFillOverridden = Object.keys(autoFill.read().overrides).length > 0;
-  const autoFillSummary = `${autoFillOverridden ? "本对话覆盖" : "跟随全局"} · ${autoFillMode} · 每 ${autoFill.settings().interval} 层`;
+  const autoFillSummary = [
+    autoFillOverridden ? "已覆盖" : "跟随全局",
+    autoFillModeLabels[mode],
+    mode === "off" ? null : `每 ${interval} 层`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   const cancelFill =
     pendingCancel?.kind === "fill"
@@ -278,191 +305,206 @@ function TasksMain({
               />
             )}
             {state.notice && <StatusNotice>{state.notice}</StatusNotice>}
-            <TabsContent value="fill" className="ste:space-y-4">
-              <ProgressSection
-                coverage={coverage}
-                head={state.pending[0]}
-                busy={state.busy}
-                writeBlocked={!!writeBlockReason}
-                onSelectRange={applyFillRange}
-                onOpenLog={onOpenLog}
-                onCancel={(task) => fillAction(task, "cancel")}
-                onRetry={(task) => void workspace.fillAction(task.runId, "retry")}
-              />
-              <PageSection
-                title="手动填表"
-                meta={
-                  <span className="ste:text-xs ste:text-muted-foreground">
-                    共 {state.messageCount} 层
-                  </span>
-                }
-              >
-                <form className="ste:flex ste:flex-col ste:gap-3" onSubmit={requestFill}>
-                  <div className="ste:grid ste:grid-cols-2 ste:gap-3 ste:sm:grid-cols-3">
-                    <Field>
-                      <FieldLabel htmlFor="task-from">起始楼层</FieldLabel>
-                      <Input
-                        id="task-from"
-                        inputMode="numeric"
-                        placeholder="0"
-                        value={range.from}
-                        onChange={(event) => {
-                          setRange({ ...range, from: event.target.value });
-                          setRangeError(null);
-                        }}
-                      />
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor="task-to">结束楼层</FieldLabel>
-                      <Input
-                        id="task-to"
-                        inputMode="numeric"
-                        placeholder={String(Math.max(0, state.messageCount - 1))}
-                        value={range.to}
-                        onChange={(event) => {
-                          setRange({ ...range, to: event.target.value });
-                          setRangeError(null);
-                        }}
-                      />
-                    </Field>
-                    <Field className="ste:col-span-2 ste:sm:col-span-1">
-                      <FieldLabel htmlFor="task-block">每批楼层数</FieldLabel>
-                      <Input
-                        id="task-block"
-                        inputMode="numeric"
-                        value={range.block}
-                        onChange={(event) => {
-                          setRange({ ...range, block: event.target.value });
-                          setRangeError(null);
-                        }}
-                      />
-                    </Field>
+            <TabsContent value="fill" className="ste:@container">
+              <div className="ste:grid ste:grid-cols-1 ste:items-start ste:gap-4 ste:@min-[710px]:grid-cols-2">
+                <div className="ste:contents ste:@min-[710px]:flex ste:@min-[710px]:min-w-0 ste:@min-[710px]:flex-col ste:@min-[710px]:gap-4">
+                  <div className="ste:min-w-0 ste:empty:hidden">
+                    <ProgressSection
+                      coverage={coverage}
+                      head={state.pending[0]}
+                      busy={state.busy}
+                      writeBlocked={!!writeBlockReason}
+                      onSelectRange={applyFillRange}
+                      onOpenLog={onOpenLog}
+                      onCancel={(task) => fillAction(task, "cancel")}
+                      onRetry={(task) => void workspace.fillAction(task.runId, "retry")}
+                    />
                   </div>
-                  {rangeError && (
-                    <p role="alert" className="ste:text-xs ste:text-destructive">
-                      {rangeError}
-                    </p>
-                  )}
-                  <div className="ste:flex ste:flex-wrap ste:items-center ste:justify-between ste:gap-2">
-                    <p className="ste:text-xs ste:text-muted-foreground">
-                      楼层从 0 开始，范围包含起止楼层。
-                    </p>
-                    <Button
-                      type="submit"
-                      disabled={!!writeBlockReason || state.busy || state.messageCount === 0}
-                    >
-                      开始填表
-                    </Button>
+                  <div className="ste:order-2 ste:min-w-0 ste:empty:hidden">
+                    <FillList
+                      title="排队与阻塞"
+                      items={queued}
+                      busy={state.busy}
+                      writeBlocked={!!writeBlockReason}
+                      onOpenLog={onOpenLog}
+                      onAction={fillAction}
+                    />
                   </div>
-                </form>
-              </PageSection>
-              <FloorProgressForm
-                key={scope}
-                workspace={workspace}
-                state={state}
-                writeBlocked={!!writeBlockReason}
-              />
-              <PageSection
-                title="本对话配置"
-                meta={<span className="ste:text-xs ste:text-muted-foreground">随对话保存</span>}
-              >
-                <TaskChatConfig
-                  rules={currentSettings.cleaningRules}
-                  presetSettings={currentSettings.agentPresets}
-                  cleaningSelection={state.cleaningSelection}
-                  presetOverride={state.agentPresetOverride}
-                  autoFillSummary={autoFillSummary}
-                  disabled={state.busy}
-                  notice={state.configNotice}
-                  error={state.configError}
-                  onCleaningChange={(ruleId) => workspace.updateCleaningSelection(ruleId)}
-                  onPresetChange={(presetId) => workspace.updateAgentPresetOverride(presetId)}
-                  onOpenAutoFill={() => requestLeave(onAutoFill)}
-                />
-              </PageSection>
-              <FillList
-                title="排队与阻塞"
-                items={queued}
-                busy={state.busy}
-                writeBlocked={!!writeBlockReason}
-                onOpenLog={onOpenLog}
-                onAction={fillAction}
-              />
-              {history.length > 0 && (
-                <PageSection
-                  title="最近结果"
-                  meta={
-                    <span className="ste:text-xs ste:text-muted-foreground">
-                      {history.length} 条
-                    </span>
-                  }
-                  bodyClassName="ste:p-0"
-                >
-                  <ItemGroup className="ste:gap-0 ste:divide-y ste:divide-border">
-                    {visibleHistory.map((task) => (
-                      <div role="listitem" key={task.runId} data-fill-task={task.runId}>
-                        <FillRow
-                          task={task}
-                          busy={state.busy}
-                          writeBlocked={!!writeBlockReason}
-                          onOpenLog={onOpenLog}
-                          onAction={fillAction}
-                        />
-                      </div>
-                    ))}
-                  </ItemGroup>
-                  {history.length > visibleHistory.length && (
-                    <div className="ste:border-t ste:border-border ste:p-2">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="ste:w-full"
-                        onClick={() => setShowAllHistory(true)}
+                  <div className="ste:order-5 ste:min-w-0 ste:empty:hidden">
+                    {history.length > 0 && (
+                      <PageSection
+                        title="最近结果"
+                        meta={
+                          <span className="ste:text-xs ste:text-muted-foreground">
+                            {history.length} 条
+                          </span>
+                        }
+                        bodyClassName="ste:p-0"
                       >
-                        <ChevronDown data-icon="inline-start" />
-                        显示更早的 {history.length - visibleHistory.length} 条
-                      </Button>
-                    </div>
-                  )}
-                </PageSection>
-              )}
-              <Accordion>
-                <AccordionItem value="init">
-                  <AccordionTrigger>初始化填表</AccordionTrigger>
-                  <AccordionContent>
-                    <form
-                      className="ste:flex ste:flex-col ste:gap-3"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        void workspace.submitInit();
-                      }}
+                        <ItemGroup className="ste:gap-0 ste:divide-y ste:divide-border">
+                          {visibleHistory.map((task) => (
+                            <div role="listitem" key={task.runId} data-fill-task={task.runId}>
+                              <FillRow
+                                task={task}
+                                busy={state.busy}
+                                writeBlocked={!!writeBlockReason}
+                                onOpenLog={onOpenLog}
+                                onAction={fillAction}
+                              />
+                            </div>
+                          ))}
+                        </ItemGroup>
+                        {history.length > visibleHistory.length && (
+                          <div className="ste:border-t ste:border-border ste:p-2">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="ste:w-full"
+                              onClick={() => setShowAllHistory(true)}
+                            >
+                              <ChevronDown data-icon="inline-start" />
+                              显示更早的 {history.length - visibleHistory.length} 条
+                            </Button>
+                          </div>
+                        )}
+                      </PageSection>
+                    )}
+                  </div>
+                </div>
+                <div className="ste:contents ste:@min-[710px]:flex ste:@min-[710px]:min-w-0 ste:@min-[710px]:flex-col ste:@min-[710px]:gap-4">
+                  <div className="ste:order-1 ste:min-w-0">
+                    <PageSection title="手动填表">
+                      <form className="ste:flex ste:flex-col ste:gap-3" onSubmit={requestFill}>
+                        <div className="ste:grid ste:grid-cols-3 ste:gap-2">
+                          <Field className="ste:min-w-0 ste:gap-1.5">
+                            <FieldLabel htmlFor="task-from">起始楼层</FieldLabel>
+                            <Input
+                              id="task-from"
+                              inputMode="numeric"
+                              disabled={state.busy}
+                              value={range.from}
+                              onChange={(event) => {
+                                setRange({ ...range, from: event.target.value });
+                                setRangeError(null);
+                              }}
+                            />
+                          </Field>
+                          <Field className="ste:min-w-0 ste:gap-1.5">
+                            <FieldLabel htmlFor="task-to">结束楼层</FieldLabel>
+                            <Input
+                              id="task-to"
+                              inputMode="numeric"
+                              disabled={state.busy}
+                              value={range.to}
+                              onChange={(event) => {
+                                setRange({ ...range, to: event.target.value });
+                                setRangeError(null);
+                              }}
+                            />
+                          </Field>
+                          <Field className="ste:min-w-0 ste:gap-1.5">
+                            <FieldLabel htmlFor="task-block">每批楼层数</FieldLabel>
+                            <Input
+                              id="task-block"
+                              inputMode="numeric"
+                              disabled={state.busy}
+                              value={range.block}
+                              onChange={(event) => {
+                                setRange({ ...range, block: event.target.value });
+                                setRangeError(null);
+                              }}
+                            />
+                          </Field>
+                        </div>
+                        {rangeError && (
+                          <p role="alert" className="ste:text-xs ste:text-destructive">
+                            {rangeError}
+                          </p>
+                        )}
+                        <div className="ste:flex ste:flex-wrap ste:items-center ste:justify-between ste:gap-2">
+                          <p className="ste:min-w-0 ste:flex-1 ste:text-xs ste:text-muted-foreground">
+                            {fillRangeHint(coverage.totalCount, range)}
+                          </p>
+                          <Button
+                            type="submit"
+                            size="sm"
+                            disabled={!!writeBlockReason || state.busy || state.messageCount === 0}
+                          >
+                            开始填表
+                          </Button>
+                        </div>
+                      </form>
+                    </PageSection>
+                  </div>
+                  <div className="ste:order-3 ste:min-w-0">
+                    <PageSection
+                      title="本对话配置"
+                      meta={
+                        <span className="ste:text-xs ste:text-muted-foreground">随对话保存</span>
+                      }
                     >
-                      <Field>
-                        <FieldLabel htmlFor="task-init">初始化文本</FieldLabel>
-                        <Textarea
-                          id="task-init"
-                          className="ste:min-h-32"
-                          placeholder="输入需要写入记忆的背景、设定或摘要"
-                          value={state.draft}
-                          disabled={state.busy}
-                          onChange={(event) => workspace.setDraft(event.target.value)}
-                        />
-                      </Field>
-                      <div className="ste:flex ste:flex-wrap ste:items-center ste:justify-between ste:gap-2">
-                        <p className="ste:text-xs ste:text-muted-foreground">
-                          草稿按对话保留；提交后清空。
-                        </p>
-                        <Button
-                          type="submit"
-                          disabled={!!writeBlockReason || state.busy || !state.draft.trim()}
-                        >
-                          提交初始化任务
-                        </Button>
-                      </div>
-                    </form>
-                  </AccordionContent>
-                </AccordionItem>
-              </Accordion>
+                      <TaskChatConfig
+                        rules={currentSettings.cleaningRules}
+                        presetSettings={currentSettings.agentPresets}
+                        cleaningSelection={state.cleaningSelection}
+                        presetOverride={state.agentPresetOverride}
+                        autoFillSummary={autoFillSummary}
+                        disabled={state.busy}
+                        notice={state.configNotice}
+                        error={state.configError}
+                        onCleaningChange={(ruleId) => workspace.updateCleaningSelection(ruleId)}
+                        onPresetChange={(presetId) => workspace.updateAgentPresetOverride(presetId)}
+                        onOpenAutoFill={() => requestLeave(onAutoFill)}
+                      />
+                    </PageSection>
+                  </div>
+                  <div className="ste:order-4 ste:min-w-0 ste:space-y-3">
+                    <FloorProgressForm
+                      key={scope}
+                      workspace={workspace}
+                      state={state}
+                      writeBlocked={!!writeBlockReason}
+                    />
+                    <Accordion>
+                      <AccordionItem value="init">
+                        <AccordionTrigger>初始化填表</AccordionTrigger>
+                        <AccordionContent>
+                          <form
+                            className="ste:flex ste:flex-col ste:gap-3"
+                            onSubmit={(event) => {
+                              event.preventDefault();
+                              void workspace.submitInit();
+                            }}
+                          >
+                            <Field>
+                              <FieldLabel htmlFor="task-init">初始化文本</FieldLabel>
+                              <Textarea
+                                id="task-init"
+                                className="ste:min-h-32"
+                                placeholder="输入需要写入记忆的背景、设定或摘要"
+                                value={state.draft}
+                                disabled={state.busy}
+                                onChange={(event) => workspace.setDraft(event.target.value)}
+                              />
+                            </Field>
+                            <div className="ste:flex ste:flex-wrap ste:items-center ste:justify-between ste:gap-2">
+                              <p className="ste:text-xs ste:text-muted-foreground">
+                                草稿随对话保留，提交后清空。
+                              </p>
+                              <Button
+                                type="submit"
+                                disabled={!!writeBlockReason || state.busy || !state.draft.trim()}
+                              >
+                                提交初始化任务
+                              </Button>
+                            </div>
+                          </form>
+                        </AccordionContent>
+                      </AccordionItem>
+                    </Accordion>
+                  </div>
+                </div>
+              </div>
             </TabsContent>
             <TabsContent value="vector" className="ste:space-y-4">
               <VectorList
@@ -666,7 +708,7 @@ function RunningTask({
 }) {
   const status = taskStatusViewModel(task);
   return (
-    <div className="ste:flex ste:flex-col ste:gap-2 ste:rounded-lg ste:border ste:border-border ste:bg-muted/30 ste:p-3">
+    <div className="ste:flex ste:flex-col ste:gap-2 ste:border-b ste:border-border ste:pb-3">
       <div className="ste:flex ste:flex-wrap ste:items-center ste:justify-between ste:gap-2">
         <div className="ste:flex ste:min-w-0 ste:items-center ste:gap-2">
           <Badge variant="secondary">{status.label}</Badge>
@@ -703,7 +745,7 @@ function RunningTask({
         {formatCompactTime(task.createdAt)}
       </p>
       {task.blocksQueue && (
-        <p className="ste:text-xs ste:text-destructive">队列已暂停，重试或取消此任务后继续。</p>
+        <p className="ste:text-xs ste:text-destructive">队列已暂停，请重试或取消。</p>
       )}
     </div>
   );
@@ -899,7 +941,7 @@ function FillRow({
           <span className="ste:text-sm ste:font-medium">{taskRangeText(task)}</span>
         </span>
         {status.detail && (
-          <span className="ste:break-words ste:text-sm ste:text-muted-foreground">
+          <span className="ste:break-words ste:text-xs ste:text-muted-foreground">
             {status.detail}
           </span>
         )}
@@ -908,13 +950,11 @@ function FillRow({
           {formatCompactTime(task.createdAt)}
         </span>
         {task.blocksQueue && (
-          <span className="ste:text-xs ste:text-destructive">
-            队列已暂停，重试或取消此任务后继续。
-          </span>
+          <span className="ste:text-xs ste:text-destructive">队列已暂停，请重试或取消。</span>
         )}
       </div>
       {(canCancel || canRetry) && (
-        <ItemActions className="ste:basis-full ste:justify-end ste:gap-1 ste:px-4 ste:pb-3 ste:sm:basis-auto ste:sm:px-3 ste:sm:py-3">
+        <ItemActions className="ste:basis-full ste:justify-end ste:gap-1 ste:px-4 ste:pb-3 ste:@min-[710px]:basis-auto ste:@min-[710px]:px-3 ste:@min-[710px]:py-3">
           {canCancel && (
             <Button
               variant="destructive"
@@ -962,183 +1002,207 @@ function VectorList({
     .filter((task) => ["failed", "interrupted", "cancelled", "obsolete"].includes(task.status))
     .map((task) => task.id);
   const draining = state.vectorQueuePaused && state.vectorRunning > 0;
-  let queueStatus = "空闲";
-  if (state.vectorQueuePaused) {
-    queueStatus = draining ? "等待当前请求结束" : "已暂停";
-  } else if (state.vectorRunning > 0) {
-    queueStatus = "运行中";
-  } else if (state.vectorQueued > 0) {
-    queueStatus = "有排队任务";
-  }
+  const queueStatus = draining ? "等待当前请求结束" : state.vectorQueuePaused ? "已暂停" : "";
   return (
-    <PageSection
-      title="向量任务"
-      meta={
-        <span className="ste:text-xs ste:text-muted-foreground">共 {state.vectorTotal} 项</span>
-      }
-      bodyClassName="ste:p-0"
-    >
-      <div className="ste:flex ste:flex-col ste:gap-2 ste:border-b ste:border-border ste:p-3">
-        <div className="ste:flex ste:flex-wrap ste:items-center ste:justify-between ste:gap-2">
-          <span role="status" className="ste:text-xs ste:text-muted-foreground">
-            全局索引队列 · {queueStatus}
+    <div className="ste:space-y-4">
+      <PageSection
+        title={
+          <span className="ste:flex ste:flex-col ste:gap-1">
+            全局索引队列
+            <span role="status" className="ste:text-xs ste:font-normal ste:text-muted-foreground">
+              {queueStatus && queueStatus + " · "}运行中 {state.vectorRunning} · 排队{" "}
+              {state.vectorQueued}
+            </span>
           </span>
+        }
+        action={
           <Button
             size="sm"
+            variant="outline"
             disabled={draining}
             onClick={() => workspace.setVectorQueuePaused(!state.vectorQueuePaused)}
           >
-            {draining ? "暂停中…" : state.vectorQueuePaused ? "开始" : "暂停"}
+            {draining ? "暂停中…" : state.vectorQueuePaused ? "继续" : "暂停"}
           </Button>
+        }
+      >
+        {null}
+      </PageSection>
+      <PageSection
+        title="当前对话"
+        meta={
+          <span className="ste:text-xs ste:text-muted-foreground">共 {state.vectorTotal} 项</span>
+        }
+        bodyClassName="ste:p-0"
+      >
+        <div className="ste:flex ste:flex-col ste:gap-2 ste:border-b ste:border-border ste:px-4 ste:py-3">
+          <div className="ste:grid ste:grid-cols-2 ste:gap-2">
+            <NativeSelect
+              size="sm"
+              className="ste:min-w-0 ste:w-full"
+              aria-label="向量任务状态"
+              value={state.status}
+              disabled={state.busy}
+              onChange={(event) =>
+                workspace.setFilters(event.target.value as TasksSnapshot["status"], state.source)
+              }
+            >
+              <option value="">全部状态</option>
+              {Object.entries(vectorLabels).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </NativeSelect>
+            <NativeSelect
+              size="sm"
+              className="ste:min-w-0 ste:w-full"
+              aria-label="向量任务来源"
+              value={state.source}
+              disabled={state.busy}
+              onChange={(event) =>
+                workspace.setFilters(state.status, event.target.value as TasksSnapshot["source"])
+              }
+            >
+              <option value="">全部来源</option>
+              <option value="manual">手动</option>
+              <option value="automatic">自动</option>
+            </NativeSelect>
+          </div>
+          {selected.length > 0 && (
+            <div className="ste:flex ste:flex-wrap ste:items-center ste:gap-2">
+              <span className="ste:mr-auto ste:text-xs ste:text-muted-foreground">
+                已选 {selected.length} 项
+              </span>
+              <Button
+                variant="destructive"
+                size="sm"
+                disabled={state.busy || !cancelIds.length}
+                aria-label={`取消选中（${cancelIds.length}）`}
+                onClick={() => onCancel(cancelIds)}
+              >
+                取消（{cancelIds.length}）
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={state.busy || !retryIds.length}
+                aria-label={`重试选中（${retryIds.length}）`}
+                onClick={() => void workspace.vectorAction(retryIds, "retry")}
+              >
+                重试（{retryIds.length}）
+              </Button>
+            </div>
+          )}
         </div>
-        <div className="ste:flex ste:flex-wrap ste:gap-2">
-          <NativeSelect
-            aria-label="向量任务状态"
-            value={state.status}
-            disabled={state.busy}
-            onChange={(event) =>
-              workspace.setFilters(event.target.value as TasksSnapshot["status"], state.source)
-            }
-          >
-            <option value="">全部状态</option>
-            {Object.entries(vectorLabels).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </NativeSelect>
-          <NativeSelect
-            aria-label="向量任务来源"
-            value={state.source}
-            disabled={state.busy}
-            onChange={(event) =>
-              workspace.setFilters(state.status, event.target.value as TasksSnapshot["source"])
-            }
-          >
-            <option value="">全部来源</option>
-            <option value="manual">手动</option>
-            <option value="automatic">自动</option>
-          </NativeSelect>
-          <span className="ste:flex ste:items-center ste:px-1 ste:text-xs ste:text-muted-foreground">
-            已选 {selected.length} 项
-          </span>
-        </div>
-        <div className="ste:flex ste:flex-wrap ste:gap-2">
-          <Button
-            variant="destructive"
-            size="sm"
-            disabled={state.busy || !cancelIds.length}
-            onClick={() => onCancel(cancelIds)}
-          >
-            取消选中（{cancelIds.length}）
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={state.busy || !retryIds.length}
-            onClick={() => void workspace.vectorAction(retryIds, "retry")}
-          >
-            重试选中（{retryIds.length}）
-          </Button>
-        </div>
-      </div>
-      {!state.vectors.length ? (
-        <div className="ste:p-4">
-          <PageEmpty
-            title={state.loading ? "正在读取任务…" : "暂无向量任务"}
-            description="在表格的向量索引设置中提交构建任务。"
-          />
-        </div>
-      ) : (
-        <ItemGroup className="ste:gap-0 ste:divide-y ste:divide-border">
-          {state.vectors.map((task) => (
-            <div role="listitem" key={task.id} data-vector-task={task.id}>
-              <Item className="ste:rounded-none ste:border-0 ste:px-4 ste:py-3">
-                <ItemMedia>
-                  <Checkbox
-                    aria-label={`选择 ${task.recordDisplayText} ${task.groupName}`}
-                    checked={state.selected.includes(task.id)}
-                    disabled={state.busy}
-                    onCheckedChange={(checked) => workspace.select(task.id, checked === true)}
-                  />
-                </ItemMedia>
-                <ItemContent>
-                  <div className="ste:flex ste:flex-wrap ste:items-center ste:gap-2">
-                    <span className="ste:break-words ste:text-sm ste:font-medium">
-                      {task.recordDisplayText}
-                    </span>
-                    <Badge
-                      variant={
-                        task.status === "failed"
-                          ? "destructive"
-                          : task.status === "running"
-                            ? "secondary"
-                            : "outline"
-                      }
-                    >
-                      {vectorLabels[task.status]}
-                    </Badge>
-                  </div>
-                  <p className="ste:text-xs ste:text-muted-foreground">
-                    {task.groupName} · {task.source === "manual" ? "手动" : "自动"} ·{" "}
-                    {formatCompactTime(task.createdAt)}
-                  </p>
-                  {task.waitReason && (
-                    <p className="ste:break-words ste:text-sm ste:text-muted-foreground">
-                      {task.waitReason}
-                    </p>
-                  )}
-                  {task.error && <StatusNotice variant="destructive">{task.error}</StatusNotice>}
-                </ItemContent>
-                <ItemActions className="ste:basis-full ste:justify-end ste:sm:basis-auto">
-                  {task.status === "queued" || task.status === "running" ? (
-                    <Button
-                      size="sm"
-                      variant="destructive"
+        {!state.vectors.length ? (
+          <div className="ste:p-4">
+            <PageEmpty
+              title={state.loading ? "正在读取任务…" : "暂无向量任务"}
+              description="在表格的向量索引设置中提交构建任务。"
+            />
+          </div>
+        ) : (
+          <ItemGroup className="ste:gap-0 ste:divide-y ste:divide-border">
+            {state.vectors.map((task) => (
+              <div role="listitem" key={task.id} data-vector-task={task.id}>
+                <Item className="ste:flex-nowrap ste:gap-2 ste:rounded-none ste:border-0 ste:px-4 ste:py-3">
+                  <ItemMedia>
+                    <Checkbox
+                      aria-label={`选择 ${task.recordDisplayText} ${task.groupName}`}
+                      checked={state.selected.includes(task.id)}
                       disabled={state.busy}
-                      onClick={() => onCancel([task.id])}
-                    >
-                      取消任务
-                    </Button>
-                  ) : (
-                    task.status !== "succeeded" && (
+                      onCheckedChange={(checked) => workspace.select(task.id, checked === true)}
+                    />
+                  </ItemMedia>
+                  <ItemContent className="ste:min-w-0 ste:break-all">
+                    <div className="ste:flex ste:flex-wrap ste:items-center ste:gap-2">
+                      <span className="ste:break-words ste:text-sm ste:font-medium">
+                        {task.recordDisplayText}
+                      </span>
+                      <Badge
+                        variant={
+                          task.status === "failed"
+                            ? "destructive"
+                            : task.status === "running"
+                              ? "secondary"
+                              : "outline"
+                        }
+                      >
+                        {vectorLabels[task.status]}
+                      </Badge>
+                    </div>
+                    <p className="ste:flex ste:flex-wrap ste:gap-x-2 ste:text-xs ste:text-muted-foreground">
+                      <span>
+                        {task.groupName} · {task.source === "manual" ? "手动" : "自动"}
+                      </span>
+                      <span className="ste:whitespace-nowrap">
+                        {formatCompactTime(task.createdAt)}
+                      </span>
+                    </p>
+                    {task.waitReason && (
+                      <p className="ste:break-words ste:text-sm ste:text-muted-foreground">
+                        {task.waitReason}
+                      </p>
+                    )}
+                    {task.error && (
+                      <span role="alert" className="ste:text-xs ste:text-destructive">
+                        {task.error}
+                      </span>
+                    )}
+                  </ItemContent>
+                  <ItemActions className="ste:shrink-0">
+                    {task.status === "queued" || task.status === "running" ? (
                       <Button
                         size="sm"
-                        variant="outline"
+                        variant="destructive"
                         disabled={state.busy}
-                        onClick={() => void workspace.vectorAction([task.id], "retry")}
+                        onClick={() => onCancel([task.id])}
                       >
-                        重试
+                        取消任务
                       </Button>
-                    )
-                  )}
-                </ItemActions>
-              </Item>
-            </div>
-          ))}
-        </ItemGroup>
-      )}
-      <div className="ste:flex ste:items-center ste:justify-between ste:gap-2 ste:border-t ste:border-border ste:p-3">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={state.busy || state.vectorPage === 0}
-          onClick={() => workspace.setFilters(state.status, state.source, state.vectorPage - 1)}
-        >
-          上一页
-        </Button>
-        <span className="ste:text-xs ste:text-muted-foreground">
-          第 {state.vectorPage + 1} 页 · 共 {state.vectorTotal} 项
-        </span>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={state.busy || (state.vectorPage + 1) * 30 >= state.vectorTotal}
-          onClick={() => workspace.setFilters(state.status, state.source, state.vectorPage + 1)}
-        >
-          下一页
-        </Button>
-      </div>
-    </PageSection>
+                    ) : (
+                      task.status !== "succeeded" && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={state.busy}
+                          onClick={() => void workspace.vectorAction([task.id], "retry")}
+                        >
+                          重试
+                        </Button>
+                      )
+                    )}
+                  </ItemActions>
+                </Item>
+              </div>
+            ))}
+          </ItemGroup>
+        )}
+        {(state.vectorTotal > 30 || state.vectorPage > 0) && (
+          <div className="ste:flex ste:items-center ste:justify-between ste:gap-2 ste:border-t ste:border-border ste:p-3">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={state.busy || state.vectorPage === 0}
+              onClick={() => workspace.setFilters(state.status, state.source, state.vectorPage - 1)}
+            >
+              上一页
+            </Button>
+            <span className="ste:text-xs ste:text-muted-foreground">
+              第 {state.vectorPage + 1} 页 · 共 {state.vectorTotal} 项
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={state.busy || (state.vectorPage + 1) * 30 >= state.vectorTotal}
+              onClick={() => workspace.setFilters(state.status, state.source, state.vectorPage + 1)}
+            >
+              下一页
+            </Button>
+          </div>
+        )}
+      </PageSection>
+    </div>
   );
 }

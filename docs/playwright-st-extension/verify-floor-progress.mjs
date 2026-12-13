@@ -78,7 +78,12 @@ try {
     .locator("section")
     .filter({ has: page.getByText("填表进度", { exact: true }) })
     .first();
-  assert.equal(await coverage.locator("[data-coverage-floor]").count(), 12);
+  const cells = coverage.locator("[data-coverage-floor]");
+  assert.equal(await cells.count(), 0);
+  await button("逐层明细").click();
+  assert.equal(await cells.count(), 12);
+  await button("收起明细").click();
+  assert.equal(await cells.count(), 0);
   const gaps = coverage.getByRole("button", { name: /^填入楼层/ });
   assert.deepEqual(await gaps.allTextContents(), ["#7", "#9–#11"]);
   await gaps.last().click();

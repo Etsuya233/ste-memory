@@ -94,16 +94,19 @@ try {
   );
 
   await page.getByRole("tab", { name: "向量任务", exact: true }).click();
+  await button("暂停").waitFor();
+  assert.equal(await page.getByRole("button", { name: /取消选中|重试选中/ }).count(), 0);
+  assert.equal(await button("下一页").count(), 0);
   await button("暂停").click();
-  await button("开始").waitFor();
+  await button("继续").waitFor();
   await page.getByRole("combobox", { name: "向量任务状态" }).selectOption("failed");
   await page.locator('[data-vector-task="space-b-vector-failed"]').waitFor();
   await page.locator('[data-vector-task="space-b-vector-queued"]').waitFor({ state: "hidden" });
-  check("global pause stays visible under task filters", await button("开始").isVisible());
+  check("global pause stays visible under task filters", await button("继续").isVisible());
   await page.evaluate(() => window.frontendPreview.switchChat("a"));
   await page.getByRole("tab", { name: "向量任务", exact: true }).click();
   await page.locator('[data-vector-task="space-a-vector-queued"]').waitFor();
-  await button("开始").click();
+  await button("继续").click();
   await page.evaluate(() => window.frontendPreview.switchChat("b"));
   await page.getByRole("tab", { name: "向量任务", exact: true }).click();
   await button("暂停").waitFor();

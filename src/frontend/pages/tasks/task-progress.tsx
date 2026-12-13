@@ -26,8 +26,6 @@ const coverageLegend: readonly { status: CoverageStatus; count: CoverageCount }[
 
 /** 逐层方格每组楼层数（组下方标注起点楼层，换行时仍能对应楼层号）。 */
 const FLOOR_GROUP_SIZE = 10;
-/** 楼层数不超过此值时默认展开逐层方格，超过则先看比例条。 */
-const DETAIL_AUTO_EXPAND_LIMIT = 60;
 
 export function CoverageBar({
   coverage,
@@ -37,14 +35,14 @@ export function CoverageBar({
   /** 点击未计划区间时填入手动填表范围（未提供时不渲染区间按钮） */
   onSelectRange?: (range: { readonly from: number; readonly to: number }) => void;
 }) {
-  const [detailPreference, setDetailPreference] = useState<boolean | null>(null);
+  const [detail, setDetail] = useState(false);
   if (coverage.totalCount === 0) {
     return null;
   }
   const summary = coverageLegend
     .map(({ status, count }) => `${COVERAGE_STATUS_LABELS[status]} ${coverage[count]}`)
     .join("，");
-  const detail = detailPreference ?? coverage.totalCount <= DETAIL_AUTO_EXPAND_LIMIT;
+
   const untrackedRuns = coverage.runs.filter((run) => run.status === "untracked");
   return (
     <div className="ste:flex ste:flex-col ste:gap-2">
@@ -52,7 +50,7 @@ export function CoverageBar({
       <div
         role="img"
         aria-label={`楼层覆盖：${summary}`}
-        className="ste:flex ste:h-2.5 ste:w-full ste:overflow-hidden ste:rounded-full ste:border ste:border-foreground/25 ste:bg-muted"
+        className="ste:flex ste:h-2 ste:w-full ste:overflow-hidden ste:rounded-full ste:border ste:border-foreground/25 ste:bg-muted"
       >
         {coverage.runs.map((run) => (
           <div
@@ -66,7 +64,7 @@ export function CoverageBar({
           />
         ))}
       </div>
-      <div className="ste:flex ste:flex-wrap ste:gap-x-3 ste:gap-y-1 ste:text-xs ste:text-muted-foreground">
+      <div className="ste:flex ste:flex-wrap ste:gap-x-2 ste:gap-y-1 ste:text-xs ste:text-muted-foreground">
         {coverageLegend.map(({ status, count }) => (
           <span key={status} className="ste:inline-flex ste:items-center ste:gap-1">
             <span
@@ -77,37 +75,37 @@ export function CoverageBar({
           </span>
         ))}
       </div>
-      {untrackedRuns.length > 0 && onSelectRange && (
-        <div className="ste:flex ste:max-h-24 ste:flex-wrap ste:items-center ste:gap-1 ste:overflow-y-auto ste:p-0.5">
-          <span className="ste:mr-1 ste:text-xs ste:text-muted-foreground">
-            {COVERAGE_STATUS_LABELS.untracked}
-          </span>
-          {untrackedRuns.map((run) => (
-            <Button
-              key={`${run.from}-${run.to}`}
-              variant="outline"
-              size="xs"
-              className="ste:tabular-nums"
-              aria-label={`填入楼层 ${run.from === run.to ? run.from : `${run.from}–${run.to}`}`}
-              onClick={() => onSelectRange({ from: run.from, to: run.to })}
-            >
-              {run.from === run.to ? `#${run.from}` : `#${run.from}–#${run.to}`}
-            </Button>
-          ))}
-        </div>
-      )}
-      <div className="ste:flex ste:flex-col ste:gap-2">
+      <div className="ste:flex ste:flex-wrap ste:items-center ste:gap-1">
+        {untrackedRuns.length > 0 && onSelectRange && (
+          <div className="ste:flex ste:min-w-0 ste:flex-1 ste:max-h-24 ste:flex-wrap ste:items-center ste:gap-1 ste:overflow-y-auto ste:p-0.5">
+            <span className="ste:mr-1 ste:text-xs ste:text-muted-foreground">
+              {COVERAGE_STATUS_LABELS.untracked}
+            </span>
+            {untrackedRuns.map((run) => (
+              <Button
+                key={`${run.from}-${run.to}`}
+                variant="outline"
+                size="xs"
+                className="ste:tabular-nums"
+                aria-label={`填入楼层 ${run.from === run.to ? run.from : `${run.from}–${run.to}`}`}
+                onClick={() => onSelectRange({ from: run.from, to: run.to })}
+              >
+                {run.from === run.to ? `#${run.from}` : `#${run.from}–#${run.to}`}
+              </Button>
+            ))}
+          </div>
+        )}
         <Button
           variant="ghost"
           size="xs"
-          className="ste:self-start"
+          className="ste:ml-auto ste:text-muted-foreground"
           aria-expanded={detail}
-          onClick={() => setDetailPreference(!detail)}
+          onClick={() => setDetail(!detail)}
         >
-          {detail ? "收起逐层" : "展开逐层"}
+          {detail ? "收起明细" : "逐层明细"}
         </Button>
-        {detail && <FloorDetailGrid coverage={coverage} />}
       </div>
+      {detail && <FloorDetailGrid coverage={coverage} />}
     </div>
   );
 }
