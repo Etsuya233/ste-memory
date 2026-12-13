@@ -28,6 +28,7 @@ import type {
   SqlValue,
 } from "../../features/sql-console/sql-console.ts";
 import type {
+  CommittedEvaluation,
   SqliteConsoleResult,
   SqliteEntities,
   SqliteEntityKind,
@@ -49,12 +50,37 @@ const collections = {
 } as const;
 const isList = (field: MemoryField): boolean =>
   ["short_text_list", "multi_select", "multi_reference"].includes(field.type);
+type Write = (sql: string, bind: (string | number | null)[]) => void;
+
+// A statement must never outlive the batch or be reused after a schema change.
+function withPreparedWrites(db: Database, run: (write: Write) => void): void {
+  const statements = new Map<string, ReturnType<Database["prepare"]>>();
+  try {
+    run((sql, bind) => {
+      let statement = statements.get(sql);
+      if (!statement) {
+        statement = db.prepare(sql);
+        statements.set(sql, statement);
+      }
+      statement.bind(bind);
+      statement.step();
+      statement.reset(true);
+    });
+  } finally {
+    for (const statement of statements.values()) {
+      statement.finalize();
+    }
+  }
+}
+
 interface SpaceDatabase {
   databaseKey: string;
   write: Database;
   committed: Database;
   snapshot: MemorySpaceBackup;
   transaction: boolean;
+  version: string | undefined;
+  rawWrite: boolean;
 }
 
 /** The same engine runs in a dedicated browser Worker and in real-WASM Node tests. */
@@ -75,28 +101,101 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
     this.publicDatabase = new PublicSqlDatabase(sqlite);
   }
 
+  /** Copy SQLite pages inside the Worker. Never lend a live connection to an
+   * evaluation: its TEMP tables, authorizer and semantic module are session-local. */
+  private copyWriteDatabase(session: SpaceDatabase): Database | null {
+    const { capi } = this.sqlite;
+    const source = session.write;
+    if (session.transaction || session.rawWrite || !capi.sqlite3_get_autocommit(source.pointer!)) {
+      return null;
+    }
+    const db = this.newDatabase();
+    let complete = false;
+    try {
+      const backup = capi.sqlite3_backup_init(db.pointer!, "main", source.pointer!, "main");
+      if (!backup) {
+        return null;
+      }
+      let step;
+      try {
+        step = capi.sqlite3_backup_step(backup, -1);
+      } finally {
+        db.checkRc(capi.sqlite3_backup_finish(backup));
+      }
+      complete = step === capi.SQLITE_DONE;
+      return complete ? db : null;
+    } catch {
+      // Native backup may be unavailable or busy. Rebuild from the captured entities.
+      return null;
+    } finally {
+      if (!complete) {
+        db.close();
+      }
+    }
+  }
+
+  async openCommittedEvaluation(request: CommittedEvaluation): Promise<string | null> {
+    const session = this.spaces.get(request.spaceId);
+    if (!session || !session.version || session.version !== request.version) {
+      return null;
+    }
+    const db = this.copyWriteDatabase(session);
+    if (!db) {
+      return null;
+    }
+    try {
+      const schema = this.schema(db);
+      if (schema.tables.some((table) => sqliteIdentifierKey(table.key) === "semantic_scores")) {
+        throw new Error("业务表 Key 与语义函数保留名称冲突：semantic_scores");
+      }
+      if (request.displayUpdates.length) {
+        db.exec("BEGIN");
+        this.refreshDisplay(db, schema.tables, request.displayUpdates);
+        db.exec("COMMIT");
+      }
+      return this.registerEvaluation(db, schema, request.recordCount);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
+
+  private refreshDisplay(
+    db: Database,
+    tables: readonly MemoryTable[],
+    updates: CommittedEvaluation["displayUpdates"],
+  ): void {
+    const keys = new Map(tables.map((t) => [t.id, t.key]));
+    withPreparedWrites(db, (write) => {
+      for (const { tableId, id, displayText } of updates) {
+        const key = keys.get(tableId);
+        if (key === undefined) {
+          throw new Error("显示文本所属表不存在");
+        }
+        write(`UPDATE ${quote(key)} SET "$display_text"=? WHERE "$record_id"=?`, [displayText, id]);
+      }
+    });
+  }
+
+  private registerEvaluation(
+    db: Database,
+    schema: Pick<MemorySpaceBackup, "tables" | "fields">,
+    recordCount: number,
+  ): string {
+    const semantic = new SemanticScoresModule(this.sqlite, db, schema, recordCount);
+    const id = String(++this.evaluationSequence);
+    this.evaluations.set(id, { db, semantic });
+    return id;
+  }
+
   async openEvaluation(snapshot: MemorySpaceBackup): Promise<string> {
     if (snapshot.tables.some((table) => sqliteIdentifierKey(table.key) === "semantic_scores")) {
       throw new Error("业务表 Key 与语义函数保留名称冲突：semantic_scores");
     }
     const db = this.newDatabase();
     try {
-      db.exec("BEGIN");
-      this.store(db, "space", snapshot.space);
-      for (const kind of Object.keys(collections) as (keyof typeof collections)[]) {
-        for (const entity of snapshot[collections[kind]]) {
-          this.store(db, kind, entity);
-        }
-      }
-      for (const entry of snapshot.floorLedger) {
-        this.store(db, "floor", { ...entry, id: String(entry.floor) });
-      }
-      this.rebuild(db);
-      db.exec("COMMIT");
-      const id = String(++this.evaluationSequence);
-      const semantic = new SemanticScoresModule(this.sqlite, db, snapshot);
-      this.evaluations.set(id, { db, semantic });
-      return id;
+      this.populate(db, snapshot);
+      return this.registerEvaluation(db, snapshot, snapshot.records.length);
     } catch (error) {
       db.close();
       throw error;
@@ -454,7 +553,14 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
     let semantic = this.consoleModules.get(db);
     if (!semantic) {
       // This module only detects native query plans. Scoring runs in the shared snapshot executor.
-      semantic = new SemanticScoresModule(this.sqlite, db, this.session(spaceId).snapshot, false);
+      const snapshot = this.session(spaceId).snapshot;
+      semantic = new SemanticScoresModule(
+        this.sqlite,
+        db,
+        snapshot,
+        snapshot.records.length,
+        false,
+      );
       this.consoleModules.set(db, semantic);
     }
     const { capi, wasm } = this.sqlite;
@@ -668,21 +774,10 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
     });
     return db;
   }
-  async importSpace(snapshot: MemorySpaceBackup): Promise<void> {
+  async importSpace(snapshot: MemorySpaceBackup, version?: string): Promise<void> {
     const db = this.newDatabase();
     try {
-      db.exec("BEGIN");
-      this.store(db, "space", snapshot.space);
-      for (const kind of Object.keys(collections) as (keyof typeof collections)[]) {
-        for (const entity of snapshot[collections[kind]]) {
-          this.store(db, kind, entity);
-        }
-      }
-      for (const entry of snapshot.floorLedger) {
-        this.store(db, "floor", { ...entry, id: String(entry.floor) });
-      }
-      this.rebuild(db);
-      db.exec("COMMIT");
+      this.populate(db, snapshot);
     } catch (error) {
       db.close();
       throw error;
@@ -695,6 +790,8 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
       committed,
       snapshot: structuredClone(snapshot),
       transaction: false,
+      version,
+      rawWrite: false,
     };
     this.spaces.set(snapshot.space.id, session);
     try {
@@ -712,14 +809,29 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
     old?.write.close();
     old?.committed.close();
   }
+  private populate(db: Database, snapshot: MemorySpaceBackup): void {
+    db.exec("BEGIN");
+    withPreparedWrites(db, (write) => {
+      this.store(write, "space", snapshot.space);
+      for (const kind of Object.keys(collections) as (keyof typeof collections)[]) {
+        for (const entity of snapshot[collections[kind]]) {
+          this.store(write, kind, entity);
+        }
+      }
+      for (const entry of snapshot.floorLedger) {
+        this.store(write, "floor", { ...entry, id: String(entry.floor) });
+      }
+    });
+    this.rebuild(db);
+    db.exec("COMMIT");
+  }
   private store(
-    db: Database,
+    write: Write,
     kind: SqliteEntityKind,
     entity: SqliteEntities[SqliteEntityKind],
   ): void {
     const id = "evidence_id" in entity ? entity.evidence_id : entity.id;
-    this.rows(
-      db,
+    write(
       "INSERT INTO __entities(kind,id,data) VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data",
       [kind, id, JSON.stringify(entity)],
     );
@@ -860,7 +972,8 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
     for (const row of existing) {
       db.exec(`DROP TABLE ${quote(row.name as string)}`);
     }
-    const { tables, fields } = this.schema(db);
+    const schema = this.schema(db);
+    const { tables, fields } = schema;
     // Stable ID tables keep foreign-key targets alive while editable schema is rebuilt.
     // This also permits mutually referencing table definitions and cyclic record graphs.
     for (const table of tables) {
@@ -869,11 +982,13 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
       );
     }
     const records = this.entities(db, "record");
-    for (const record of records) {
-      this.rows(db, `INSERT OR IGNORE INTO ${quote(this.keysName(record.tableId))} VALUES(?)`, [
-        record.id,
-      ]);
-    }
+    withPreparedWrites(db, (write) => {
+      for (const record of records) {
+        write(`INSERT OR IGNORE INTO ${quote(this.keysName(record.tableId))} VALUES(?)`, [
+          record.id,
+        ]);
+      }
+    });
     for (const table of tables) {
       const ids = records
         .filter((record) => record.tableId === table.id)
@@ -910,9 +1025,11 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
         `CREATE TABLE ${quote(this.listName(field))}(record_id TEXT NOT NULL REFERENCES ${quote(this.keysName(table.id))}(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,position INTEGER NOT NULL,value TEXT NOT NULL${target}${options},PRIMARY KEY(record_id,position),UNIQUE(record_id,value)) STRICT`,
       );
     }
-    for (const record of this.entities(db, "record")) {
-      this.writeRecord(db, record);
-    }
+    withPreparedWrites(db, (write) => {
+      for (const record of records) {
+        this.writeRecord(schema, record, write, true);
+      }
+    });
   }
   private listName(field: MemoryField): string {
     return `__list_${field.id}`;
@@ -920,13 +1037,20 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
   private keysName(tableId: string): string {
     return `__keys_${tableId}`;
   }
-  private writeRecord(db: Database, record: MemoryRecord): void {
-    const { tables, fields } = this.schema(db),
+  private writeRecord(
+    schema: Pick<MemorySpaceBackup, "tables" | "fields">,
+    record: MemoryRecord,
+    write: Write,
+    rebuilding = false,
+  ): void {
+    const { tables, fields } = schema,
       table = tables.find((table) => table.id === record.tableId);
     if (!table) {
       throw new Error(`记录的表不存在：${record.tableId}`);
     }
-    this.rows(db, `INSERT OR IGNORE INTO ${quote(this.keysName(table.id))} VALUES(?)`, [record.id]);
+    if (!rebuilding) {
+      write(`INSERT OR IGNORE INTO ${quote(this.keysName(table.id))} VALUES(?)`, [record.id]);
+    }
     const columns = fields.filter((field) => field.tableId === table.id);
     const names = [
       "$record_id",
@@ -951,8 +1075,7 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
             : value;
       }),
     ] as (string | number | null)[];
-    this.rows(
-      db,
+    write(
       `INSERT INTO ${quote(table.key)}(${names.map(quote).join(",")}) VALUES(${names.map(() => "?").join(",")}) ON CONFLICT(${quote("$record_id")}) DO UPDATE SET ${names
         .slice(1)
         .map((name) => `${quote(name)}=excluded.${quote(name)}`)
@@ -960,11 +1083,13 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
       values,
     );
     for (const field of columns.filter(isList)) {
-      this.rows(db, `DELETE FROM ${quote(this.listName(field))} WHERE record_id=?`, [record.id]);
+      if (!rebuilding) {
+        write(`DELETE FROM ${quote(this.listName(field))} WHERE record_id=?`, [record.id]);
+      }
       const values = record.payload[field.id];
       if (values !== null && values !== undefined) {
         for (const [position, value] of (values as readonly string[]).entries()) {
-          this.rows(db, `INSERT INTO ${quote(this.listName(field))} VALUES(?,?,?)`, [
+          write(`INSERT INTO ${quote(this.listName(field))} VALUES(?,?,?)`, [
             record.id,
             position,
             value,
@@ -1005,9 +1130,11 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
     entity: SqliteEntities[K],
   ): Promise<void> {
     await this.mutation(spaceId, (db) => {
-      this.store(db, kind, entity);
+      this.store((sql, bind) => this.rows(db, sql, bind), kind, entity);
       if (kind === "record") {
-        this.writeRecord(db, entity as MemoryRecord);
+        this.writeRecord(this.schema(db), entity as MemoryRecord, (sql, bind) =>
+          this.rows(db, sql, bind),
+        );
       } else if (kind === "table" || kind === "field") {
         this.rebuild(db);
       }
@@ -1034,7 +1161,7 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
     session.write.exec("BEGIN");
     session.transaction = true;
   }
-  async commit(spaceId: string): Promise<void> {
+  async commit(spaceId: string, version?: string): Promise<void> {
     const session = this.session(spaceId);
     const missing = this.rows(session.write, "PRAGMA foreign_key_check");
     if (missing.length) {
@@ -1042,6 +1169,7 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
     }
     session.write.exec("COMMIT");
     session.transaction = false;
+    session.version = version;
     await this.publish(spaceId);
   }
   async rollback(spaceId: string): Promise<void> {
@@ -1063,27 +1191,54 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
     if (session.transaction) {
       throw new Error("不能发布尚未提交的 SQLite 数据");
     }
+    const db = this.copyWriteDatabase(session) ?? this.rebuildPublishedDatabase(session);
+    try {
+      this.publicDatabase.published(db, this.publicSchema(db, session.databaseKey));
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+    session.committed.close();
+    session.committed = db;
+  }
+
+  private rebuildPublishedDatabase(session: SpaceDatabase): Database {
     const db = this.newDatabase();
     try {
       db.exec("BEGIN");
-      for (const row of this.rows(session.write, "SELECT kind,id,data FROM __entities")) {
-        this.rows(db, "INSERT INTO __entities VALUES(?,?,?)", [
-          row.kind as string,
-          row.id as string,
-          row.data as string,
-        ]);
-      }
+      withPreparedWrites(db, (write) => {
+        for (const row of this.rows(session.write, "SELECT kind,id,data FROM __entities")) {
+          write("INSERT INTO __entities VALUES(?,?,?)", [
+            row.kind as string,
+            row.id as string,
+            row.data as string,
+          ]);
+        }
+      });
       this.rebuild(db);
       db.exec("COMMIT");
     } catch (error) {
       db.close();
       throw error;
     }
-    this.publicDatabase.published(db, this.publicSchema(db, session.databaseKey));
-    session.committed.close();
-    session.committed = db;
+    return db;
   }
   async exec(input: SqliteExecution): Promise<Record<string, unknown>[]> {
+    if (!input.displayUpdates?.length || (input.access ?? "read") !== "read") {
+      return this.execute(input);
+    }
+    // Agent display text is a read-time projection. Discard it even inside a task transaction.
+    const db = this.database(input.spaceId, input.view ?? "committed");
+    db.exec("SAVEPOINT __read_display");
+    try {
+      this.refreshDisplay(db, this.entities(db, "table"), input.displayUpdates);
+      return this.execute(input);
+    } finally {
+      db.exec("ROLLBACK TO __read_display; RELEASE __read_display");
+    }
+  }
+
+  private execute(input: SqliteExecution): Record<string, unknown>[] {
     const {
       spaceId,
       sql,
@@ -1096,6 +1251,10 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
     } = input;
     const db = this.database(spaceId, view),
       capi = this.sqlite.capi;
+    // Raw host SQL can edit the projection independently of __entities.
+    if (access === "host" && view === "write") {
+      this.session(spaceId).rawWrite = true;
+    }
     if (access === "write") {
       throw new Error("业务写入须通过记忆操作端口，以维护修订、证据和字段关系");
     }

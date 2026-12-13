@@ -1,3 +1,4 @@
+import type { Sqlite3Static } from "@sqlite.org/sqlite-wasm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createInProcessSqliteMemoryClient } from "../sqlite/node-client.ts";
 import { SqliteMemoryStore, type SqliteRepositories } from "./sqlite-memory-store.ts";
@@ -118,6 +119,189 @@ describe("SqliteMemoryStore with real SQLite committed snapshots", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await client.close();
+  });
+
+  it("pins a managed commit, refreshes display text and ignores console edits", async () => {
+    const snapshot = { ...unit, records: [row("r", "甲")] };
+    await store.replace(snapshot);
+    const port = store.evaluationSql(snapshot);
+    const slow = vi.spyOn(client, "openEvaluation");
+    await client.executeConsole(id(), "UPDATE characters SET name='控制台'");
+    const fresh = { ...snapshot, records: [{ ...snapshot.records[0]!, displayText: "最新" }] };
+    const sessionId = await port.openEvaluation(fresh);
+    expect(slow).not.toHaveBeenCalled();
+    const read = async (session: string) =>
+      (
+        await port.evaluateMacro({
+          sessionId: session,
+          sql: 'SELECT name,"$display_text" FROM characters',
+          sources: [],
+        })
+      ).rows;
+    expect(await read(sessionId)).toEqual([["甲", "最新"]]);
+    expect(
+      (await client.exec({ spaceId: id(), sql: "SELECT name FROM characters" }))[0]?.name,
+    ).toBe("控制台");
+    expect(
+      (
+        await client.exec({
+          spaceId: id(),
+          view: "write",
+          sql: 'SELECT "$display_text" AS label FROM characters',
+        })
+      )[0]?.label,
+    ).toBe("甲");
+    const token = await store.begin(id());
+    await client.putEntity(id(), "record", row("r", "乙"));
+    const pending = await port.openEvaluation(fresh);
+    expect(slow).toHaveBeenCalledTimes(1);
+    expect(await read(pending)).toEqual([["甲", "最新"]]);
+    await store.commitTask(id(), token);
+    const stale = await port.openEvaluation(fresh);
+    expect(slow).toHaveBeenCalledTimes(2);
+    expect(await read(stale)).toEqual([["甲", "最新"]]);
+    expect(await read(sessionId)).toEqual([["甲", "最新"]]);
+    const next = (await store.snapshot(id()))!;
+    const current = await store.evaluationSql(next).openEvaluation(next);
+    expect(slow).toHaveBeenCalledTimes(2);
+    expect(await read(current)).toEqual([["乙", "乙"]]);
+    await store.replace(unit);
+    const reloaded = await port.openEvaluation(fresh);
+    expect(slow).toHaveBeenCalledTimes(3);
+    expect(await read(reloaded)).toEqual([["甲", "最新"]]);
+    for (const sid of [sessionId, pending, stale, current, reloaded]) {
+      await port.closeEvaluation(sid);
+    }
+  });
+
+  it("keeps the read-only authorizer, semantic sources and limits on a native copy", async () => {
+    const snapshot: MemorySpaceBackup = {
+      ...unit,
+      tables: [
+        {
+          ...unit.tables[0]!,
+          vectorIndex: {
+            enabled: true,
+            source: "custom",
+            updateMode: "manual",
+            groups: [{ id: "g", key: "people", name: "人物", fieldIds: [unit.fields[0]!.id] }],
+          },
+        },
+      ],
+      records: [row("a", "甲"), row("b", "乙")],
+    };
+    await store.replace(snapshot);
+    const slow = vi.spyOn(client, "openEvaluation");
+    const port = store.evaluationSql(snapshot);
+    const sessionId = await port.openEvaluation(snapshot);
+    expect(slow).not.toHaveBeenCalled();
+    const read = (sql: string) =>
+      port.evaluateSemanticSql({ sessionId, sql, sources: [], maxRows: 1 });
+    await expect(read("SELECT * FROM __entities")).rejects.toThrow();
+    await expect(read("DELETE FROM characters")).rejects.toThrow();
+    expect(await read('SELECT name FROM characters ORDER BY "$record_id"')).toMatchObject({
+      status: "complete",
+      rows: [["甲"]],
+      truncated: true,
+    });
+    const sql = `SELECT c.name, s.score FROM characters c JOIN semantic_scores('characters','["people"]','谁') s ON c."$record_id"=s.record_id`;
+    const first = await read(sql);
+    expect(first.status).toBe("needs-semantic-source");
+    if (first.status === "needs-semantic-source") {
+      expect(
+        await port.evaluateSemanticSql({
+          sessionId,
+          sql,
+          sources: [
+            { ...first.request, rows: [{ recordId: "b", groupKey: "people", score: 0.75 }] },
+          ],
+        }),
+      ).toMatchObject({ status: "complete", rows: [["乙", 0.75]] });
+    }
+    await port.closeEvaluation(sessionId);
+    await expect(read("SELECT 1")).rejects.toThrow();
+  });
+
+  it("limits Agent display updates to one successful or failed read inside a task", async () => {
+    const token = await store.begin(id());
+    const record = row("r", "原文");
+    await client.putEntity(id(), "record", record);
+    const read = {
+      spaceId: id(),
+      view: "write" as const,
+      sql: 'SELECT "$display_text" AS label FROM characters',
+    };
+    const displayUpdates = [{ ...record, displayText: "新模板" }];
+    expect(await client.exec({ ...read, displayUpdates })).toEqual([{ label: "新模板" }]);
+    expect(await client.exec(read)).toEqual([{ label: "原文" }]);
+    await expect(
+      client.exec({ ...read, displayUpdates, sql: "DELETE FROM characters" }),
+    ).rejects.toThrow();
+    expect(await client.exec(read)).toEqual([{ label: "原文" }]);
+    await store.commitTask(id(), token);
+    const next = (await store.snapshot(id()))!;
+    const slow = vi.spyOn(client, "openEvaluation");
+    await client.closeEvaluation(await store.evaluationSql(next).openEvaluation(next));
+    expect(slow).not.toHaveBeenCalled();
+  });
+
+  it("never publishes or copies raw host edits to the write projection", async () => {
+    const snapshot = { ...unit, records: [row("r", "原文")] };
+    await store.replace(snapshot);
+    await client.exec({
+      spaceId: id(),
+      view: "write",
+      access: "host",
+      sql: "UPDATE characters SET name='临时'",
+    });
+    await client.publish(id());
+    expect(await client.exec({ spaceId: id(), sql: "SELECT name FROM characters" })).toEqual([
+      { name: "原文" },
+    ]);
+    const slow = vi.spyOn(client, "openEvaluation");
+    const sessionId = await store.evaluationSql(snapshot).openEvaluation(snapshot);
+    expect(slow).toHaveBeenCalledOnce();
+    expect(
+      (await client.evaluateMacro({ sessionId, sql: "SELECT name FROM characters", sources: [] }))
+        .rows,
+    ).toEqual([["原文"]]);
+    await client.closeEvaluation(sessionId);
+  });
+
+  it("falls back for detached snapshots, rollback and failed native copies", async () => {
+    const other = { ...unit, records: [row("other", "独立")] };
+    const slow = vi.spyOn(client, "openEvaluation");
+    const port = store.evaluationSql(unit);
+    const detached = await store.evaluationSql(other).openEvaluation(other);
+    expect(
+      (
+        await port.evaluateMacro({
+          sessionId: detached,
+          sql: "SELECT name FROM characters",
+          sources: [],
+        })
+      ).rows,
+    ).toEqual([["独立"]]);
+    await port.closeEvaluation(detached);
+    const token = await store.begin(id());
+    await client.putEntity(id(), "record", row("x", "未提交"));
+    await store.rollbackTask(id(), token);
+    await port.closeEvaluation(await port.openEvaluation(unit));
+    expect(slow).toHaveBeenCalledTimes(1);
+    const capi = (client as unknown as { sqlite: Sqlite3Static }).sqlite.capi;
+    const fail = vi.spyOn(capi, "sqlite3_backup_step").mockReturnValueOnce(capi.SQLITE_BUSY);
+    const finish = vi.spyOn(capi, "sqlite3_backup_finish");
+    const fallback = await port.openEvaluation(unit);
+    expect(fail).toHaveBeenCalledOnce();
+    expect(finish).toHaveBeenCalledOnce();
+    expect(slow).toHaveBeenCalledTimes(2);
+    await port.closeEvaluation(fallback);
+    fail.mockReturnValueOnce(capi.SQLITE_BUSY);
+    await store.replace(other);
+    expect(await client.exec({ spaceId: id(), sql: "SELECT name FROM characters" })).toEqual([
+      { name: "独立" },
+    ]);
+    expect(fail).toHaveBeenCalledTimes(2);
   });
 
   it("keeps the first batch committed when the next batch rolls back", async () => {

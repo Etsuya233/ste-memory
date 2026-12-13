@@ -53,7 +53,8 @@ export class SemanticScoresModule {
   constructor(
     sqlite: Sqlite3Static,
     db: Database,
-    snapshot: MemorySpaceBackup,
+    snapshot: Pick<MemorySpaceBackup, "tables" | "fields">,
+    recordCount: number,
     initializeSchema = true,
   ) {
     const { capi, wasm } = sqlite;
@@ -61,7 +62,7 @@ export class SemanticScoresModule {
     const Module = capi.sqlite3_module as unknown as { new (): NativeModule };
     const textPointer = wasm.xWrap("sqlite3_value_text", "*", ["*"]) as (pointer: number) => number;
     const decoder = new TextDecoder();
-    const estimatedRows = BigInt(snapshot.records.length);
+    const estimatedRows = BigInt(recordCount);
     this.tables = structuredClone(snapshot.tables);
     this.fields = structuredClone(snapshot.fields);
     this.module = new Module().setupModule({

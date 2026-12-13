@@ -25,10 +25,13 @@ export interface SqliteMemoryStorePorts {
   readonly reportRefreshError: (error: unknown) => void;
 }
 
+// Versions only travel to the current Worker. Never reuse one across unloads or store instances.
+let snapshotSequence = 0;
+
 /** SQLite持有在线内容与事务；这里不管理任何本地空间缓存或辅助数据。 */
 export class SqliteMemoryStore {
   readonly client: SqliteMemoryClient;
-  readonly #managed = new Map<string, MemorySpaceBackup>();
+  readonly #managed = new Map<string, { snapshot: MemorySpaceBackup; version: string }>();
   readonly #writers = new Map<string, symbol>();
   readonly #idle = new Map<string, { promise: Promise<void>; resolve: () => void }>();
   #savepoint = 0;
@@ -70,8 +73,9 @@ export class SqliteMemoryStore {
     const token = owner ?? this.acquireWriter(id);
     this.assertWritable(id, token);
     try {
-      await this.client.importSpace(snapshot);
-      this.#managed.set(id, snapshot);
+      const version = String(++snapshotSequence);
+      await this.client.importSpace(snapshot, version);
+      this.#managed.set(id, { snapshot, version });
       this.publish(id);
     } finally {
       if (owner === undefined) {
@@ -222,15 +226,16 @@ export class SqliteMemoryStore {
   private async commitAndHandoff(
     spaceId: string,
   ): Promise<{ saving: Promise<void>; snapshot: MemorySpaceBackup }> {
+    const version = String(++snapshotSequence);
     try {
-      await this.client.commit(spaceId);
+      await this.client.commit(spaceId, version);
     } catch (error) {
       await this.client.rollback(spaceId);
       throw error;
     }
     try {
       const snapshot = await this.client.exportSpace(spaceId, "write");
-      this.#managed.set(spaceId, snapshot);
+      this.#managed.set(spaceId, { snapshot, version });
       this.publish(spaceId);
       // 返回对象避免 async 自动等待 saving。调用者同步交接快照后释放 writer，
       // 再在锁外等待网络；较早保存的 finally 不再触及新 writer。
@@ -244,12 +249,55 @@ export class SqliteMemoryStore {
   }
 
   managedSnapshot(spaceId: string): MemorySpaceBackup | undefined {
-    return this.#managed.get(spaceId);
+    return this.#managed.get(spaceId)?.snapshot;
+  }
+
+  /** Bind only the object captured from this store. The Worker rechecks the version
+   * after asynchronous display resolution, including unload/reimport races. */
+  evaluationSql(
+    snapshot: MemorySpaceBackup,
+  ): Pick<
+    SqliteMemoryClient,
+    "openEvaluation" | "closeEvaluation" | "evaluateMacro" | "evaluateSemanticSql"
+  > {
+    const spaceId = snapshot.space.id;
+    const current = this.#managed.get(spaceId);
+    if (!current || current.snapshot !== snapshot) {
+      return this.client;
+    }
+    const client = this.client;
+    return {
+      openEvaluation: async (fresh) => {
+        if (
+          fresh.space.id !== spaceId ||
+          fresh.records.length !== snapshot.records.length ||
+          fresh.records.some(
+            (r, i) =>
+              r.id !== snapshot.records[i]?.id || r.tableId !== snapshot.records[i]?.tableId,
+          )
+        ) {
+          return client.openEvaluation(fresh);
+        }
+        const displayUpdates = fresh.records
+          .filter((record, i) => record.displayText !== snapshot.records[i]?.displayText)
+          .map(({ tableId, id, displayText }) => ({ tableId, id, displayText }));
+        const session = await client.openCommittedEvaluation({
+          spaceId,
+          version: current.version,
+          recordCount: fresh.records.length,
+          displayUpdates,
+        });
+        return session ?? client.openEvaluation(fresh);
+      },
+      closeEvaluation: (id) => client.closeEvaluation(id),
+      evaluateMacro: (input) => client.evaluateMacro(input),
+      evaluateSemanticSql: (input) => client.evaluateSemanticSql(input),
+    };
   }
 
   async snapshot(spaceId: string): Promise<MemorySpaceBackup | undefined> {
     // The console may mutate the browsing connection. Space-level operations use the managed commit.
-    return this.#managed.get(spaceId);
+    return this.managedSnapshot(spaceId);
   }
 
   consolidateTask(

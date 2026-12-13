@@ -134,6 +134,7 @@ function harness(timeoutMs = 1000) {
 describe("生成时统一求值", () => {
   it.each(["full", "events"])("内置 %s 宏将单引用和多引用渲染为当前显示文本", async (name) => {
     const h = harness();
+    h.settings.macros = name === "full" ? [] : [{ ...definition(), enabled: false }];
     const stamp = "2026-10-28T00:00:00.000Z";
     const table = {
       memorySpaceId: "space",
@@ -278,6 +279,7 @@ describe("生成时统一求值", () => {
     try {
       h.started("regenerate", {}, false);
       await h.afterCommands("regenerate", {}, false, "测试");
+      expect(h.createBatch).not.toHaveBeenCalled();
       expect(h.expand(name)).toContain(
         "| 出航 | 林舟（船长） | 苏月（医师）、林舟（船长） | person-1、海上 |",
       );

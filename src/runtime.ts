@@ -47,6 +47,7 @@ import {
   effectiveVectorIndexGroups,
   type MemoryEvidenceId,
   type MemoryFieldId,
+  type MemoryRecord,
   type MemoryRecordHistoryId,
   type MemoryRecordId,
   type MemoryRevisionId,
@@ -368,6 +369,7 @@ export async function startSteMemory(
         throw new Error(`记忆空间不存在: ${id}`);
       }
       const allowedTables: Record<string, readonly string[]> = {};
+      const displayUpdates: Pick<MemoryRecord, "tableId" | "id" | "displayText">[] = [];
       const display = createReadTimeDisplayTextResolver({
         getTable: (tableId) => repos.tables.find(id, tableId),
         getFields: (tableId) => repos.fields.list(id, tableId),
@@ -385,14 +387,11 @@ export async function startSteMemory(
             .map((field) => field.key),
         ];
         // Display values depend on referenced records; refresh the SQL projection without creating revisions.
-        const quotedTable = `"${table.key.replaceAll('"', '""')}"`;
         for (const record of await repos.records.list(id, table.id)) {
-          await sqlite.exec({
-            spaceId: id,
-            view,
-            access: "host",
-            sql: `UPDATE ${quotedTable} SET "$display_text"=? WHERE "$record_id"=?`,
-            bind: [await display(record), record.id],
+          displayUpdates.push({
+            tableId: table.id,
+            id: record.id,
+            displayText: await display(record),
           });
         }
       }
@@ -402,6 +401,7 @@ export async function startSteMemory(
         view,
         access: "read",
         allowedTables,
+        displayUpdates,
         maxRows: 101,
         budgetMs: 1000,
       });
@@ -815,7 +815,7 @@ export async function startSteMemory(
         }) === revision,
     });
     return {
-      sql: sqlite,
+      sql: memoryStore.evaluationSql(snapshot),
       vectors: vectorRepository,
       embedding: batchEmbedding,
       rerankSettings,

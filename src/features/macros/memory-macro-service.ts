@@ -681,6 +681,9 @@ export class MemoryMacroService {
             );
           }
         }
+        if (![...results.values()].some((result) => result.status === "running")) {
+          return;
+        }
         batch = await this.#ports.createBatch(snapshot, {
           lastUserMessage,
           signal: controller.signal,
