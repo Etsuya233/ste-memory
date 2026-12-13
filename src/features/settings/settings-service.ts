@@ -153,6 +153,10 @@ export class SettingsService {
     await this.dependencies.refreshMemoryMacros();
   }
 
+  setAppearance(appearance: PluginSettings["appearance"]): void {
+    this.dependencies.store.write({ ...this.read(), appearance });
+  }
+
   setEntryPlacement(entryPlacement: EntryPlacement): void {
     this.save({ ...this.read(), entryPlacement });
   }

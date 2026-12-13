@@ -1,0 +1,171 @@
+/* Keep the solid background token for menus, dialogs and sticky table headers. */
+#ste-memory-app {
+  background: transparent;
+  isolation: isolate;
+}
+#ste-memory-app::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--background);
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  #ste-memory-app::before {
+    background: var(--stm-panel, var(--background));
+    -webkit-backdrop-filter: blur(var(--stm-blur, 0px));
+    backdrop-filter: blur(var(--stm-blur, 0px));
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  #ste-memory-app::before {
+    background: var(--background);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+.stm-luma [data-page-section] {
+  background-color: var(--stm-surface, transparent);
+}
+
+@layer base {
+  /* Only theme the standard controls. Keep round toggles and explicitly square rows. */
+  .stm-luma[data-custom-field]
+    :is([data-slot="input"], [data-slot="native-select"], [data-slot="textarea"]) {
+    background-color: var(
+      --stm-field,
+      color-mix(in oklab, var(--input) 50%, transparent)
+    ) !important;
+  }
+  .stm-luma[data-custom-radius]
+    :is([data-slot="input"], [data-slot="native-select"], [data-slot="textarea"]),
+  .stm-luma[data-custom-radius] [data-slot="button"]:not([class*="rounded-none"]) {
+    border-radius: var(--stm-control-radius, 1.625rem) !important;
+  }
+  .stm-luma [data-slot="switch"][aria-checked="true"] [data-slot="switch-thumb"] {
+    background-color: var(--primary-foreground) !important;
+  }
+}
+.stm-luma .stm-theme-option {
+  display: flex;
+  flex-direction: column;
+  padding: 7px;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  cursor: pointer;
+  appearance: none;
+  border: 1px solid var(--border);
+  background: transparent;
+  border-radius: calc(var(--radius) * 1.2);
+  color: var(--foreground);
+  text-align: left;
+}
+.stm-luma .stm-theme-option > span:last-child {
+  max-width: 100%;
+  padding-inline-start: 3px;
+}
+.stm-luma .stm-theme-option:hover {
+  background-color: color-mix(in srgb, var(--foreground) 5%, transparent);
+}
+.stm-luma .stm-theme-option[aria-pressed="true"] {
+  border-color: var(--foreground);
+  box-shadow: inset 0 0 0 1px var(--foreground);
+  font-weight: 600;
+}
+.stm-luma .stm-theme-option:focus-visible,
+.stm-luma .stm-range:focus-visible,
+.stm-luma .stm-color:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.stm-luma .stm-sample {
+  display: block;
+  width: 100%;
+  padding: 6px;
+  border: 1px solid;
+  background-image:
+    radial-gradient(ellipse at left top, #a7b5d48c, transparent 85%),
+    linear-gradient(130deg, transparent 52%, #8caeae59 52%, #67728c80);
+}
+.stm-luma .stm-sample-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px;
+  box-shadow: 0 1px 4px #0002;
+  backdrop-filter: blur(calc(var(--stm-blur) * 0.25));
+}
+.stm-luma .stm-sample-line,
+.stm-luma .stm-sample-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+.stm-luma .stm-sample-line span {
+  background: currentColor;
+  opacity: 0.84;
+  width: 39%;
+  height: 4px;
+  border-radius: 2px;
+}
+.stm-luma .stm-sample-line i {
+  display: flex;
+  justify-content: flex-end;
+  padding: 2px;
+  border-radius: 10px;
+  width: 20px;
+  height: 10px;
+}
+.stm-luma .stm-sample-line i::after {
+  content: "";
+  width: 7px;
+  background: var(--sample-thumb);
+  border-radius: 6px;
+}
+.stm-luma .stm-sample-input {
+  display: block;
+  height: 11px;
+}
+.stm-luma .stm-sample-actions {
+  justify-content: flex-end;
+}
+.stm-luma .stm-sample-actions i {
+  width: 28%;
+  height: 11px;
+}
+.stm-luma .stm-sample-actions i:first-child {
+  border: 1px solid currentColor;
+  opacity: 0.26;
+}
+.stm-luma .stm-range,
+.stm-luma .stm-color {
+  cursor: pointer;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  box-shadow: none;
+  background: transparent;
+  height: 32px;
+  border: none;
+}
+.stm-luma .stm-range {
+  width: 100%;
+  accent-color: var(--primary);
+}
+.stm-luma .stm-color {
+  width: 36px;
+}
+.stm-luma .stm-color::-webkit-color-swatch-wrapper {
+  padding: 3px;
+}
+.stm-luma .stm-color::-webkit-color-swatch {
+  border-radius: 7px;
+  border: 1px solid var(--border);
+}
+.stm-luma .stm-color::-moz-color-swatch {
+  border-radius: 7px;
+  border: 1px solid var(--border);
+}

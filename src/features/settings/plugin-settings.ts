@@ -1,3 +1,4 @@
+import { defaultAppearance, parseAppearance, type Appearance } from "./appearance.ts";
 import {
   DEFAULT_HISTORY_SETTINGS,
   validateHistorySettings,
@@ -87,6 +88,8 @@ export interface PluginSettings {
   readonly cleaningRules: readonly CleaningRule[];
   /** 表格预设（spec table-presets）：用户预设库 + 新空间默认预设（全局，不随对话切换） */
   readonly tablePresets: TablePresetSettings;
+  /** 工作台外观和个人主题，全局生效。 */
+  readonly appearance: Appearance;
   /** 面板入口位置（面板入口）：顶部导航栏 / 底部魔法棒 / 两者；默认顶部（老用户零感知） */
   readonly entryPlacement: EntryPlacement;
 }
@@ -112,6 +115,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   cleaningSchemaVersion: CLEANING_SCHEMA_VERSION,
   cleaningRules: [],
   tablePresets: DEFAULT_TABLE_PRESET_SETTINGS,
+  appearance: defaultAppearance,
   entryPlacement: "top",
 };
 
@@ -187,6 +191,7 @@ export function mergeSettings(raw: unknown): PluginSettings {
         ? migrateMemoryViews(source.memoryViews ?? [], "legacy-global")
         : parseMemoryMacros(source.macros),
     tablePresets: mergeTablePresetSettings(source.tablePresets),
+    appearance: parseAppearance(source.appearance),
     entryPlacement: isEntryPlacement(source.entryPlacement)
       ? source.entryPlacement
       : DEFAULT_SETTINGS.entryPlacement,

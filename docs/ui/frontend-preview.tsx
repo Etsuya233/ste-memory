@@ -1,3 +1,4 @@
+import { useAppearance } from "../../src/frontend/host/use-appearance.ts";
 import { MemoryCommitPersistenceError } from "../../src/features/memory/index.ts";
 import { MEMORY_SNAPSHOT_SCHEMA_VERSION } from "../../src/features/memory-snapshot/snapshot.ts";
 import { parseMemoryMacros } from "../../src/features/macros/macro-expression.ts";
@@ -1224,7 +1225,8 @@ function Preview() {
     snapshotSaveFixture.getSnapshot,
   );
   const [status, setStatus] = useState<SpaceContextStatus | undefined>(activeStatus);
-  const [tone, setTone] = useState<"light" | "dark">(
+  const appearance = useAppearance(
+    settingsService,
     location.search.includes("dark") ? "dark" : "light",
   );
   const [open, setOpen] = useState(true);
@@ -1428,7 +1430,7 @@ function Preview() {
   return (
     <>
       <Button onClick={() => setOpen(true)}>打开预览</Button>
-      <FrontendPanel open={open} tone={tone}>
+      <FrontendPanel open={open} appearance={appearance}>
         <div className="ste:flex ste:h-full ste:flex-col">
           <div className="ste:flex ste:shrink-0 ste:items-center ste:gap-3 ste:border-b ste:border-border ste:bg-muted ste:px-4 ste:py-2">
             <span className="ste:text-xs ste:text-muted-foreground">预览对话</span>
@@ -1461,7 +1463,7 @@ function Preview() {
               persistence={persistence}
               hasPendingSnapshotWrites={snapshotSaveFixture.hasPendingWrites}
               onClose={() => setOpen(false)}
-              onToggleTone={() => setTone(tone === "light" ? "dark" : "light")}
+              onToggleTone={appearance.toggleTone}
               onRetryContext={() => switchChat(current)}
               onRecoverFileSnapshot={async (preview) => {
                 if (preview !== status) {
@@ -1490,7 +1492,7 @@ function Preview() {
         </div>
       </FrontendPanel>
       <AutoFillToasts
-        tone={tone}
+        appearance={appearance}
         panelOpen={open}
         identity={contexts[current].chatKey}
         onOpenTasks={openTasks}

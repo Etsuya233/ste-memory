@@ -1,3 +1,4 @@
+import { useAppearance } from "./use-appearance.ts";
 import { createRoot } from "react-dom/client";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { chatIdentityKey } from "../../features/chat-binding/chat-space-manager.ts";
@@ -114,9 +115,7 @@ function StFrontend({
     [runtime],
   );
   const queryStore = runtime.queryChat.store;
-  const [tone, setTone] = useState<"light" | "dark">(() =>
-    matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
-  );
+  const appearance = useAppearance(runtime.settingsService);
   const status = useSyncExternalStore(
     (listener) => runtime.manager.onStatusChange(listener),
     () => runtime.manager.getStatus(),
@@ -252,7 +251,7 @@ function StFrontend({
         open={open}
         onOpen={() => setOpen(true)}
       />
-      <FrontendPanel open={open} tone={tone}>
+      <FrontendPanel open={open} appearance={appearance}>
         <WorkbenchApp
           taskNavigationRequest={taskNavigationRequest}
           workspace={workspace}
@@ -271,7 +270,7 @@ function StFrontend({
           writeBlockReason={writeBlockReason ?? undefined}
           hasPendingSnapshotWrites={() => runtime.persistence.hasPendingWrites()}
           onClose={() => setOpen(false)}
-          onToggleTone={() => setTone(tone === "light" ? "dark" : "light")}
+          onToggleTone={appearance.toggleTone}
           onRetryContext={() => runtime.manager.syncToCurrentChat()}
           onRecoverFileSnapshot={(preview) => runtime.manager.recoverFileSnapshot(preview)}
           onResolveBranch={(action) => {
@@ -290,7 +289,7 @@ function StFrontend({
         />
       </FrontendPanel>
       <AutoFillToasts
-        tone={tone}
+        appearance={appearance}
         panelOpen={open}
         identity={chatIdentityKey(runtime.adapter.getChatSnapshot())}
         onOpenTasks={openTasks}

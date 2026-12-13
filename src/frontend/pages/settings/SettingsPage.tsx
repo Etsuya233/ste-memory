@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { AppearanceContext } from "../../appearance/context.ts";
+import { AppearancePage } from "./appearance-page.tsx";
+import { useContext, useState } from "react";
 import type { ChatSnapshotSaveStatus } from "../../../features/chat-mirror/chat-snapshot-persistence.ts";
 import { SnapshotSyncControl } from "./snapshot-sync-control.tsx";
 import {
@@ -10,6 +12,7 @@ import {
   ListOrdered,
   MessagesSquare,
   Network,
+  Palette,
   Plug,
   ScanSearch,
   ScrollText,
@@ -60,6 +63,7 @@ export type { SettingsServices } from "./settings-actions.ts";
 export type SettingsSection =
   | "overview"
   | "basic"
+  | "appearance"
   | "connections"
   | "embedding"
   | "rerank"
@@ -233,6 +237,9 @@ export function SettingsPage(
   if (section === "history-settings") {
     return <MemoryHistorySettingsPage {...props} onBack={() => setSection("history")} />;
   }
+  if (section === "appearance") {
+    return <AppearancePage {...detailProps} />;
+  }
   if (section === "basic") {
     return <BasicSettingsPage {...detailProps} />;
   }
@@ -349,6 +356,7 @@ function SettingsOverview({
     }
   }
 
+  const appearance = useContext(AppearanceContext);
   const summaries = buildEntrySummaries(settings, context);
   const placement = { top: "顶栏", wand: "魔法棒", both: "顶栏和魔法棒" }[settings.entryPlacement];
   function entry(id: SettingsSection, label: string, Icon: LucideIcon, value = summaries[id]) {
@@ -389,7 +397,7 @@ function SettingsOverview({
       />
       <PageContent ref={scroll.ref} onScroll={scroll.onScroll} className="ste:@container">
         <div className="ste:space-y-3 ste:@min-[316px]:space-y-4">
-          <div className="ste:divide-y ste:divide-border ste:overflow-hidden ste:rounded-xl ste:border ste:border-border ste:@min-[670px]:grid ste:@min-[670px]:grid-cols-[0.9fr_1.2fr_1fr] ste:@min-[670px]:items-center ste:@min-[670px]:divide-x ste:@min-[670px]:divide-y-0 ste:@min-[670px]:py-1.5">
+          <div className="ste:divide-y ste:divide-border ste:overflow-hidden ste:rounded-xl ste:border ste:border-border ste:@min-[670px]:grid ste:@min-[670px]:grid-cols-[1fr_1.2fr_1fr_1.1fr] ste:@min-[670px]:items-center ste:@min-[670px]:divide-x ste:@min-[670px]:divide-y-0 ste:@min-[670px]:py-1.5">
             <div className="ste:flex ste:min-h-11 ste:items-center ste:px-4 ste:py-2.5">
               <SwitchField
                 label="启用记忆插件"
@@ -409,6 +417,7 @@ function SettingsOverview({
                 `${placement} · ${settings.fillAgentTimeoutSeconds} 秒`,
               )}
             </div>
+            <div>{entry("appearance", "外观", Palette, appearance?.name ?? "默认")}</div>
             <SnapshotSyncControl
               key={JSON.stringify([context?.chatKey, context?.spaceId])}
               status={persistence}

@@ -191,6 +191,7 @@ describe("mergeSettings（旧数据/损坏数据补齐默认值，向前兼容�
       cleaningSchemaVersion: 3,
       cleaningRules: [],
       tablePresets: { userPresets: [], defaultPresetId: "systemDefault" },
+      appearance: DEFAULT_SETTINGS.appearance,
       entryPlacement: "wand",
     };
     expect(mergeSettings(settings)).toEqual(settings);

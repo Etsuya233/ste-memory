@@ -1,5 +1,6 @@
 /* This entry deliberately excludes the legacy kit and page styles. */
 @import "./primitives/theme.css";
+@import "./appearance/appearance.css";
 @source "./";
 
 /* Keep the host glyph in flow so changing the icon never moves the drawer. */

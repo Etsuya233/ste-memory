@@ -1,3 +1,4 @@
+import type { AppearanceController } from "../appearance/context.ts";
 import { useLayoutEffect, useState } from "react";
 import type { AutoFillNotification } from "../../features/fill-tasks/auto-fill-service.ts";
 import { Toaster, toast, useToastManager } from "../primitives/toast.tsx";
@@ -83,10 +84,10 @@ function NotificationLifecycle({
 
 /** Global notices stay visible while the workbench is closed and share its theme. */
 export function AutoFillToasts({
-  tone,
+  appearance,
   ...props
 }: {
-  tone: "light" | "dark";
+  appearance: Pick<AppearanceController, "style" | "tone">;
   panelOpen: boolean;
   identity: string | undefined;
   onOpenTasks: (identity: string) => void;
@@ -99,7 +100,8 @@ export function AutoFillToasts({
         ref={setSurface}
         popover="manual"
         className="stm-luma"
-        data-tone={tone}
+        data-tone={appearance.tone}
+        style={appearance.style}
       />
       <Toaster container={surface} limit={3}>
         <NotificationLifecycle surface={surface} {...props} />
