@@ -13,7 +13,12 @@ import type {
   VectorTaskStatus,
   VectorTaskSource,
 } from "../../../features/vector-index/types.ts";
-import { validateFloorRange, validateBlockSize } from "../../models/tasks/task-panel-model.ts";
+import {
+  buildCoverageViewModel,
+  type CoverageViewModel,
+  validateFloorRange,
+  validateBlockSize,
+} from "../../models/tasks/task-panel-model.ts";
 import type { RecordsContext } from "../records-workspace.ts";
 import { MemoryCommitPersistenceError } from "../../../features/memory/index.ts";
 
@@ -43,12 +48,20 @@ export interface TasksServices {
   messageCount: () => number;
   assertContext: (context: RecordsContext) => void;
 }
+interface FillRangeDraft {
+  readonly from: string;
+  readonly to: string;
+  readonly block: string;
+}
+
 export interface TasksSnapshot {
   context: RecordsContext | null;
   pending: readonly FillTaskView[];
   history: readonly FillTaskView[];
   ledger: readonly FloorLedgerEntry[];
   messageCount: number;
+  coverage: CoverageViewModel | null;
+  fillDraft: FillRangeDraft | null;
   vectors: readonly VectorTask[];
   vectorTotal: number;
   vectorPage: number;
@@ -77,6 +90,8 @@ const empty = (): TasksSnapshot => ({
   history: [],
   ledger: [],
   messageCount: 0,
+  coverage: null,
+  fillDraft: null,
   vectors: [],
   vectorTotal: 0,
   vectorPage: 0,
@@ -96,10 +111,28 @@ const empty = (): TasksSnapshot => ({
   notice: null,
 });
 
+// 默认范围跟随覆盖条的第一段未计划楼层，只有用户编辑过的范围才跨轮询和切页保留。
+export function resolveFillRange(state: TasksSnapshot, defaultBlock: string): FillRangeDraft {
+  if (state.fillDraft) {
+    return state.fillDraft;
+  }
+  const first = state.coverage?.runs.find((run) => run.status === "untracked");
+  return {
+    from: first ? String(first.from) : "",
+    to: first ? String(first.to) : "",
+    block: defaultBlock,
+  };
+}
+
+function scopeKey(context: RecordsContext) {
+  return JSON.stringify([context.chatKey, context.spaceId]);
+}
+
 export class TasksWorkspace {
   private state = empty();
   private listeners = new Set<() => void>();
   private drafts = new Map<string, string>();
+  private fillDrafts = new Map<string, FillRangeDraft>();
   private pendingOperations = new Set<string>();
   private generation = 0;
   private pollVersion = 0;
@@ -160,12 +193,9 @@ export class TasksWorkspace {
       context,
       vectorQueuePaused: this.services.settings.read().vectorQueuePaused,
       ...(context ? this.readChatConfig() : {}),
-      busy: context
-        ? this.pendingOperations.has(JSON.stringify([context.chatKey, context.spaceId]))
-        : false,
-      draft: context
-        ? (this.drafts.get(JSON.stringify([context.chatKey, context.spaceId])) ?? "")
-        : "",
+      busy: context ? this.pendingOperations.has(scopeKey(context)) : false,
+      draft: context ? (this.drafts.get(scopeKey(context)) ?? "") : "",
+      fillDraft: context ? (this.fillDrafts.get(scopeKey(context)) ?? null) : null,
     };
     this.publish({});
     if (this.active && !document.hidden) {
@@ -207,12 +237,20 @@ export class TasksWorkspace {
     if (!context) {
       throw new Error("请先打开对话");
     }
-    this.drafts.set(JSON.stringify([context.chatKey, context.spaceId]), draft);
+    this.drafts.set(scopeKey(context), draft);
     this.publish({ draft });
+  };
+  setFillDraft = (fillDraft: FillRangeDraft) => {
+    const context = this.state.context;
+    if (context) {
+      this.fillDrafts.set(scopeKey(context), fillDraft);
+      this.publish({ fillDraft });
+    }
   };
   discard = () => this.setDraft("");
   startPolling = () => {
     this.active = true;
+    this.publish({ coverage: null });
     let pollToken = ++this.pollVersion;
     const tick = async () => {
       const tickToken = pollToken;
@@ -230,6 +268,7 @@ export class TasksWorkspace {
       this.generation++;
       this.requested = false;
       if (!document.hidden) {
+        this.publish({ coverage: null });
         void tick();
       }
     };
@@ -307,6 +346,15 @@ export class TasksWorkspace {
             history,
             ledger,
             messageCount,
+            coverage: buildCoverageViewModel({
+              ledger,
+              chatLength: messageCount,
+              activeRange: undefined,
+              plannedRanges: pending.filter(
+                (task) =>
+                  task.kind === "floor" && (task.status === "queued" || task.status === "running"),
+              ),
+            }),
             vectors: vectors.items,
             vectorTotal: vectors.total,
             vectorQueuePaused: this.services.settings.read().vectorQueuePaused,
@@ -323,6 +371,7 @@ export class TasksWorkspace {
           this.publish({
             loading: false,
             loadError: error instanceof Error ? error.message : String(error),
+            coverage: null,
           });
         }
       }
@@ -364,7 +413,7 @@ export class TasksWorkspace {
     if (!context) {
       return { ok: false, error: "请先打开对话" };
     }
-    const key = JSON.stringify([context.chatKey, context.spaceId]);
+    const key = scopeKey(context);
     if (this.pendingOperations.has(key)) {
       return { ok: false, error: "任务正在处理中，请稍候" };
     }
@@ -404,12 +453,25 @@ export class TasksWorkspace {
         if (size.kind === "error") {
           throw new Error(size.message);
         }
+        if (!this.state.coverage) {
+          throw new Error("楼层进度尚未就绪，请稍后再试");
+        }
+        const submitted = this.state.fillDraft;
         await this.services.tasks.submit({
           memorySpaceId: context.spaceId,
           from: range.from,
           to: range.to,
           blockSize: size.value,
         });
+        const key = scopeKey(context);
+        if (this.fillDrafts.get(key) === submitted) {
+          this.fillDrafts.delete(key);
+        }
+        if (this.state.context && scopeKey(this.state.context) === key) {
+          // 入队前开始的轮询可能还看不到新任务，等提交后的刷新再推荐下一段。
+          this.generation++;
+          this.publish({ coverage: null, fillDraft: this.fillDrafts.get(key) ?? null });
+        }
       },
       "填表任务已加入队列",
       // 提交流程在确认弹窗内展示失败原因，避免弹窗关闭后才发现错误。
@@ -418,9 +480,6 @@ export class TasksWorkspace {
   markFloors = (from: string, to: string, status: FloorFillStatus) =>
     this.perform(
       async (context) => {
-        if (!from.trim() || !to.trim()) {
-          throw new Error("请输入起始楼层和结束楼层");
-        }
         const range = validateFloorRange(from, to, this.services.messageCount());
         if (range.kind === "error") {
           throw new Error(range.message);
@@ -449,7 +508,7 @@ export class TasksWorkspace {
         throw new Error("请输入初始化文本");
       }
       await this.services.tasks.submitInit({ memorySpaceId: context.spaceId, text });
-      const key = JSON.stringify([context.chatKey, context.spaceId]);
+      const key = scopeKey(context);
       if (this.drafts.get(key) === text) {
         this.drafts.delete(key);
         if (

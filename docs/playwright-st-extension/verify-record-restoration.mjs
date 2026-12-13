@@ -6,7 +6,10 @@ import { chromium } from "playwright-core";
 const browser = await chromium.launch({ executablePath: process.env.CHROME, headless: true });
 try {
   for (const width of [320, 390, 1100]) {
-    const page = await browser.newPage({ viewport: { width, height: 844 } });
+    const page = await browser.newPage({
+      viewport: { width, height: 844 },
+      timezoneId: "Asia/Singapore",
+    });
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const action = (name) => page.locator(`[data-action="${name}"]:visible`).first();
@@ -14,11 +17,14 @@ try {
     const editor = () => page.evaluate(() => window.frontendPreview.workspace.getSnapshot().editor);
     async function history() {
       const trigger = page.getByRole("button", { name: /修订历史/ });
-      if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click();
+      if ((await trigger.getAttribute("aria-expanded")) !== "true") {
+        await trigger.click();
+      }
       await action("restore-revision").waitFor();
     }
     await page.goto(process.env.FRONTEND_URL ?? "http://127.0.0.1:18825");
     await action("open-record").click();
+    await page.getByText("更新于 2026-10-28 17:00", { exact: true }).waitFor();
     await action("edit-record").click();
     const name = page.getByRole("textbox", { name: "名称", exact: true });
     const original = await name.inputValue();
@@ -49,19 +55,35 @@ try {
     await history();
     await action("restore-revision").click();
     await name.waitFor();
-    const directory = new URL("../../node_modules/.cache/frontend-preview/screenshots/", import.meta.url);
+    const directory = new URL(
+      "../../node_modules/.cache/frontend-preview/screenshots/",
+      import.meta.url,
+    );
     await mkdir(directory, { recursive: true });
-    await page.screenshot({ path: fileURLToPath(new URL(`record-restoration-${width}.png`, directory)) });
-    assert.ok(await page.getByRole("form", { name: "记录编辑" }).evaluate((form) => form.scrollWidth <= form.clientWidth), "editor fits viewport");
+    await page.screenshot({
+      path: fileURLToPath(new URL(`record-restoration-${width}.png`, directory)),
+    });
+    assert.ok(
+      await page
+        .getByRole("form", { name: "记录编辑" })
+        .evaluate((form) => form.scrollWidth <= form.clientWidth),
+      "editor fits viewport",
+    );
     await action("save-record").click();
     await action("edit-record").waitFor();
     const state = await page.evaluate(() => window.frontendPreview.workspace.getSnapshot());
     assert.equal(state.detail.payload.name, original);
-    assert.equal(state.history.length, 2, "saving restoration preserves history and archives current version");
+    assert.equal(
+      state.history.length,
+      2,
+      "saving restoration preserves history and archives current version",
+    );
     assert.deepEqual(errors, []);
     await page.close();
   }
-  console.log("PASS revision restoration: draft only, overwrite confirmation, discard, manual save, retained history at 320/390/1100px");
+  console.log(
+    "PASS revision restoration: draft only, overwrite confirmation, discard, manual save, retained history at 320/390/1100px",
+  );
 } finally {
   await browser.close();
 }

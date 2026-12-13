@@ -60,6 +60,31 @@ try {
         .fillTasks.find((task) => task.runId === "space-a-failed-fill").status === "interrupted",
   );
   check("fill cancellation records terminal state", true);
+  const range = async () => {
+    await page.locator("#task-from:enabled").waitFor();
+    return page
+      .locator("#task-from, #task-to, #task-block")
+      .evaluateAll((inputs) => inputs.map((input) => input.value));
+  };
+  assert.deepEqual(await range(), ["4", "7", "20"], "only prefill the first uncovered range");
+  await button("开始填表").click();
+  const preview = page.getByRole("alertdialog");
+  await preview.getByText("4–7（4 层）", { exact: true }).waitFor();
+  await preview.getByRole("button", { name: "取消", exact: true }).click();
+  await preview.waitFor({ state: "detached" });
+  await page.locator("#task-from").fill("");
+  assert.ok(await button("开始填表").isDisabled(), "a blank start cannot imply a full refill");
+  await page.locator("#task-from").fill("5");
+  await page.locator("#task-block").fill("2");
+  await action("nav-settings").click();
+  await action("nav-tasks").click();
+  assert.deepEqual(await range(), ["5", "7", "2"], "navigation keeps the user's selection");
+  await switchChat("b");
+  assert.deepEqual(await range(), ["4", "7", "20"], "another chat gets its own defaults");
+  await switchChat("a");
+  assert.deepEqual(await range(), ["5", "7", "2"], "restore the source chat's selection");
+  await page.locator("#task-block").fill("20");
+  console.log("PASS fill range prefill, preview, navigation and chat isolation");
   const beforeInvalid = (await snapshot()).fillTasks.length;
   await page.getByLabel("起始楼层", { exact: true }).fill("0");
   await page.getByLabel("结束楼层", { exact: true }).fill("99");

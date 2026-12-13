@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MemorySpaceId } from "../../../features/memory/index.ts";
 import type { RecordsContext } from "../records-workspace.ts";
-import { TasksWorkspace, type TasksServices } from "./tasks-workspace.ts";
+import { resolveFillRange, TasksWorkspace, type TasksServices } from "./tasks-workspace.ts";
+import type { FillTaskView } from "../../../features/fill-tasks/fill-task.ts";
 import { MemoryCommitPersistenceError } from "../../../features/memory/index.ts";
 import { DEFAULT_SETTINGS } from "../../../features/settings/plugin-settings.ts";
 const a: RecordsContext = { chatKey: "a", spaceId: "a" as MemorySpaceId, title: "A" };
@@ -69,6 +70,100 @@ describe("TasksWorkspace", () => {
     workspace.setContext(null);
     expect(workspace.getTrace("current")).toBeUndefined();
     expect(services.trace.get).toHaveBeenCalledTimes(2);
+  });
+  it("waits for the real ledger before prefilling the first unplanned run", async () => {
+    const { workspace, services } = setup();
+    vi.mocked(services.messageCount).mockReturnValue(1045);
+    vi.mocked(services.tasks.ledgerStatuses).mockResolvedValue(
+      Array.from({ length: 1045 }, (_, floor) => ({
+        floor,
+        status: floor < 1041 ? "processed" : "untracked",
+      })),
+    );
+    const range = () => resolveFillRange(workspace.getSnapshot(), "20");
+    const reading = workspace.refresh();
+    expect(range()).toEqual({ from: "", to: "", block: "20" });
+    await reading;
+    expect(range()).toEqual({ from: "1041", to: "1044", block: "20" });
+
+    vi.mocked(services.tasks.pendingTasks).mockResolvedValue([
+      { kind: "floor", status: "running", from: 1041, to: 1041 } as FillTaskView,
+      { kind: "floor", status: "queued", from: 1043, to: 1043 } as FillTaskView,
+    ]);
+    await workspace.refresh();
+    expect(range()).toMatchObject({ from: "1042", to: "1042" });
+    vi.mocked(services.tasks.ledgerStatuses).mockRejectedValueOnce(new Error("read failed"));
+    await workspace.refresh();
+    expect(range()).toMatchObject({ from: "", to: "" });
+    expect(await workspace.submitFloors("0", "1044", "20")).toMatchObject({ ok: false });
+    expect(services.tasks.submit).not.toHaveBeenCalled();
+  });
+
+  it("requires an explicit range to refill a fully covered chat", async () => {
+    const { workspace, services } = setup();
+    vi.mocked(services.tasks.ledgerStatuses).mockResolvedValue(
+      Array.from({ length: 10 }, (_, floor) => ({ floor, status: "processed" })),
+    );
+    await workspace.refresh();
+    expect(resolveFillRange(workspace.getSnapshot(), "20")).toMatchObject({ from: "", to: "" });
+    expect(await workspace.submitFloors("", "", "20")).toMatchObject({ ok: false });
+    expect(services.tasks.submit).not.toHaveBeenCalled();
+    expect(await workspace.submitFloors("0", "9", "20")).toMatchObject({ ok: true });
+  });
+
+  it("keeps edits through polling and navigation, isolated by both chat and space", async () => {
+    vi.stubGlobal("document", {
+      hidden: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+    const { workspace } = setup();
+    const manual = { from: "3", to: "8", block: "4" };
+    const stop = workspace.startPolling();
+    await workspace.refresh();
+    workspace.setFillDraft(manual);
+    stop();
+    const leave = workspace.startPolling();
+    await workspace.refresh();
+    expect(resolveFillRange(workspace.getSnapshot(), "20")).toEqual(manual);
+    workspace.setContext({ ...a, chatKey: b.chatKey });
+    expect(workspace.getSnapshot().fillDraft).toBeNull();
+    workspace.setContext({ ...a, spaceId: b.spaceId });
+    expect(workspace.getSnapshot().fillDraft).toBeNull();
+    workspace.setContext(a);
+    await workspace.refresh();
+    expect(resolveFillRange(workspace.getSnapshot(), "20")).toEqual(manual);
+    leave();
+  });
+
+  it("only clears the submitted draft after acceptance and waits for fresh coverage", async () => {
+    const { workspace, services } = setup();
+    const manual = { from: "0", to: "4", block: "3" };
+    await workspace.refresh();
+    workspace.setFillDraft(manual);
+    vi.mocked(services.tasks.submit).mockRejectedValueOnce(new Error("failed"));
+    expect(await workspace.submitFloors("0", "4", "3")).toMatchObject({ ok: false });
+    expect(workspace.getSnapshot().fillDraft).toEqual(manual);
+    let finishRead!: () => void;
+    vi.mocked(services.tasks.pendingTasks).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishRead = () => resolve([]);
+      }),
+    );
+    const oldRead = workspace.refresh();
+    expect(await workspace.submitFloors("0", "4", "3")).toMatchObject({ ok: true });
+    finishRead();
+    await oldRead;
+    expect(workspace.getSnapshot()).toMatchObject({ fillDraft: null, coverage: null });
+    vi.mocked(services.tasks.pendingTasks).mockResolvedValue([
+      { kind: "floor", status: "queued", from: 0, to: 4 } as FillTaskView,
+    ]);
+    await workspace.refresh();
+    expect(resolveFillRange(workspace.getSnapshot(), "20")).toEqual({
+      from: "5",
+      to: "9",
+      block: "20",
+    });
   });
   it("retries the selected fill task through the manual action in the current space", async () => {
     const { services, workspace } = setup();

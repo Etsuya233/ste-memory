@@ -113,7 +113,7 @@ describe("buildFillSubmitSummary", () => {
     ).toMatchObject({ kind: "error", message: expect.stringContaining(">= 1") });
   });
 
-  it("空输入按整段与默认批次处理", () => {
+  it("空范围不生成全量填表确认", () => {
     const result = buildFillSubmitSummary({
       fromText: "",
       toText: "",
@@ -122,9 +122,22 @@ describe("buildFillSubmitSummary", () => {
       ledger: [],
       pending: [],
     });
-    expect(result).toMatchObject({
+    expect(result).toMatchObject({ kind: "error", message: expect.stringContaining("起始楼层") });
+  });
+
+  it("明确选择整段时允许重填并使用默认批次", () => {
+    expect(
+      buildFillSubmitSummary({
+        fromText: "0",
+        toText: "9",
+        blockText: "",
+        chatLength: 10,
+        ledger,
+        pending: [],
+      }),
+    ).toMatchObject({
       kind: "ok",
-      summary: { from: 0, to: 9, floorCount: 10, blockSize: 20, batchCount: 1 },
+      summary: { from: 0, to: 9, floorCount: 10, blockSize: 20, batchCount: 1, processedCount: 2 },
     });
   });
 });

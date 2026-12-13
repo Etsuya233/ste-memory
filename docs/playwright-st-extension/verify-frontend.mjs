@@ -288,6 +288,25 @@ try {
   );
   await action("back-to-records").click();
   const search = page.getByRole("searchbox", { name: "搜索记录" });
+  // This value is outside the ordinary two-field preview and below the fold in detail.
+  await search.fill("09:30");
+  const dateHit = page.locator('[data-record-id="space-a-record-15"]');
+  await dateHit.locator("mark").filter({ hasText: "09:30" }).waitFor();
+  check("search explains a hidden match", (await dateHit.innerText()).includes("最近交谈"));
+  await dateHit.click();
+  const match = page.locator('form[aria-label="记录详情"] mark').filter({ hasText: "09:30" });
+  await match.waitFor();
+  check(
+    "opening a result brings the matching text into view",
+    await match.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return el.contains(
+        document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+      );
+    }),
+  );
+  await action("back-to-records").click();
+  check("detail returns to matching list", (await search.inputValue()) === "09:30");
   await search.fill("旅人 15");
   await page.waitForFunction(
     () => document.querySelectorAll('[data-action="open-record"]').length === 1,

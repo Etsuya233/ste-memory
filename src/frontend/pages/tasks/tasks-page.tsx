@@ -30,12 +30,11 @@ import { PageSection } from "../../components/page-section.tsx";
 import { usePageScroll } from "../../components/use-page-scroll.ts";
 import { formatCompactTime } from "../../components/format-time.ts";
 import {
-  buildCoverageViewModel,
+  type CoverageViewModel,
   validateFloorRange,
   validateBlockSize,
   taskRangeText,
   taskStatusViewModel,
-  unprocessedRanges,
 } from "../../models/tasks/task-panel-model.ts";
 import { PageContent, PageHeader, type PageControls } from "../../components/page-layout.tsx";
 import { PageEmpty, PageError, StatusNotice } from "../../components/page-state.tsx";
@@ -56,7 +55,7 @@ import { RunningTask, TaskTracePage, TraceButton } from "./task-trace-page.tsx";
 import { TaskChatConfig } from "./task-chat-config.tsx";
 import type { AutoFillServices } from "./auto-fill-overrides.tsx";
 import { AutoFillOverrides } from "./auto-fill-overrides.tsx";
-import type { TasksSnapshot, TasksWorkspace } from "./tasks-workspace.ts";
+import { resolveFillRange, type TasksSnapshot, type TasksWorkspace } from "./tasks-workspace.ts";
 
 const vectorLabels: Record<VectorTaskStatus, string> = {
   queued: "等待中",
@@ -122,23 +121,30 @@ function TasksMain({
   const state = useSyncExternalStore(workspace.subscribe, workspace.getSnapshot);
   const scope = JSON.stringify([state.context?.chatKey, state.context?.spaceId]);
   const defaultBlock = String(autoFill.settings().blockSize);
-  const [range, setRange] = useState({ from: "", to: "", block: defaultBlock });
+  const range = resolveFillRange(state, defaultBlock);
+  const setRange = workspace.setFillDraft;
   const [rangeError, setRangeError] = useState<string | null>(null);
-  const [pendingSubmit, setPendingSubmit] = useState<FillSubmitSummary | null>(null);
+  const [pendingSubmit, setPendingSubmit] = useState<{
+    scope: string;
+    summary: FillSubmitSummary;
+  } | null>(null);
   const [pendingCancel, setPendingCancel] = useState<
     | { scope: string; kind: "fill"; task: FillTaskView }
     | { scope: string; kind: "vector"; ids: readonly string[] }
     | null
   >(null);
   const [showAllHistory, setShowAllHistory] = useState(false);
-  const prefilledScope = useRef<string | null>(null);
   const [selection, setSelection] = useState<{ scope: string; runId: string } | null>(null);
   const selected =
     selection?.scope === scope
       ? (state.pending.find((task) => task.runId === selection.runId) ??
         state.history.find((task) => task.runId === selection.runId))
       : undefined;
-  const scroll = usePageScroll(workspace, `tasks:${scope}`, active && !!state.context && !selected);
+  const scroll = usePageScroll(
+    workspace,
+    `tasks:${scope}`,
+    active && !!state.coverage && !selected,
+  );
   const returnTo = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (!selected && returnTo.current) {
@@ -159,28 +165,16 @@ function TasksMain({
   useEffect(() => {
     if (!active) {
       setPendingCancel(null);
+      setPendingSubmit(null);
     }
   }, [active]);
   useEffect(() => {
-    setRange({ from: "", to: "", block: String(autoFill.settings().blockSize) });
     setRangeError(null);
     setPendingSubmit(null);
     setPendingCancel(null);
     setShowAllHistory(false);
     setSelection(null);
-  }, [autoFill, scope]);
-  useEffect(() => {
-    if (!state.context || state.loading || prefilledScope.current === scope) {
-      return;
-    }
-    prefilledScope.current = scope;
-    const first = unprocessedRanges(state.ledger, state.messageCount)[0];
-    setRange({
-      from: first ? String(first.from) : "",
-      to: first ? String(first.to) : "",
-      block: String(autoFill.settings().blockSize),
-    });
-  }, [autoFill, scope, state.context, state.ledger, state.loading, state.messageCount]);
+  }, [scope]);
   const { requestLeave, confirmation } = usePageLeave({
     dirty: !!state.draft,
     busy: state.busy,
@@ -189,14 +183,14 @@ function TasksMain({
     register: registerLeaveGuard,
   });
   const currentSettings = settings.read();
-  const coverage = buildCoverageViewModel({
-    ledger: state.ledger,
-    chatLength: state.messageCount,
-    activeRange: undefined,
-    plannedRanges: state.pending.filter(
-      (task) => task.kind === "floor" && (task.status === "queued" || task.status === "running"),
-    ),
-  });
+  const { coverage } = state;
+  const fillDisabled =
+    !!writeBlockReason ||
+    state.busy ||
+    !coverage ||
+    !state.messageCount ||
+    !range.from.trim() ||
+    !range.to.trim();
   const queued = state.pending.filter((task) => task.status !== "running");
   const history = state.history.filter(
     (task) => !state.pending.some((pending) => pending.runId === task.runId),
@@ -267,6 +261,9 @@ function TasksMain({
 
   function requestFill(event: FormEvent) {
     event.preventDefault();
+    if (fillDisabled) {
+      return;
+    }
     const result = buildFillSubmitSummary({
       fromText: range.from,
       toText: range.to,
@@ -280,21 +277,24 @@ function TasksMain({
       return;
     }
     setRangeError(null);
-    setPendingSubmit(result.summary);
+    setPendingSubmit({ scope, summary: result.summary });
   }
   async function confirmFill() {
-    if (!pendingSubmit) {
-      return;
+    const current = workspace.getSnapshot().context;
+    if (
+      !pendingSubmit ||
+      pendingSubmit.scope !== JSON.stringify([current?.chatKey, current?.spaceId])
+    ) {
+      throw new Error("对话已变化，请重新选择楼层");
     }
     const outcome = await workspace.submitFloors(
-      String(pendingSubmit.from),
-      String(pendingSubmit.to),
-      String(pendingSubmit.blockSize),
+      String(pendingSubmit.summary.from),
+      String(pendingSubmit.summary.to),
+      String(pendingSubmit.summary.blockSize),
     );
     if (!outcome.ok) {
       throw new Error(outcome.error);
     }
-    setPendingSubmit(null);
   }
   function applyFillRange(next: { readonly from: number; readonly to: number }) {
     setRange({
@@ -386,18 +386,22 @@ function TasksMain({
               <div className="ste:grid ste:grid-cols-1 ste:items-start ste:gap-4 ste:@min-[710px]:grid-cols-2">
                 <div className="ste:contents ste:@min-[710px]:flex ste:@min-[710px]:min-w-0 ste:@min-[710px]:flex-col ste:@min-[710px]:gap-4">
                   <div className="ste:min-w-0 ste:empty:hidden">
-                    <ProgressSection
-                      coverage={coverage}
-                      head={state.pending[0]}
-                      workspace={workspace}
-                      onOpenTrace={openTrace}
-                      busy={state.busy}
-                      writeBlocked={!!writeBlockReason}
-                      onSelectRange={applyFillRange}
-                      onOpenLog={onOpenLog}
-                      onCancel={(task) => fillAction(task, "cancel")}
-                      onRetry={(task) => void workspace.fillAction(task.runId, "retry")}
-                    />
+                    {coverage ? (
+                      <ProgressSection
+                        coverage={coverage}
+                        head={state.pending[0]}
+                        workspace={workspace}
+                        onOpenTrace={openTrace}
+                        busy={state.busy}
+                        writeBlocked={!!writeBlockReason}
+                        onSelectRange={applyFillRange}
+                        onOpenLog={onOpenLog}
+                        onCancel={(task) => fillAction(task, "cancel")}
+                        onRetry={(task) => void workspace.fillAction(task.runId, "retry")}
+                      />
+                    ) : (
+                      !state.loadError && <StatusNotice>正在读取楼层进度…</StatusNotice>
+                    )}
                   </div>
                   <div className="ste:order-2 ste:min-w-0 ste:empty:hidden">
                     <FillList
@@ -461,7 +465,7 @@ function TasksMain({
                             <Input
                               id="task-from"
                               inputMode="numeric"
-                              disabled={state.busy}
+                              disabled={!coverage || state.busy}
                               value={range.from}
                               onChange={(event) => {
                                 setRange({ ...range, from: event.target.value });
@@ -474,7 +478,7 @@ function TasksMain({
                             <Input
                               id="task-to"
                               inputMode="numeric"
-                              disabled={state.busy}
+                              disabled={!coverage || state.busy}
                               value={range.to}
                               onChange={(event) => {
                                 setRange({ ...range, to: event.target.value });
@@ -487,7 +491,7 @@ function TasksMain({
                             <Input
                               id="task-block"
                               inputMode="numeric"
-                              disabled={state.busy}
+                              disabled={!coverage || state.busy}
                               value={range.block}
                               onChange={(event) => {
                                 setRange({ ...range, block: event.target.value });
@@ -503,13 +507,9 @@ function TasksMain({
                         )}
                         <div className="ste:flex ste:flex-wrap ste:items-center ste:justify-between ste:gap-2">
                           <p className="ste:min-w-0 ste:flex-1 ste:text-xs ste:text-muted-foreground">
-                            {fillRangeHint(coverage.totalCount, range)}
+                            {coverage && fillRangeHint(coverage.totalCount, range)}
                           </p>
-                          <Button
-                            type="submit"
-                            size="sm"
-                            disabled={!!writeBlockReason || state.busy || state.messageCount === 0}
-                          >
+                          <Button type="submit" size="sm" disabled={fillDisabled}>
                             开始填表
                           </Button>
                         </div>
@@ -599,7 +599,7 @@ function TasksMain({
       {confirmation}
       {cancelConfirmation}
       <ConfirmAction
-        open={pendingSubmit !== null}
+        open={pendingSubmit?.scope === scope}
         onOpenChange={(open) => {
           if (!open) {
             setPendingSubmit(null);
@@ -609,7 +609,7 @@ function TasksMain({
         description={
           pendingSubmit ? (
             <FillSubmitDescription
-              summary={pendingSubmit}
+              summary={pendingSubmit.summary}
               cleaningLabel={cleaningLabel}
               presetLabel={presetLabel}
               cleaningDisabled={cleaningDisabled}
@@ -618,7 +618,9 @@ function TasksMain({
         }
         cancelLabel="取消"
         confirmLabel="开始填表"
-        disabledReason={writeBlockReason}
+        disabledReason={
+          writeBlockReason ?? (!coverage ? "楼层进度尚未就绪，请稍后再试" : undefined)
+        }
         onConfirm={confirmFill}
       />
     </section>
@@ -727,7 +729,7 @@ function ProgressSection({
   onRetry,
   writeBlocked,
 }: {
-  coverage: ReturnType<typeof buildCoverageViewModel>;
+  coverage: CoverageViewModel;
   head: FillTaskView | undefined;
   workspace: TasksWorkspace;
   onOpenTrace: (task: FillTaskView) => void;

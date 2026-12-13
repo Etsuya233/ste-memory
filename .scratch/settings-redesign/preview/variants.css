@@ -1,0 +1,286 @@
+.stm-luma .mem-picker {
+  display: flex;
+  margin-right: auto;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--input);
+}
+.mem-picker button,
+.mem-directory :is(.mem-row, .mem-tile) {
+  appearance: none;
+  font: inherit;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  background: transparent;
+  box-shadow: none;
+  margin: 0;
+  user-select: none;
+}
+.mem-picker button {
+  font-size: 12px;
+  border-radius: 8px;
+  min-height: 30px;
+  padding: 0 11px;
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+.mem-picker button[aria-pressed="true"] {
+  color: var(--foreground);
+  background: var(--background);
+  box-shadow: 0 1px 3px #0001;
+  font-weight: 600;
+}
+.mem-picker button:focus-visible,
+.mem-directory button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.stm-luma .mem-home {
+  container-type: inline-size;
+  --haze: color-mix(in oklab, var(--muted) 60%, transparent);
+}
+.mem-directory[data-layout="B"] {
+  --ink: #275891;
+  --haze: #ecf3fb;
+}
+.stm-luma[data-tone="dark"] .mem-directory[data-layout="B"] {
+  --ink: #a2c6f6;
+  --haze: #202e40;
+}
+.mem-directory {
+  display: grid;
+  gap: 16px;
+  font-size: 14px;
+  line-height: 20px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.mem-directory .mem-pref,
+.mem-directory[data-layout="B"] .mem-items {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.mem-pref > * + *,
+.mem-items > .mem-row + .mem-row {
+  border-top: 1px solid var(--border) !important;
+}
+.mem-enable {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 16px;
+}
+.mem-directory .mem-row,
+.mem-chat {
+  display: flex;
+  align-items: center;
+  padding: 8px 16px;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  line-height: 1.375;
+}
+.mem-row > span {
+  flex: auto;
+  font-weight: 500;
+}
+.mem-row small {
+  font-size: 12px;
+  line-height: 16px;
+  max-width: 45%;
+  text-align: right;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.mem-items small,
+.mem-pref small,
+.mem-row > svg:last-child {
+  color: var(--muted-foreground);
+}
+.mem-directory svg {
+  flex: none;
+}
+.mem-directory[data-layout="B"] .mem-row > svg:first-child,
+.mem-directory[data-layout="B"] .mem-chat > svg {
+  color: var(--ink);
+}
+.mem-chat .mem-sync {
+  flex: 1;
+  min-width: 0;
+}
+.mem-sync-label {
+  font-weight: 500;
+}
+.mem-sync-label small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+}
+.mem-sync [data-testid="snapshot-sync-control"] {
+  gap: 5px !important;
+}
+.mem-pref .mem-chat {
+  padding-block: 4px;
+}
+.mem-groups {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.mem-groups section {
+  min-width: 0;
+}
+.mem-directory[data-layout="B"] .mem-groups section > header h2 {
+  color: var(--muted-foreground);
+}
+.mem-directory[data-layout="B"] .mem-items {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.mem-directory .mem-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 66px;
+  gap: 4px;
+  line-height: 1.35;
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  padding: 1px 4px;
+}
+.mem-tile small {
+  font-size: 12px;
+  font-weight: 400;
+}
+.mem-tile + .mem-tile {
+  border-left: 1px solid var(--border) !important;
+}
+.mem-tile > svg {
+  color: var(--ink);
+  width: 20px;
+  height: 20px;
+  margin-bottom: 2px;
+}
+.mem-directory[data-layout="B"] .mem-groups section:nth-child(2) {
+  --ink: #237164;
+  --haze: #eaf6f2;
+}
+.mem-directory[data-layout="B"] .mem-groups section:nth-child(3) {
+  --ink: #7254a7;
+  --haze: #f5f1fa;
+}
+.stm-luma[data-tone="dark"] [data-layout="B"] .mem-groups section:nth-child(2) {
+  --ink: #95d3c2;
+  --haze: #233a35;
+}
+.stm-luma[data-tone="dark"] [data-layout="B"] .mem-groups section:nth-child(3) {
+  --ink: #c5b0ec;
+  --haze: #312842;
+}
+.mem-directory[data-layout="B"] .mem-groups section:nth-child(4) {
+  --ink: var(--muted-foreground);
+  --haze: var(--muted);
+}
+@media (hover: hover) {
+  .mem-directory :is(.mem-row, .mem-tile):hover {
+    background: var(--haze);
+  }
+}
+.mem-directory :is(.mem-row, .mem-tile):active {
+  background: var(--haze);
+}
+@container (min-width:670px) {
+  .mem-pref {
+    display: grid;
+    grid-template-columns: 0.9fr 1.2fr 1fr;
+    align-items: center;
+    padding-block: 7px;
+  }
+  .mem-pref > * + * {
+    border-top: 0 !important;
+    border-left: 1px solid var(--border) !important;
+  }
+  .mem-groups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  [data-layout="A"] section:last-child {
+    grid-column: 1/-1;
+  }
+  [data-layout="A"] section:last-child .mem-items {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  [data-layout="A"] section:last-child .mem-row:nth-child(2) {
+    border-top: 0 !important;
+  }
+  [data-layout="A"] section:last-child .mem-row:nth-child(even) {
+    border-left: 1px solid var(--border) !important;
+  }
+  .mem-directory .mem-tile {
+    min-height: 96px;
+    font-size: 14px;
+    gap: 7px;
+  }
+  .mem-tile > svg {
+    width: 23px;
+    height: 23px;
+  }
+}
+@container (max-width:315px) {
+  .mem-directory .mem-row,
+  .mem-chat {
+    gap: 8px;
+  }
+  .mem-directory {
+    gap: 12px;
+  }
+  .mem-directory .mem-row small {
+    max-width: 38%;
+  }
+  .mem-directory .mem-tile {
+    font-size: 12px;
+  }
+}
+
+@container (max-width:669px) {
+  .mem-directory[data-layout="B"],
+  .mem-directory[data-layout="B"] .mem-groups {
+    gap: 12px;
+  }
+}
+@layer theme {
+  [data-layout="B"] .mem-groups section {
+    border: none !important;
+    border-radius: 0 !important;
+    overflow: visible !important;
+  }
+  [data-layout="B"] .mem-groups section > header {
+    padding: 0 4px 7px !important;
+    border: none !important;
+  }
+  [data-layout="B"] .mem-groups section > header h2 {
+    font-size: 13px !important;
+    font-weight: 600 !important;
+  }
+  .mem-groups .mem-items {
+    padding: 0 !important;
+  }
+  .mem-directory[data-layout="B"] .mem-items {
+    padding-block: 8px !important;
+  }
+  .mem-sync [data-testid="snapshot-sync-control"] {
+    gap: 5px !important;
+  }
+}

@@ -27,7 +27,8 @@ import type {
   FloorJumpResult,
 } from "../../infrastructure/sillytavern/chat-adapter.ts";
 import type { RecordsWorkspace } from "./records-workspace.ts";
-import { recordPreview, referenceLabels } from "../components/record-fields.tsx";
+import { referenceLabels } from "../components/record-fields.tsx";
+import { RecordListSummary } from "../components/record-search.tsx";
 import { RecordSortMenu } from "../components/record-sort-menu.tsx";
 import { RecordsTable } from "../components/records-table.tsx";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "../primitives/tabs.tsx";
@@ -46,14 +47,7 @@ import {
   EmptyDescription,
   EmptyContent,
 } from "../primitives/empty.tsx";
-import {
-  Item,
-  ItemGroup,
-  ItemContent,
-  ItemTitle,
-  ItemDescription,
-  ItemActions,
-} from "../primitives/item.tsx";
+import { Item, ItemGroup, ItemContent, ItemActions } from "../primitives/item.tsx";
 import { PagePagination } from "../components/page-pagination.tsx";
 
 export interface RecordsPageProps {
@@ -143,6 +137,17 @@ export function RecordsPage(props: RecordsPageProps) {
     showingDetail,
     !!state.editor,
     state.detailId,
+    state.context?.chatKey,
+    state.context?.spaceId,
+  ]);
+  useLayoutEffect(() => {
+    if (state.detail && !state.editor && state.search && state.viewMode === "list") {
+      formRef.current?.querySelector("[data-record-hit]")?.scrollIntoView({ block: "nearest" });
+    }
+  }, [
+    state.detail?.id,
+    state.search,
+    state.viewMode,
     state.context?.chatKey,
     state.context?.spaceId,
   ]);
@@ -481,11 +486,13 @@ export function RecordsPage(props: RecordsPageProps) {
                               data-record-id={record.id}
                               onClick={() => openRecord(record.id)}
                             >
-                              <ItemContent>
-                                <ItemTitle>{record.displayText}</ItemTitle>
-                                <ItemDescription className="ste:line-clamp-1">
-                                  {recordPreview(record, state.fields, labels) || "暂无更多内容"}
-                                </ItemDescription>
+                              <ItemContent className="ste:min-w-0">
+                                <RecordListSummary
+                                  record={record}
+                                  fields={state.fields}
+                                  labels={labels}
+                                  search={state.search}
+                                />
                               </ItemContent>
                               <ItemActions>
                                 <ChevronRight className="ste:size-4 ste:text-muted-foreground" />
