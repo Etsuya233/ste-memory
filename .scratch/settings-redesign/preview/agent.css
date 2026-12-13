@@ -1,0 +1,8 @@
+@import "../../../src/frontend/theme.css";
+@source "./agent-build.mjs";
+@source "./agent-model.tsx";
+@layer base {
+  section[data-empty-headers] > header {
+    border-bottom-width: 0 !important;
+  }
+}

@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Memory · 设置对比</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #e9e9ed;
+      color: #18181b;
+      font:
+        14px system-ui,
+        "Microsoft YaHei",
+        sans-serif;
+    }
+    nav,
+    main,
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    nav {
+      gap: 6px;
+      height: 50px;
+    }
+    button,
+    select {
+      border: 0;
+      font: inherit;
+      border-radius: 10px;
+      padding: 6px 12px;
+      color: inherit;
+      background: white;
+      cursor: pointer;
+    }
+    select {
+      height: 34px;
+      min-width: 190px;
+      max-width: 50vw;
+    }
+    button[aria-pressed] {
+      display: none;
+    }
+    main {
+      gap: 18px;
+      padding: 0 14px 12px;
+    }
+    section {
+      width: min(420px, calc(50vw - 23px));
+      min-width: 0;
+    }
+    header {
+      justify-content: space-between;
+      padding: 2px 6px 10px;
+    }
+    a {
+      color: #52525b;
+      text-decoration: none;
+      font-size: 12px;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+    iframe {
+      border: none;
+      border-radius: 16px;
+      width: 100%;
+      height: min(844px, calc(100dvh - 96px));
+      box-shadow: 0 2px 6px #18181b0b;
+      background: white;
+      display: block;
+    }
+    @media (max-width: 700px) {
+      nav {
+        height: 46px;
+        padding: 6px 8px;
+        gap: 3px;
+      }
+      select {
+        min-width: 0;
+        flex: 1;
+        max-width: none;
+        margin-right: 6px;
+      }
+      button[aria-pressed] {
+        display: block;
+        background: none;
+        padding: 6px 10px;
+      }
+      button[aria-pressed="true"] {
+        background: white;
+        font-weight: 600;
+      }
+      button.step,
+      section:not(.current),
+      header {
+        display: none;
+      }
+      main {
+        padding: 0;
+      }
+      section {
+        width: 100%;
+      }
+      iframe {
+        height: calc(100dvh - 46px);
+        border-radius: 0;
+      }
+    }
+  </style>
+  <nav>
+    <button class="step" aria-label="上一页">←</button>
+    <select aria-label="对比页面"></select>
+    <button class="step" aria-label="下一页">→</button>
+    <button aria-pressed="false">改前</button><button aria-pressed="true">改后</button>
+  </nav>
+  <main>
+    <section>
+      <header><strong>改前</strong><a target="_blank">单独打开 ↗</a></header>
+      <iframe title="改前"></iframe>
+    </section>
+    <section class="current">
+      <header><strong>改后</strong><a target="_blank">单独打开 ↗</a></header>
+      <iframe title="改后"></iframe>
+    </section>
+  </main>
+  <script>
+    const routes = ROUTE_MAP;
+    const picker = document.querySelector("select");
+    for (const [key, [name]] of Object.entries(routes)) picker.add(new Option(name, key));
+    const sections = [...document.querySelectorAll("section")];
+    const buttons = [...document.querySelectorAll("button[aria-pressed]")];
+    buttons.forEach(
+      (button, i) =>
+        (button.onclick = () => {
+          sections.forEach((section, j) => section.classList.toggle("current", i === j));
+          buttons.forEach((b, j) => b.setAttribute("aria-pressed", String(i === j)));
+        }),
+    );
+    function load() {
+      const view =
+        new URLSearchParams(location.search).get("view") ||
+        (location.search.includes("sample") ? "sample" : "INITIAL_VIEW");
+      picker.value = Object.hasOwn(routes, view) ? view : "embedding";
+      sections.forEach((section, i) => {
+        const url =
+          "agent.html?view=" +
+          picker.value +
+          (location.search.includes("dark") ? "&dark" : "") +
+          (i ? "#after" : "#before");
+        section.querySelector("a").href = url;
+        section.querySelector("iframe").src = url;
+      });
+    }
+    picker.onchange = () => {
+      history.pushState(null, "", "./?view=" + picker.value);
+      load();
+    };
+    document.querySelectorAll(".step").forEach(
+      (b, i) =>
+        (b.onclick = () => {
+          picker.selectedIndex =
+            (picker.selectedIndex + (i ? 1 : -1) + picker.length) % picker.length;
+          picker.onchange();
+        }),
+    );
+    window.onpopstate = load;
+    load();
+  </script>
+</html>

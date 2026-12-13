@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Memory · 手机尺寸预览</title>
+  <style>
+    body {
+      margin: 0;
+      display: grid;
+      place-content: center;
+      background: #e4e4e7;
+      min-height: 100dvh;
+    }
+    iframe {
+      display: block;
+      width: min(390px, 100vw);
+      height: min(844px, 100dvh);
+      border: 0;
+      background: white;
+    }
+    @media (min-width: 450px) {
+      iframe {
+        border-radius: 16px;
+        box-shadow: 0 8px 32px #18181b18;
+      }
+    }
+  </style>
+  <iframe src="index.html" title="设置首页手机预览"></iframe>
+</html>

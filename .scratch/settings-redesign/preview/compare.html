@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>自动填表 · 前后对比</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #e9e9ed;
+      color: #18181b;
+      font:
+        14px system-ui,
+        "Microsoft YaHei",
+        sans-serif;
+    }
+    main {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      min-height: 100dvh;
+      padding: 0 14px 14px;
+    }
+    section {
+      width: min(390px, calc(50vw - 24px));
+      min-width: 0;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 48px;
+      padding: 0 5px;
+    }
+    strong {
+      font-size: 15px;
+    }
+    a {
+      color: #52525b;
+      text-decoration: none;
+      font-size: 12px;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+    iframe {
+      display: block;
+      border: none;
+      border-radius: 16px;
+      width: 100%;
+      height: min(844px, calc(100dvh - 62px));
+      box-shadow: 0 2px 6px #18181b0b;
+      background: white;
+    }
+    nav {
+      display: none;
+    }
+    @media (max-width: 700px) {
+      main {
+        padding: 0;
+        min-height: 0;
+      }
+      nav {
+        display: flex;
+        gap: 5px;
+        justify-content: center;
+        padding: 6px;
+      }
+      button {
+        font: inherit;
+        padding: 5px 30px;
+        border: 0;
+        border-radius: 9px;
+        background: none;
+        color: #52525b;
+      }
+      button[aria-pressed="true"] {
+        background: white;
+        color: #18181b;
+        font-weight: 600;
+      }
+      section {
+        width: 100vw;
+      }
+      header,
+      section:not(.current) {
+        display: none;
+      }
+      iframe {
+        height: calc(100dvh - 44px);
+        border-radius: 0;
+      }
+    }
+  </style>
+  <nav><button aria-pressed="false">改前</button><button aria-pressed="true">改后</button></nav>
+  <main>
+    <section>
+      <header>
+        <strong>改前</strong><a href="auto.html#before" target="_blank">单独打开 ↗</a>
+      </header>
+      <iframe src="auto.html#before" title="原版自动填表"></iframe>
+    </section>
+    <section class="current">
+      <header><strong>改后</strong><a href="auto.html#after" target="_blank">单独打开 ↗</a></header>
+      <iframe src="auto.html#after" title="新版自动填表"></iframe>
+    </section>
+  </main>
+  <script>
+    const buttons = document.querySelectorAll("nav button");
+    buttons.forEach(
+      (b, i) =>
+        (b.onclick = () => {
+          document
+            .querySelectorAll("section")
+            .forEach((s, j) => s.classList.toggle("current", i === j));
+          buttons.forEach((btn, j) => btn.setAttribute("aria-pressed", String(i === j)));
+        }),
+    );
+  </script>
+</html>
