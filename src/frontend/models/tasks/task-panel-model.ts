@@ -16,6 +16,8 @@ import type {
 } from "../../../features/fill-tasks/fill-task.ts";
 import { fillTaskActions, isFillTaskTerminal } from "../../../features/fill-tasks/fill-task.ts";
 import { DEFAULT_FILL_TASK_BLOCK_SIZE } from "../../../features/fill-tasks/fill-task-service.ts";
+import type { FillTaskTrace } from "../../../features/fill-tasks/fill-task-trace.ts";
+import type { AgentSegment } from "../../../features/agent/agent-segments.ts";
 import { formatDisplayTime } from "../shell/space-info.ts";
 import type { CleaningRule } from "../../../features/cleaning/cleaning-rules.ts";
 
@@ -204,8 +206,14 @@ export function taskStatusViewModel(task: FillTaskView): TaskStatusViewModel {
       }
       if (task.retryState) {
         const retry = task.retryState;
-        const seconds = Math.max(0, Math.ceil((retry.retryAt - Date.now()) / 1000));
         const range = task.kind === "init" ? "初始化填表" : `楼层 #${retry.from}–#${retry.to}`;
+        if (retry.mode === "manual") {
+          return {
+            label: "等待手动重试",
+            detail: `${range}：${retry.errorMessage}`,
+          };
+        }
+        const seconds = Math.max(0, Math.ceil((retry.retryAt - Date.now()) / 1000));
         return {
           label: "等待重试",
           detail: `${range}：第 ${retry.attempt}/${retry.maxAttempts} 次重试，${seconds} 秒后开始。${retry.errorMessage}`,
@@ -221,6 +229,55 @@ export function taskStatusViewModel(task: FillTaskView): TaskStatusViewModel {
     case "interrupted":
       return { label: "已中断", detail: "" };
   }
+}
+
+export function fillToolLabel(segment: Extract<AgentSegment, { kind: "tool" }>): string {
+  const args = segment.args as { table?: unknown; op?: unknown } | null;
+  const table = typeof args?.table === "string" ? ` · ${args.table}` : "";
+  switch (segment.name) {
+    case "query_records":
+      return `查询记录${table}`;
+    case "query_sql":
+      return "SQL 查询记忆";
+    case "mutate": {
+      const action = args?.op === "create" ? "新增" : args?.op === "delete" ? "删除" : "修改";
+      return `${action}记录${table}`;
+    }
+    case "edit_text":
+      return `修改文本${table}`;
+    case "submit_proposal":
+      return "确认本批修改";
+    default:
+      return segment.name;
+  }
+}
+
+export function fillBatchLabel(task: FillTaskView, batch: number): string {
+  return task.kind === "init"
+    ? "初始化填表"
+    : `第 ${batch}/${Math.ceil(task.totalCount / task.blockSize)} 批`;
+}
+
+/** 实时摘要只展示本轮状态，不把上一轮的工具结果误当成当前动作。 */
+export function fillTraceSummary(task: FillTaskView, trace?: FillTaskTrace): string {
+  const batch = trace?.batches.at(-1);
+  const turn = batch?.turns.at(-1);
+  const last = turn?.segments.at(-1);
+  let action = "正在准备…";
+  if (task.phase === "saving") {
+    action = "正在提交当前批次…";
+  } else if (task.retryState || trace?.finishedAt || turn?.error) {
+    action = "";
+  } else if (last?.kind === "thinking") {
+    action = "正在思考…";
+  } else if (last?.kind === "tool" && last.running) {
+    action = `正在${fillToolLabel(last)}…`;
+  } else if (turn) {
+    action = "正在生成回复…";
+  }
+  return [batch && fillBatchLabel(task, batch.batch), turn && `第 ${turn.turn} 轮`, action]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** 任务类型短标签（历史条目与活动任务区展示：初始化 / 填表）。 */

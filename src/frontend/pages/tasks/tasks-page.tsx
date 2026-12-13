@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+} from "react";
 import { ChevronDown, ListTodo } from "lucide-react";
 import type { FillTaskView, FloorFillStatus } from "../../../features/fill-tasks/fill-task.ts";
 import { fillTaskActions } from "../../../features/fill-tasks/fill-task.ts";
@@ -20,6 +27,7 @@ import {
   AccordionTrigger,
 } from "../../primitives/accordion.tsx";
 import { PageSection } from "../../components/page-section.tsx";
+import { usePageScroll } from "../../components/use-page-scroll.ts";
 import { formatCompactTime } from "../../components/format-time.ts";
 import {
   buildCoverageViewModel,
@@ -43,7 +51,8 @@ import {
   cleaningRuleLabel,
   isCleaningRuleDisabled,
 } from "./task-submit-summary.ts";
-import { CoverageBar, TaskProgressBar } from "./task-progress.tsx";
+import { CoverageBar } from "./task-progress.tsx";
+import { RunningTask, TaskTracePage, TraceButton } from "./task-trace-page.tsx";
 import { TaskChatConfig } from "./task-chat-config.tsx";
 import type { AutoFillServices } from "./auto-fill-overrides.tsx";
 import { AutoFillOverrides } from "./auto-fill-overrides.tsx";
@@ -123,6 +132,29 @@ function TasksMain({
   >(null);
   const [showAllHistory, setShowAllHistory] = useState(false);
   const prefilledScope = useRef<string | null>(null);
+  const [selection, setSelection] = useState<{ scope: string; runId: string } | null>(null);
+  const selected =
+    selection?.scope === scope
+      ? (state.pending.find((task) => task.runId === selection.runId) ??
+        state.history.find((task) => task.runId === selection.runId))
+      : undefined;
+  const scroll = usePageScroll(workspace, `tasks:${scope}`, active && !!state.context && !selected);
+  const returnTo = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!selected && returnTo.current) {
+      const buttons = scroll.ref.current?.querySelectorAll<HTMLElement>(
+        '[data-action="open-task-trace"]',
+      );
+      Array.from(buttons ?? [])
+        .find((button) => button.dataset.taskKey === returnTo.current)
+        ?.focus({ preventScroll: true });
+      returnTo.current = null;
+    }
+  }, [selected, scroll.ref]);
+  function openTrace(task: FillTaskView) {
+    returnTo.current = task.runId;
+    setSelection({ scope, runId: task.runId });
+  }
   useEffect(() => (active ? workspace.startPolling() : undefined), [workspace, active]);
   useEffect(() => {
     if (!active) {
@@ -135,6 +167,7 @@ function TasksMain({
     setPendingSubmit(null);
     setPendingCancel(null);
     setShowAllHistory(false);
+    setSelection(null);
   }, [autoFill, scope]);
   useEffect(() => {
     if (!state.context || state.loading || prefilledScope.current === scope) {
@@ -273,6 +306,45 @@ function TasksMain({
     document.getElementById("task-from")?.focus();
   }
 
+  const cancelConfirmation = (
+    <ConfirmAction
+      open={active && cancellationAvailable}
+      onOpenChange={(open) => {
+        if (!open) {
+          setPendingCancel(null);
+        }
+      }}
+      title="确认取消任务？"
+      description={
+        pendingCancel?.kind === "fill"
+          ? `${taskRangeText(pendingCancel.task)}：尚未完成的批次将停止，当前批次未提交的修改会回滚，已提交的批次会保留。`
+          : `将取消选中的 ${cancelVectors.length} 个向量任务，已生成的向量会保留。`
+      }
+      cancelLabel="继续运行"
+      confirmLabel="确认取消任务"
+      destructive
+      onConfirm={confirmCancellation}
+    />
+  );
+  if (selected) {
+    return (
+      <>
+        <TaskTracePage
+          key={selected.runId}
+          task={selected}
+          workspace={workspace}
+          controls={controls}
+          busy={state.busy}
+          error={state.error ?? state.loadError}
+          onOpenLog={onOpenLog}
+          onBack={() => setSelection(null)}
+          onCancel={(task) => fillAction(task, "cancel")}
+        />
+        {confirmation}
+        {cancelConfirmation}
+      </>
+    );
+  }
   return (
     <section className="ste:flex ste:h-full ste:min-h-0 ste:flex-col">
       <PageHeader
@@ -282,7 +354,12 @@ function TasksMain({
         busy={state.busy}
         {...controls}
       />
-      <PageContent className="ste:space-y-4">
+      <PageContent
+        key={scope}
+        ref={scroll.ref}
+        onScroll={scroll.onScroll}
+        className="ste:space-y-4"
+      >
         {!state.context ? (
           <PageEmpty
             title="请先打开对话"
@@ -312,6 +389,8 @@ function TasksMain({
                     <ProgressSection
                       coverage={coverage}
                       head={state.pending[0]}
+                      workspace={workspace}
+                      onOpenTrace={openTrace}
                       busy={state.busy}
                       writeBlocked={!!writeBlockReason}
                       onSelectRange={applyFillRange}
@@ -348,6 +427,7 @@ function TasksMain({
                                 task={task}
                                 busy={state.busy}
                                 writeBlocked={!!writeBlockReason}
+                                onOpenTrace={workspace.getTrace(task.runId) ? openTrace : undefined}
                                 onOpenLog={onOpenLog}
                                 onAction={fillAction}
                               />
@@ -517,24 +597,7 @@ function TasksMain({
         )}
       </PageContent>
       {confirmation}
-      <ConfirmAction
-        open={active && cancellationAvailable}
-        onOpenChange={(open) => {
-          if (!open) {
-            setPendingCancel(null);
-          }
-        }}
-        title="确认取消任务？"
-        description={
-          pendingCancel?.kind === "fill"
-            ? `${taskRangeText(pendingCancel.task)}：尚未完成的批次将停止，当前批次未提交的修改会回滚，已提交的批次会保留。`
-            : `将取消选中的 ${cancelVectors.length} 个向量任务，已生成的向量会保留。`
-        }
-        cancelLabel="继续运行"
-        confirmLabel="确认取消任务"
-        destructive
-        onConfirm={confirmCancellation}
-      />
+      {cancelConfirmation}
       <ConfirmAction
         open={pendingSubmit !== null}
         onOpenChange={(open) => {
@@ -655,6 +718,8 @@ function FloorProgressForm({
 function ProgressSection({
   coverage,
   head,
+  workspace,
+  onOpenTrace,
   busy,
   onSelectRange,
   onOpenLog,
@@ -664,6 +729,8 @@ function ProgressSection({
 }: {
   coverage: ReturnType<typeof buildCoverageViewModel>;
   head: FillTaskView | undefined;
+  workspace: TasksWorkspace;
+  onOpenTrace: (task: FillTaskView) => void;
   busy: boolean;
   onSelectRange: (range: { readonly from: number; readonly to: number }) => void;
   onOpenLog: (key: string, summary?: string) => void;
@@ -680,11 +747,19 @@ function ProgressSection({
     >
       <div className="ste:flex ste:flex-col ste:gap-3">
         {head?.status === "running" ? (
-          <RunningTask task={head} busy={busy} onOpenLog={onOpenLog} onCancel={onCancel} />
+          <RunningTask
+            task={head}
+            workspace={workspace}
+            busy={busy}
+            onOpenTrace={onOpenTrace}
+            onOpenLog={onOpenLog}
+            onCancel={onCancel}
+          />
         ) : head ? (
           <FillTaskSummary
             task={head}
             busy={busy || writeBlocked}
+            onOpenTrace={workspace.getTrace(head.runId) ? onOpenTrace : undefined}
             onOpenLog={onOpenLog}
             onRetry={onRetry}
           />
@@ -695,70 +770,16 @@ function ProgressSection({
   );
 }
 
-function RunningTask({
-  task,
-  busy,
-  onOpenLog,
-  onCancel,
-}: {
-  task: FillTaskView;
-  busy: boolean;
-  onOpenLog: (key: string, summary?: string) => void;
-  onCancel: (task: FillTaskView) => void;
-}) {
-  const status = taskStatusViewModel(task);
-  return (
-    <div className="ste:flex ste:flex-col ste:gap-2 ste:border-b ste:border-border ste:pb-3">
-      <div className="ste:flex ste:flex-wrap ste:items-center ste:justify-between ste:gap-2">
-        <div className="ste:flex ste:min-w-0 ste:items-center ste:gap-2">
-          <Badge variant="secondary">{status.label}</Badge>
-          <span className="ste:truncate ste:text-sm ste:font-medium">{taskRangeText(task)}</span>
-        </div>
-        <div className="ste:flex ste:gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            data-action="open-task-log"
-            data-task-key={task.runId}
-            onClick={() => onOpenLog(task.runId, `${taskRangeText(task)} · ${status.label}`)}
-          >
-            查看日志
-          </Button>
-          <Button
-            variant="destructive"
-            size="sm"
-            disabled={busy || task.phase === "saving"}
-            data-action="cancel-task"
-            data-task-key={task.runId}
-            onClick={() => onCancel(task)}
-          >
-            取消任务
-          </Button>
-        </div>
-      </div>
-      <TaskProgressBar task={task} />
-      {status.detail && (task.kind === "init" || task.retryState || task.phase === "saving") && (
-        <p className="ste:text-xs ste:text-muted-foreground">{status.detail}</p>
-      )}
-      <p className="ste:text-xs ste:text-muted-foreground">
-        每批 {task.blockSize} 层 · {task.automatic ? "自动" : "手动"} ·{" "}
-        {formatCompactTime(task.createdAt)}
-      </p>
-      {task.blocksQueue && (
-        <p className="ste:text-xs ste:text-destructive">队列已暂停，请重试或取消。</p>
-      )}
-    </div>
-  );
-}
-
 function FillTaskSummary({
   task,
   busy,
+  onOpenTrace,
   onOpenLog,
   onRetry,
 }: {
   task: FillTaskView;
   busy: boolean;
+  onOpenTrace?: (task: FillTaskView) => void;
   onOpenLog: (key: string, summary?: string) => void;
   onRetry: (task: FillTaskView) => void;
 }) {
@@ -775,7 +796,8 @@ function FillTaskSummary({
       {task.kind === "init" && task.pendingCommit && (
         <p className="ste:basis-full ste:text-xs ste:text-muted-foreground">{status.detail}</p>
       )}
-      <div className="ste:flex ste:gap-1">
+      <div className="ste:flex ste:flex-wrap ste:gap-1">
+        {onOpenTrace && <TraceButton task={task} onOpenTrace={onOpenTrace} />}
         <Button
           variant="ghost"
           size="sm"
@@ -892,12 +914,14 @@ function FillList({
 function FillRow({
   task,
   busy,
+  onOpenTrace,
   onOpenLog,
   onAction,
   writeBlocked,
 }: {
   task: FillTaskView;
   busy: boolean;
+  onOpenTrace?: (task: FillTaskView) => void;
   onOpenLog: (key: string, summary?: string) => void;
   onAction: (task: FillTaskView, action: "cancel" | "retry") => void;
   writeBlocked: boolean;
@@ -953,8 +977,9 @@ function FillRow({
           <span className="ste:text-xs ste:text-destructive">队列已暂停，请重试或取消。</span>
         )}
       </div>
-      {(canCancel || canRetry) && (
+      {(onOpenTrace || canCancel || canRetry) && (
         <ItemActions className="ste:basis-full ste:justify-end ste:gap-1 ste:px-4 ste:pb-3 ste:@min-[710px]:basis-auto ste:@min-[710px]:px-3 ste:@min-[710px]:py-3">
+          {onOpenTrace && <TraceButton task={task} onOpenTrace={onOpenTrace} />}
           {canCancel && (
             <Button
               variant="destructive"

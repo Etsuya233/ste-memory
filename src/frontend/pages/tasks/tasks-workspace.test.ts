@@ -16,7 +16,9 @@ function setup() {
       submit: vi.fn(),
       submitInit: vi.fn(),
       cancel: vi.fn(),
+      retryCurrentRequest: vi.fn(),
     },
+    trace: { get: vi.fn(), subscribe: vi.fn(), runIds: vi.fn().mockReturnValue([]) },
     retryFillTaskManually: vi.fn(),
     vector: {
       listTasks: vi
@@ -48,6 +50,26 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe("TasksWorkspace", () => {
+  it("在当前空间读取执行过程，原地重试不重新入队且阻止连点", async () => {
+    const { workspace, services } = setup();
+    workspace.getTrace("current");
+    expect(services.trace.get).toHaveBeenCalledWith(a.spaceId, "current");
+    await Promise.all([
+      workspace.retryCurrentRequest("current"),
+      workspace.retryCurrentRequest("current"),
+    ]);
+    expect(services.tasks.retryCurrentRequest).toHaveBeenCalledExactlyOnceWith(
+      a.spaceId,
+      "current",
+    );
+    expect(services.retryFillTaskManually).not.toHaveBeenCalled();
+    workspace.setContext(b);
+    workspace.getTrace("current");
+    expect(services.trace.get).toHaveBeenLastCalledWith(b.spaceId, "current");
+    workspace.setContext(null);
+    expect(workspace.getTrace("current")).toBeUndefined();
+    expect(services.trace.get).toHaveBeenCalledTimes(2);
+  });
   it("retries the selected fill task through the manual action in the current space", async () => {
     const { services, workspace } = setup();
     workspace.setContext(b);

@@ -16,6 +16,15 @@ import {
   type AgentRunSummary,
   type RunHooks,
 } from "./agent-run.ts";
+import type { LlmPort } from "./llm-port.ts";
+
+export interface FillAgentRetryCallbacks extends RetryCallbacks {
+  /** 暂停批次计时，等待用户手动重试并提供新连接。取消时返回 undefined。 */
+  readonly waitForManualRetry?: (
+    errorMessage: string,
+    signal: AbortSignal,
+  ) => Promise<LlmPort | undefined>;
+}
 
 /** 每次让 Pi 完成一轮及其工具，再为下一轮建立独立重试预算。 */
 export async function runFillAgentWithRetry(
@@ -24,7 +33,7 @@ export async function runFillAgentWithRetry(
   hooks: RunHooks,
   timeoutMs: number,
   policy: RetryPolicy,
-  callbacks?: RetryCallbacks,
+  callbacks?: FillAgentRetryCallbacks,
 ): Promise<AgentRunSummary> {
   const controller = new AbortController();
   const onAbort = () => controller.abort();
@@ -32,7 +41,14 @@ export async function runFillAgentWithRetry(
   if (hooks.signal?.aborted) {
     controller.abort();
   }
-  const timer = setTimeout(onAbort, timeoutMs);
+  let remainingMs = timeoutMs;
+  let startedAt = performance.now();
+  let timer = setTimeout(onAbort, remainingMs);
+  let connection: LlmPort = {
+    model: agent.state.model,
+    streamFn: agent.streamFunction,
+    getApiKey: agent.getApiKey,
+  };
   const history: AgentMessage[] = [...messages];
   const context: AgentContext = {
     systemPrompt: agent.state.systemPrompt,
@@ -59,9 +75,9 @@ export async function runFillAgentWithRetry(
             [],
             context,
             {
-              model: agent.state.model,
+              model: connection.model,
               convertToLlm: convertAgentMessagesToLlm,
-              getApiKey: agent.getApiKey,
+              getApiKey: connection.getApiKey,
               shouldStopAfterTurn: () => true,
             },
             (event) => {
@@ -78,7 +94,7 @@ export async function runFillAgentWithRetry(
               hooks.onEvent?.(event);
             },
             controller.signal,
-            agent.streamFunction,
+            connection.streamFn,
           );
           const assistant = produced.find(
             (message): message is AssistantMessage => message.role === "assistant",
@@ -98,6 +114,32 @@ export async function runFillAgentWithRetry(
         controller.signal,
         callbacks,
       );
+      // 自动重试由 Pi 分类。单次请求超时也会返回 aborted，只有外层信号能结束整个批次。
+      if (
+        callbacks?.waitForManualRetry &&
+        !controller.signal.aborted &&
+        (response.stopReason === "error" || response.stopReason === "aborted")
+      ) {
+        // 仅人工等待不计时。下一次 retryAssistantCall 使用相同上下文和全新的本轮预算。
+        clearTimeout(timer);
+        remainingMs -= performance.now() - startedAt;
+        if (remainingMs <= 0) {
+          controller.abort();
+          break;
+        }
+        const refreshed = await callbacks.waitForManualRetry(
+          response.errorMessage?.trim() || "模型请求失败",
+          controller.signal,
+        );
+        if (!refreshed || controller.signal.aborted) {
+          controller.abort();
+          break;
+        }
+        connection = refreshed;
+        startedAt = performance.now();
+        timer = setTimeout(onAbort, remainingMs);
+        continueWithTools = true;
+      }
     } while (continueWithTools && !controller.signal.aborted);
     // 等待期间取消由 retryAssistantCall 返回 aborted 消息，该消息尚未经过 Pi 循环。
     if (history.at(-1) !== response && response.stopReason === "aborted") {

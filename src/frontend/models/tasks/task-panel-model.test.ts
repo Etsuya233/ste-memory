@@ -3,6 +3,7 @@ import type { FillTaskView, FloorLedgerEntry } from "../../../features/fill-task
 import {
   buildCoverageViewModel,
   buildTasksTabViewModel,
+  fillTraceSummary,
   taskStatusViewModel,
   unprocessedRanges,
   validateBlockSize,
@@ -215,6 +216,7 @@ describe("taskStatusViewModel（任务状态 → 文案，失败原因可读）"
   });
   it("手动和初始化任务共用重试倒计时及失败原因展示", () => {
     const retryState = {
+      mode: "automatic" as const,
       from: 2,
       to: 3,
       attempt: 1,
@@ -230,6 +232,60 @@ describe("taskStatusViewModel（任务状态 → 文案，失败原因可读）"
       label: "等待重试",
       detail: "初始化填表：第 1/2 次重试，10 秒后开始。500",
     });
+  });
+  it("原地重试保留具体错误与来源，不显示自动重试倒计时", () => {
+    const retryState = { mode: "manual" as const, from: 2, to: 3, errorMessage: "HTTP 502" };
+    expect(taskStatusViewModel(task({ retryState }))).toEqual({
+      label: "等待手动重试",
+      detail: "楼层 #2–#3：HTTP 502",
+    });
+    expect(taskStatusViewModel(task({ kind: "init", initText: "初始化", retryState }))).toEqual({
+      label: "等待手动重试",
+      detail: "初始化填表：HTTP 502",
+    });
+  });
+  it("队首摘要取最后一轮的实际工具；进入重试或提交后停止显示执行中", () => {
+    const current = task({ blockSize: 4 });
+    const trace = {
+      runId: current.runId,
+      startedAt: 1,
+      batches: [
+        { batch: 1, from: 0, to: 3, turns: [] },
+        {
+          batch: 2,
+          from: 4,
+          to: 7,
+          turns: [
+            { turn: 1, attempt: 1, segments: [{ kind: "thinking", text: "test" }] },
+            {
+              turn: 2,
+              attempt: 2,
+              segments: [
+                {
+                  kind: "tool",
+                  name: "mutate",
+                  callId: "tool1",
+                  args: { op: "create", table: "人物表" },
+                  running: true,
+                  result: undefined,
+                  isError: false,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    } as const;
+    expect(fillTraceSummary(current, trace)).toBe("第 2/3 批 · 第 2 轮 · 正在新增记录 · 人物表…");
+    expect(
+      fillTraceSummary(
+        task({ blockSize: 4, retryState: { mode: "manual", from: 4, to: 7, errorMessage: "502" } }),
+        trace,
+      ),
+    ).toBe("第 2/3 批 · 第 2 轮");
+    expect(fillTraceSummary(task({ blockSize: 4, phase: "saving" }), trace)).toBe(
+      "第 2/3 批 · 第 2 轮 · 正在提交当前批次…",
+    );
   });
   it("running：状态 + 进度；succeeded/failed/interrupted：终态文案，failed 带错误信息", () => {
     expect(taskStatusViewModel(task())).toEqual({ label: "运行中", detail: "已处理 4/10 层" });

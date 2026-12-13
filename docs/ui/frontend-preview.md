@@ -80,6 +80,7 @@ node verify-record-deletion.mjs
 node verify-tables.mjs
 node verify-workbench.mjs
 node verify-task-cancellation.mjs
+node verify-fill-task-trace.mjs
 node verify-floor-progress.mjs
 node verify-connections.mjs
 node verify-settings-section-scroll.mjs

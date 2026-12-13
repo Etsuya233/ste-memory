@@ -2663,7 +2663,13 @@ describe("已激活候选的核验恢复", () => {
   });
 });
 
-it.each(["切回对话", "宿主提前退出"] as const)("自动任务失败后手动重试（%s）", async (scenario) => {
+const retryScenarios = [
+  "切回对话",
+  "宿主提前退出",
+  "鉴权失败后原地重试",
+  "未知错误后原地重试",
+] as const;
+it.each(retryScenarios)("自动任务失败后手动重试（%s）", async (scenario) => {
   const db = createTestDatabase();
   const { context, handlers } = fakeStContext({
     chat: [{ mes: "第一问", is_user: true }],
@@ -2695,7 +2701,14 @@ it.each(["切回对话", "宿主提前退出"] as const)("自动任务失败后�
     }
     expect(url).toBe("/api/backends/chat-completions/generate");
     if (++requests === 1) {
-      return Response.json({ error: "invalid API key" }, { status: 401 });
+      if (scenario === "鉴权失败后原地重试") {
+        return Response.json({ error: "invalid API key" }, { status: 401 });
+      }
+      if (scenario === "未知错误后原地重试") {
+        return Response.json({ error: { message: "unknown error" } }, { status: 400 });
+      }
+      // 模型执行期间用户改写楼层，提交校验失败后测试历史重试。
+      context.chat = [{ mes: "已编辑的第一问", is_user: true }, ...context.chat!.slice(1)];
     }
     const event = {
       choices: [{ index: 0, delta: { content: "无需变更" }, finish_reason: "stop" }],
@@ -2714,6 +2727,29 @@ it.each(["切回对话", "宿主提前退出"] as const)("自动任务失败后�
   const spaceId = (await runtime.backup.exportCurrentSpace()).space.id;
   try {
     await reply();
+    if (scenario === "鉴权失败后原地重试" || scenario === "未知错误后原地重试") {
+      const runId = await vi.waitFor(async () => {
+        const [head] = await runtime.tasks.pendingTasks(spaceId);
+        expect(head).toMatchObject({
+          automatic: true,
+          status: "running",
+          retryState: { mode: "manual" },
+        });
+        return head!.runId;
+      });
+      expect(requests).toBe(1);
+      await runtime.tasks.retryCurrentRequest(spaceId, runId);
+      await vi.waitFor(async () =>
+        expect((await db.memoryFillTasks.get(runId))?.status).toBe("succeeded"),
+      );
+      expect(requests).toBe(2);
+      expect(runtime.fillTrace.get(spaceId, runId)?.batches[0]?.turns).toMatchObject([
+        { turn: 1, attempt: 1, error: expect.any(String) },
+        { turn: 1, attempt: 2, segments: [{ kind: "text", text: "无需变更" }] },
+      ]);
+      expect(await runtime.tasks.pendingTasks(spaceId)).toEqual([]);
+      return;
+    }
     const failed = await vi.waitFor(async () => {
       const [head] = await runtime.tasks.pendingTasks(spaceId);
       expect(head).toMatchObject({ automatic: true, status: "failed", blocksQueue: true });

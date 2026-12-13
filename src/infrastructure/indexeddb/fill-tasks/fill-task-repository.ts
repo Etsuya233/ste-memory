@@ -227,12 +227,19 @@ export class DexieFillTaskRepository implements FillTaskRepository {
     return interrupted;
   }
 
-  async listRecent(memorySpaceId: MemorySpaceId, limit: number): Promise<readonly FillTask[]> {
+  async listRecent(
+    memorySpaceId: MemorySpaceId,
+    limit: number,
+    includeRunIds: readonly string[] = [],
+  ): Promise<readonly FillTask[]> {
     const rows = await this.#db.memoryFillTasks
       .where("memorySpaceId")
       .equals(memorySpaceId)
       .toArray();
-    return rows.map(normalizeTaskRow).sort(byCreatedAtDesc).slice(0, limit);
+    const sorted = rows.map(normalizeTaskRow).sort(byCreatedAtDesc);
+    return includeRunIds.length
+      ? sorted.filter((row, index) => index < limit || includeRunIds.includes(row.runId))
+      : sorted.slice(0, limit);
   }
 
   /** 清除空间记录/重置空间（spec reset-space）：删除该空间全部任务行（含历史条目）。 */

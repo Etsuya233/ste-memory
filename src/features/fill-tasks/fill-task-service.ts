@@ -18,6 +18,7 @@ import type {
   FillTaskSession,
   SavedFillBatch,
 } from "./fill-task-session.ts";
+import type { FillTaskTraceSink } from "./fill-task-trace.ts";
 import {
   buildMemorySpaceTableDigest,
   composeProposalAgentMessages,
@@ -134,8 +135,9 @@ export interface FillTaskServiceOptions {
   /** 消息来源（楼层 → 原文；同步楼层随时从 ST 对话实时读取） */
   readonly source: FillTaskSource;
   readonly beginTask: BeginFillTaskSession;
-  /** LLM 端口工厂：任务开始时读 ST 当前配置构造一次（模型+参数快照） */
+  /** 任务开始时冻结连接配置，手动原地重试时重新读取。 */
   readonly createLlm: () => LlmPort;
+  readonly trace?: FillTaskTraceSink;
   /**
    * 编排上下文工厂（ADR 0024 组装迁移）：任务开始执行时构造一次，返回**纯数据**
    * （活动预设 + 占位符展开快照，无方法）；接收任务范围合并剧情文本
@@ -155,6 +157,15 @@ export interface FillTaskServiceOptions {
   readonly now?: () => string;
   /** 后台循环不允许未处理异常：失败标记出错时只能记录日志。 */
   readonly logError?: (message: string, error: unknown) => void;
+}
+
+interface RunningFillTask {
+  readonly controller: AbortController;
+  phase: "running" | "saving";
+  interruptionReason?: "chat-changed";
+  done: Promise<void>;
+  llm: LlmPort;
+  resume?: (connection: LlmPort) => void;
 }
 
 export class FillTaskService {
@@ -177,15 +188,8 @@ export class FillTaskService {
   readonly #ledger: FloorLedgerRepository;
   readonly #source: FillTaskSource;
   readonly #beginTask: BeginFillTaskSession;
-  readonly #runs = new Map<
-    string,
-    {
-      controller: AbortController;
-      phase: "running" | "saving";
-      interruptionReason?: "chat-changed";
-      done: Promise<void>;
-    }
-  >();
+  readonly #runs = new Map<string, RunningFillTask>();
+  readonly #trace?: FillTaskTraceSink;
   readonly #createLlm: () => LlmPort;
   readonly #createPromptContext:
     ((storyText: string) => Promise<FillTaskPromptContext | undefined>) | undefined;
@@ -207,6 +211,7 @@ export class FillTaskService {
     this.#source = options.source;
     this.#beginTask = options.beginTask;
     this.#createLlm = options.createLlm;
+    this.#trace = options.trace;
     this.#createPromptContext = options.createPromptContext;
     this.#logs = options.logs;
     this.#readCleaningRule = options.readCleaningRule ?? (() => undefined);
@@ -506,6 +511,28 @@ export class FillTaskService {
     return this.#toView(queued);
   }
 
+  /** 唤醒持有当前批次事务的请求，避免重复入队或重放已成功的工具。 */
+  async retryCurrentRequest(memorySpaceId: MemorySpaceId, runId: string): Promise<void> {
+    const run = this.#runs.get(runId);
+    const resume = run?.resume;
+    const task = await this.#requireTask(memorySpaceId, runId);
+    if (
+      !resume ||
+      !run ||
+      run.resume !== resume ||
+      run.controller.signal.aborted ||
+      task.status !== "running" ||
+      task.chatId !== (this.#source.chatId() ?? null)
+    ) {
+      throw new FillTaskStateError(task);
+    }
+    // 连接配置仍无效时保留等待，允许修正后再试。同步消费本次唤醒，拦截重复点击。
+    const connection = this.#createLlm();
+    run.resume = undefined;
+    this.retryStates.delete(runId);
+    resume(connection);
+  }
+
   /** 重试生成新任务并保留历史；阻塞项沿用原位置，自动任务跳过已完成楼层。 */
   async retry(memorySpaceId: MemorySpaceId, runId: string): Promise<FillTaskView> {
     this.#assertCanEditSpace(memorySpaceId);
@@ -608,9 +635,13 @@ export class FillTaskService {
     return task ? this.#toView(task) : undefined;
   }
 
-  /** 最近任务（createdAt 倒序，limit 截断）：触发 UI 展示最近一次任务结果。 */
-  async recentTasks(memorySpaceId: MemorySpaceId, limit: number): Promise<readonly FillTaskView[]> {
-    const tasks = await this.#tasks.listRecent(memorySpaceId, limit);
+  /** 最近任务，以及仍可查看执行过程的指定任务。 */
+  async recentTasks(
+    memorySpaceId: MemorySpaceId,
+    limit: number,
+    includeRunIds?: readonly string[],
+  ): Promise<readonly FillTaskView[]> {
+    const tasks = await this.#tasks.listRecent(memorySpaceId, limit, includeRunIds);
     return Promise.all(tasks.map((task) => this.#toView(task)));
   }
 
@@ -722,15 +753,15 @@ export class FillTaskService {
     automatic?: FillTaskSubmitInput["automatic"],
   ): Promise<void> {
     const controller = new AbortController();
-    const control = {
+    const control: RunningFillTask = {
       controller,
-      phase: "running" as "running" | "saving",
+      llm,
+      phase: "running",
       done: Promise.resolve(),
     };
     this.#runs.set(task.runId, control);
     control.done = this.#runTask(
       task,
-      llm,
       promptContext === undefined ? undefined : structuredClone(promptContext),
       input,
       rule,
@@ -742,15 +773,10 @@ export class FillTaskService {
 
   async #runTask(
     task: FillTask,
-    llm: LlmPort,
     promptContext: FillTaskPromptContext | undefined,
     input: readonly FillSourceMessage[],
     rule: CleaningRule | undefined,
-    control: {
-      controller: AbortController;
-      phase: "running" | "saving";
-      interruptionReason?: "chat-changed";
-    },
+    control: RunningFillTask,
     automatic?: FillTaskSubmitInput["automatic"],
   ): Promise<void> {
     const committed: { lastBatch?: CommittedFillBatch } = {};
@@ -776,8 +802,24 @@ export class FillTaskService {
           }
           control.controller.signal.throwIfAborted();
           session = await this.#beginTask(task, control.controller.signal);
+          const checkBatch = async () => {
+            if (!(await this.#chatUnchanged(task))) {
+              control.interruptionReason = "chat-changed";
+              control.controller.abort(new Error("对话已切换"));
+            }
+            if (automatic && !automatic.canContinue()) {
+              control.controller.abort(new Error("自动填表已停止"));
+            }
+            control.controller.signal.throwIfAborted();
+            if (
+              task.kind === "floor" &&
+              JSON.stringify(messages) !== JSON.stringify(this.#source.messagesInRange(from, to))
+            ) {
+              throw new Error("填表输入消息已变化，本批修改已撤销，请重新填表");
+            }
+          };
           await this.#processBlock(
-            llm,
+            control,
             promptContext,
             task,
             (from - task.from) / task.blockSize + 1,
@@ -786,21 +828,8 @@ export class FillTaskService {
             session,
             messages,
             rule,
-            control.controller.signal,
             async () => {
-              if (!(await this.#chatUnchanged(task))) {
-                control.interruptionReason = "chat-changed";
-                control.controller.abort(new Error("对话已切换"));
-              }
-              if (automatic && !automatic.canContinue()) {
-                control.controller.abort(new Error("自动填表已停止"));
-              }
-              if (
-                task.kind !== "init" &&
-                JSON.stringify(messages) !== JSON.stringify(this.#source.messagesInRange(from, to))
-              ) {
-                throw new Error("填表输入消息已变化，本批修改已撤销，请重新填表");
-              }
+              await checkBatch();
               if (!(await this.#isRunning(task.runId))) {
                 throw new Error("填表任务已停止");
               }
@@ -820,16 +849,7 @@ export class FillTaskService {
               }
               failingBlock = undefined;
             },
-            async () => {
-              if (!(await this.#chatUnchanged(task))) {
-                control.interruptionReason = "chat-changed";
-                control.controller.abort(new Error("对话已切换"));
-              }
-              if (automatic && !automatic.canContinue()) {
-                control.controller.abort(new Error("自动填表已停止"));
-              }
-              control.controller.signal.throwIfAborted();
-            },
+            checkBatch,
           );
         } catch (error) {
           const failedFloors =
@@ -907,6 +927,7 @@ export class FillTaskService {
       }
     } finally {
       this.#runs.delete(task.runId);
+      this.#trace?.finish(task.runId);
     }
   }
 
@@ -931,7 +952,7 @@ export class FillTaskService {
   }
 
   async #processBlock(
-    llm: LlmPort,
+    control: RunningFillTask,
     promptContext: FillTaskPromptContext | undefined,
     task: FillTask,
     batch: number,
@@ -940,10 +961,11 @@ export class FillTaskService {
     session: FillTaskSession,
     rawMessages: readonly FillSourceMessage[],
     cleaningRule: CleaningRule | undefined,
-    signal: AbortSignal,
     commitBatch: () => Promise<void>,
     checkRetry: () => Promise<void>,
   ): Promise<void> {
+    const { signal } = control.controller;
+    this.#trace?.startBatch(task, batch, from, to);
     // 批开始行在块处理前先落库（边跑边写）：运行中查询即可见已完成/进行中批。
     const startedAt = this.#now();
     await this.#appendLog(
@@ -1043,7 +1065,7 @@ export class FillTaskService {
       );
       // 组装模块 run（每个块一次完整 Agent 循环；result 形状对齐 ProposalAgentRunResult）。
       const result = await runFillAgent({
-        llm,
+        llm: control.llm,
         reader: session.reader,
         ports: session.ports,
         taskWriter: session.recordWriter,
@@ -1055,15 +1077,42 @@ export class FillTaskService {
         messageRange: { from, to },
         evidence,
         timeoutMs: this.#readAgentTimeoutMs(),
-        onEvent: collector.listener,
+        onEvent: (event) => {
+          collector.listener(event);
+          this.#trace?.onEvent(task.runId, event);
+        },
         retryPolicy: {
           enabled: true,
           maxRetries: (task.retryPolicy ?? DEFAULT_FILL_TASK_RETRY_POLICY).retries,
           baseDelayMs: (task.retryPolicy ?? DEFAULT_FILL_TASK_RETRY_POLICY).delaySeconds * 1000,
         },
         retryCallbacks: {
+          waitForManualRetry: async (errorMessage, retrySignal) => {
+            await checkRetry();
+            if (retrySignal.aborted) {
+              return;
+            }
+            const waiting = Promise.withResolvers<LlmPort | undefined>();
+            const cancel = () => waiting.resolve(undefined);
+            retrySignal.addEventListener("abort", cancel, { once: true });
+            control.resume = waiting.resolve;
+            this.retryStates.set(task.runId, { mode: "manual", from, to, errorMessage });
+            try {
+              const connection = await waiting.promise;
+              if (connection) {
+                await checkRetry();
+                control.llm = connection;
+              }
+              return connection;
+            } finally {
+              retrySignal.removeEventListener("abort", cancel);
+              control.resume = undefined;
+              this.retryStates.delete(task.runId);
+            }
+          },
           onRetryScheduled: (attempt, maxAttempts, delayMs, errorMessage) => {
             this.retryStates.set(task.runId, {
+              mode: "automatic",
               from,
               to,
               attempt,

@@ -19,8 +19,8 @@
  *   （含冻结提案），proposal 取 `state.frozenProposal`。
  */
 import { Agent, type AgentEvent, type AgentMessage } from "@earendil-works/pi-agent-core";
-import type { StopReason, RetryPolicy, RetryCallbacks } from "@earendil-works/pi-ai";
-import { runFillAgentWithRetry } from "./fill-agent-retry.ts";
+import type { StopReason, RetryPolicy } from "@earendil-works/pi-ai";
+import { runFillAgentWithRetry, type FillAgentRetryCallbacks } from "./fill-agent-retry.ts";
 import {
   previewProposal,
   validateProposalOperation,
@@ -62,7 +62,7 @@ export interface FillAgentRunInput {
   /** 提交结果待核对时只提供查询工具，旧提案保留给用户处理。 */
   readonly readOnly?: boolean;
   readonly retryPolicy?: RetryPolicy;
-  readonly retryCallbacks?: RetryCallbacks;
+  readonly retryCallbacks?: FillAgentRetryCallbacks;
   /** 填表任务即时写入；交互问答省略此端口，保持确认后提交。 */
   readonly taskWriter?: Pick<MemoryRecordService, "commitProposal">;
   readonly llm: LlmPort;

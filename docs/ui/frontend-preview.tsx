@@ -24,6 +24,7 @@ import {
   type TasksServices,
 } from "../../src/frontend/pages/tasks/tasks-workspace.ts";
 import type { FillTaskView } from "../../src/features/fill-tasks/fill-task.ts";
+import { FillTaskTraceStore } from "../../src/features/fill-tasks/fill-task-trace.ts";
 import type {
   VectorTask,
   RecordVector,
@@ -982,9 +983,21 @@ const vectorTasks: VectorTask[] = Object.values(contexts).flatMap((context) =>
   })),
 );
 const agentPresetOverrides = new Map<string, string>();
+const fillTrace = new FillTaskTraceStore();
 const taskServices: TasksServices = {
   settings: settingsService,
+  trace: fillTrace,
   tasks: {
+    retryCurrentRequest: async (spaceId, id) => {
+      const index = fillTasks.findIndex(
+        (task) => task.memorySpaceId === spaceId && task.runId === id,
+      );
+      const task = fillTasks[index];
+      if (task?.status !== "running" || task.retryState?.mode !== "manual") {
+        throw new Error("当前请求不在等待手动重试");
+      }
+      fillTasks[index] = { ...task, retryState: undefined };
+    },
     pendingTasks: async (spaceId) =>
       structuredClone(
         fillTasks.filter(
@@ -993,12 +1006,12 @@ const taskServices: TasksServices = {
             (task.status === "queued" || task.status === "running" || task.blocksQueue),
         ),
       ),
-    recentTasks: async (spaceId, limit) =>
+    recentTasks: async (spaceId, limit, includeRunIds = []) =>
       structuredClone(
         fillTasks
           .filter((task) => task.memorySpaceId === spaceId)
-          .slice(-limit)
-          .reverse(),
+          .reverse()
+          .filter((task, index) => index < limit || includeRunIds.includes(task.runId)),
       ),
     ledgerStatuses: async (spaceId, from, to) =>
       Array.from({ length: to - from + 1 }, (_, i) => ({
@@ -1071,8 +1084,10 @@ const taskServices: TasksServices = {
         status: previous.status === "failed" ? "failed" : "interrupted",
         blocksQueue: false,
         pendingCommit: undefined,
+        retryState: undefined,
       };
       fillTasks[index] = task;
+      fillTrace.finish(id);
       return structuredClone(task);
     },
   },
@@ -1293,9 +1308,11 @@ function Preview() {
           humanMsg: "对话元数据中的记忆快照与空间绑定不一致",
           name: contexts[current].title,
           updatedAt: date,
-          tableCount: tables.filter((table) => table.memorySpaceId === contexts[current].spaceId).length,
-          recordCount: records.filter((record) => record.memorySpaceId === contexts[current].spaceId)
+          tableCount: tables.filter((table) => table.memorySpaceId === contexts[current].spaceId)
             .length,
+          recordCount: records.filter(
+            (record) => record.memorySpaceId === contexts[current].spaceId,
+          ).length,
           hasFloorProgress: false,
         });
       },
@@ -1377,6 +1394,29 @@ function Preview() {
       },
       settingsSnapshot: () => structuredClone(settingsValue),
       tasksSnapshot: () => structuredClone({ fillTasks, vectorTasks }),
+      fillTrace,
+      queueMoreFills: async (count: number) => {
+        for (let index = 0; index < count; index++) {
+          await taskServices.tasks.submit({ memorySpaceId: contexts[current].spaceId, from: 0, to: 1 });
+        }
+        await tasksWorkspace.refresh();
+      },
+      updateRunningFill: async (
+        changes: Partial<Pick<FillTaskView, "status" | "phase" | "processedCount" | "retryState">>,
+      ) => {
+        const index = fillTasks.findIndex(
+          (task) => task.memorySpaceId === contexts[current].spaceId && task.status === "running",
+        );
+        const task = fillTasks[index];
+        if (!task) {
+          throw new Error("没有运行中的填表任务");
+        }
+        fillTasks[index] = { ...task, ...changes };
+        if (changes.status === "succeeded") {
+          fillTrace.finish(task.runId);
+        }
+        await tasksWorkspace.refresh();
+      },
       delayNextSchemaSave: (ms: number) => {
         delaySchemaSave = ms;
       },

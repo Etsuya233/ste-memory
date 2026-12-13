@@ -336,7 +336,7 @@ const TimelineSegment = memo(function TimelineSegment({
   );
 });
 
-function ToolDetail({
+export function ToolDetail({
   segment,
   onCopyError,
 }: {
@@ -395,7 +395,7 @@ function ToolDetail({
   );
 }
 
-function toolSummary(segment: ToolSegment): string | undefined {
+export function toolSummary(segment: ToolSegment): string | undefined {
   if (segment.running || segment.isError || segment.result === undefined) {
     return undefined;
   }
@@ -460,7 +460,7 @@ function CommitResult({
   );
 }
 
-const markdownComponents: Components = {
+export const markdownComponents: Components = {
   p: ({ children }) => <p className="ste:whitespace-pre-wrap ste:break-words">{children}</p>,
   h1: ({ children }) => <h2 className="ste:text-lg ste:font-semibold">{children}</h2>,
   h2: ({ children }) => <h3 className="ste:text-base ste:font-semibold">{children}</h3>,

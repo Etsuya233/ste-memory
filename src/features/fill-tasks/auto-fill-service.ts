@@ -71,6 +71,7 @@ export class AutoFillService {
   #epoch = 0;
   #reminded: string | undefined;
   #promptedResume: string | undefined;
+  #waitingRetryRunId: string | undefined;
   readonly #authorizedRetryRunIds = new Set<string>();
   #observed = new Map<string, FillTaskView>();
 
@@ -296,6 +297,7 @@ export class AutoFillService {
     this.#ports.tasks.suspend();
     this.#reminded = undefined;
     this.#promptedResume = undefined;
+    this.#waitingRetryRunId = undefined;
     this.#observed.clear();
     const current = this.#ports.current();
     if (!current) {
@@ -456,6 +458,18 @@ export class AutoFillService {
       this.#observed.delete(runId);
     }
     const head = pending[0];
+    if (head?.automatic && head.retryState?.mode === "manual") {
+      if (this.#waitingRetryRunId !== head.runId) {
+        this.#waitingRetryRunId = head.runId;
+        this.#ports.notify({
+          kind: "failed",
+          identity: current.identity,
+          message: `自动填表 #${head.from}–#${head.to} 等待重试，当前批次进度已保留。请前往任务页重试或取消。`,
+        });
+      }
+    } else {
+      this.#waitingRetryRunId = undefined;
+    }
     if (
       head?.automatic &&
       head.blocksQueue &&

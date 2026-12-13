@@ -310,6 +310,32 @@ describe("自动填表入队", () => {
     expect(h.tasks.submit).toHaveBeenCalledTimes(2);
   });
 
+  it("后台等待手动重试仅提醒一次，恢复后仍可收到成功通知", async () => {
+    const h = setup();
+    await check(h);
+    const [task] = await h.tasks.pendingTasks();
+    h.setPending([
+      {
+        ...task!,
+        status: "running",
+        retryState: { mode: "manual", from: 21, to: 30, errorMessage: "502" },
+      },
+    ]);
+    h.notify.mockClear();
+    await check(h, false);
+    await check(h, false);
+    expect(h.notify).toHaveBeenCalledOnce();
+    expect(h.notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "failed",
+        message: expect.stringContaining("等待重试"),
+      }),
+    );
+    h.finish("succeeded");
+    await check(h, false);
+    expect(h.notify).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "completed" }));
+  });
+
   it.each(["先收到消息", "先结束生成"])("%s 都等待两个事件到齐后只授权一次", async (order) => {
     const h = setup();
     h.service.generationStarted(h.nextGeneration());

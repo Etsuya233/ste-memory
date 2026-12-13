@@ -1,4 +1,5 @@
 import type { FillTaskService } from "../../../features/fill-tasks/fill-task-service.ts";
+import type { FillTaskTraceStore } from "../../../features/fill-tasks/fill-task-trace.ts";
 import type { AutoFillService } from "../../../features/fill-tasks/auto-fill-service.ts";
 import type {
   FillTaskView,
@@ -32,7 +33,9 @@ export interface TasksServices {
     | "submit"
     | "submitInit"
     | "cancel"
+    | "retryCurrentRequest"
   >;
+  trace: Pick<FillTaskTraceStore, "get" | "subscribe" | "runIds">;
   retryFillTaskManually: AutoFillService["retryTaskManually"];
   vector: Pick<VectorIndexService, "listTasks" | "cancel" | "cancelMany" | "retry">;
   settings: Pick<SettingsService, "read" | "setVectorQueuePaused">;
@@ -109,6 +112,18 @@ export class TasksWorkspace {
     this.services = services;
   }
   getSnapshot = () => this.state;
+  // 流式增量只刷新消费执行过程的组件，不触发任务列表与楼层台账的重新读取。
+  subscribeTrace = (listener: () => void, runId?: string) => {
+    const context = this.state.context;
+    return this.services.trace.subscribe(
+      listener,
+      context && runId ? { spaceId: context.spaceId, runId } : undefined,
+    );
+  };
+  getTrace = (runId: string) => {
+    const context = this.state.context;
+    return context ? this.services.trace.get(context.spaceId, runId) : undefined;
+  };
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {
@@ -253,7 +268,11 @@ export class TasksWorkspace {
         const messageCount = this.services.messageCount();
         const results = await Promise.allSettled([
           this.services.tasks.pendingTasks(context.spaceId),
-          this.services.tasks.recentTasks(context.spaceId, 100),
+          this.services.tasks.recentTasks(
+            context.spaceId,
+            100,
+            this.services.trace.runIds(context.spaceId),
+          ),
           messageCount
             ? this.services.tasks.ledgerStatuses(context.spaceId, 0, messageCount - 1)
             : Promise.resolve([]),
@@ -441,6 +460,12 @@ export class TasksWorkspace {
         }
       }
     }, "初始化任务已加入队列");
+  };
+  retryCurrentRequest = async (runId: string) => {
+    await this.perform(
+      (context) => this.services.tasks.retryCurrentRequest(context.spaceId, runId),
+      "已请求重试",
+    );
   };
   fillAction = (id: string, action: "cancel" | "retry") =>
     this.perform(

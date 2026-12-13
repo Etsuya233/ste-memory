@@ -121,14 +121,23 @@ export function fillTaskActions(task: FillTask & { readonly phase?: "running" | 
   return { cancel, retry };
 }
 
-export interface FillTaskRetryState {
+interface FillRequestFailure {
   readonly from: number;
   readonly to: number;
-  readonly attempt: number;
-  readonly maxAttempts: number;
-  readonly retryAt: number;
   readonly errorMessage: string;
 }
+
+/** 仅在当前运行中存在。两种等待都保留批次事务，继续时只重发失败请求。 */
+export type FillTaskRetryState = FillRequestFailure &
+  (
+    | {
+        readonly mode: "automatic";
+        readonly attempt: number;
+        readonly maxAttempts: number;
+        readonly retryAt: number;
+      }
+    | { readonly mode: "manual" }
+  );
 
 /** 楼层填表状态（语义与 api SourceMessageStatusValue 一致）。 */
 export type FloorFillStatus = "untracked" | "processed" | "error";
@@ -204,8 +213,12 @@ export interface FillTaskRepository {
   /** 启动时把 running 任务标记 interrupted 并阻塞，queued 任务保留，
    *  并返回被中断的任务行（调用方据其写入中断结束日志）。 */
   markInterruptedOnStartup(): Promise<readonly FillTask[]>;
-  /** 最近任务（createdAt 倒序，id 兜底），供触发 UI 展示最近一次任务结果。 */
-  listRecent(memorySpaceId: MemorySpaceId, limit: number): Promise<readonly FillTask[]>;
+  /** 最近任务按创建时间倒序排列；同空间中指定的任务即使超出上限也一并返回。 */
+  listRecent(
+    memorySpaceId: MemorySpaceId,
+    limit: number,
+    includeRunIds?: readonly string[],
+  ): Promise<readonly FillTask[]>;
   /** 清除空间记录/重置空间（spec reset-space）：删除该空间全部任务行（含历史条目）。 */
   clear(memorySpaceId: MemorySpaceId): Promise<void>;
 }

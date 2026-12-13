@@ -82,6 +82,7 @@ import {
   SteMemoryLogDatabase,
 } from "./infrastructure/indexeddb/index.ts";
 import { FillTaskService } from "./features/fill-tasks/fill-task-service.ts";
+import { FillTaskTraceStore } from "./features/fill-tasks/fill-task-trace.ts";
 import { VectorIndexService } from "./features/vector-index/index.ts";
 import type { VectorEmbeddingPort } from "./features/vector-index/index.ts";
 import { DexieVectorIndexRepository } from "./infrastructure/indexeddb/vector-index/vector-index-repository.ts";
@@ -159,6 +160,7 @@ export interface SteMemoryRuntime {
   readonly persistence: ChatSnapshotPersistence;
   /** 填表任务（ticket 13）：手动楼层范围触发/取消 + 台账；启动时中断非终态任务 */
   readonly tasks: FillTaskService;
+  readonly fillTrace: FillTaskTraceStore;
   readonly vector: VectorIndexService;
   readonly retrieval: VectorRetrievalService;
   readonly sqlConsole: SqlConsole;
@@ -408,7 +410,7 @@ export async function startSteMemory(
   const reader = makeReader(repositories, "committed");
   /**
    * LLM 端口工厂（ADR 0010）：选中 Agent 连接 → 连接端口；否则跟随 ST 当前连接
-   * （旧行为零变化）。任务开始时构造一次（ST 快照 + 连接快照），之后 streamFn
+   * （旧行为零变化）。任务开始和手动原地重试时读取连接快照，之后 streamFn
    * 是纯函数（model, context, options）。
    */
   const createLlmFor = (target: AgentConnectionTarget, includeReasoning: boolean): LlmPort => {
@@ -453,7 +455,9 @@ export async function startSteMemory(
   });
   const fillTaskRepository = new DexieFillTaskRepository(db, now);
   const floorLedgerRepository = new SqliteFloorLedger(memoryStore, now);
+  const fillTrace = new FillTaskTraceStore();
   const tasks = new FillTaskService({
+    trace: fillTrace,
     assertCanEditSpace: (id) => lifecycle.assertCanEdit(id),
     onSavedSuccess: (batch) => history.recordSuccessfulFill(batch),
     onAutomaticSuccess: (task): Promise<void> => autoFill.taskSucceeded(task),
@@ -1109,6 +1113,7 @@ export async function startSteMemory(
   adapter.registerEventBridge({
     onChatChanged: () => {
       const stoppingAutoFill = autoFill.chatChanged();
+      fillTrace.clear();
       macro.chatChanged();
       chatMacros = [];
       chatEpoch++;
@@ -1391,6 +1396,7 @@ export async function startSteMemory(
     normalizeImportedSpace,
     persistence,
     tasks,
+    fillTrace,
     vector,
     retrieval,
     sqlConsole: {

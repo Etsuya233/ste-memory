@@ -37,6 +37,7 @@ import {
   type FillTask,
 } from "./fill-task.ts";
 import { FillTaskService, type FillTaskPromptContext } from "./fill-task-service.ts";
+import { FillTaskTraceStore } from "./fill-task-trace.ts";
 import type { SavedFillBatch } from "./fill-task-session.ts";
 import type { composePresetMessages } from "../agent-presets/preset-composer.ts";
 import type { AgentPromptPreset } from "../agent-presets/preset-model.ts";
@@ -138,40 +139,34 @@ function emptyProposalAgent() {
   return scriptedStreamFn(() => assistantMessage([textMessage("无需变更")], "stop"));
 }
 
-function failingAgent(errorMessage = "模型炸了") {
+function failingAgent(errorMessage: string) {
   return scriptedStreamFn(() =>
     assistantMessage([textMessage(errorMessage)], "error", errorMessage),
   );
 }
 
-/** 第一次调用失败、之后走成功脚本的 respond（重试场景：首轮失败 → 重试成功）。 */
-function makeFailFirstRespond() {
-  const calls = { n: 0 };
+/** 模型请求成功但缺少提交确认，触发批次级失败，供历史重试与回滚测试使用。 */
+function unconfirmedBatch(batch = 1) {
+  const success = scriptedFillAgent().respond;
+  let current = 0;
   return (context: Context): AssistantMessage => {
-    calls.n += 1;
-    if (calls.n === 1) {
-      return assistantMessage([textMessage("模型炸了")], "error", "模型炸了");
-    }
     if (!lastToolResult(context)) {
-      return assistantMessage(
-        [
-          toolCallMessage("call-1", MUTATE_TOOL_NAME, {
-            op: "create",
-            table: "characters",
-            patch: { name: "云烬" },
-          }),
-          toolCallMessage("call-3", SUBMIT_PROPOSAL_TOOL_NAME, {}),
-        ],
-        "toolUse",
-      );
+      current++;
+      if (current === batch) {
+        return assistantMessage(
+          [
+            toolCallMessage("unfinished", MUTATE_TOOL_NAME, {
+              op: "create",
+              table: "characters",
+              patch: { name: "未提交" },
+            }),
+          ],
+          "toolUse",
+        );
+      }
     }
-    return assistantMessage([textMessage("已提交")], "stop");
+    return success(context);
   };
-}
-
-/** 第一次 Agent 调用失败、之后成功的脚本化 streamFn。 */
-function failOnceThenFill() {
-  return scriptedStreamFn(makeFailFirstRespond());
 }
 
 /** 台账注入失败替身：验证进度失败不撤销已保存记忆。 */
@@ -201,6 +196,7 @@ let harnessSeq = 0;
 async function createHarness(
   options: {
     readonly streamFn?: StreamFn;
+    readonly trace?: FillTaskTraceStore;
     readonly createLlmThrows?: boolean;
     readonly source?: FillTaskSource;
     readonly createPromptContext?: (
@@ -278,6 +274,7 @@ async function createHarness(
   services.memoryStore.saveSnapshot = (unit) => persistence.saveCommitted(target, binding, unit);
   const service = new FillTaskService({
     assertCanEditSpace: (id) => services.memoryStore.assertCanEdit(id),
+    trace: options.trace,
     canStartAutomaticTask: options.canStartAutomaticTask,
     tasks,
     ledger,
@@ -607,14 +604,14 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
   });
 
   it("块失败：当前批台账标记出错、任务 failed 并停止，失败原因可读", async () => {
-    const streamFn = failingAgent();
+    const streamFn = scriptedStreamFn(unconfirmedBatch());
     const harness = await createHarness({ streamFn });
     const { service, spaceId } = harness;
 
     const view = await service.submit({ memorySpaceId: spaceId, from: 0, to: 3, blockSize: 2 });
     const terminal = await waitForTerminal(harness, view.runId);
     expect(terminal.status).toBe("failed");
-    expect(terminal.errorMessage).toContain("模型炸了");
+    expect(terminal.errorMessage).toContain("未确认本块完成");
 
     expect(await floorStatuses(harness)).toEqual([
       "error",
@@ -633,33 +630,12 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     expect((await harness.services.memoryStore.snapshot(harness.spaceId))!.evidence).toHaveLength(
       0,
     );
-    // 只跑了一块（首次 Agent 调用失败即停止）
-    expect(streamFn.calls.count).toBe(1);
+    // 工具轮和回答轮结束后校验失败，未启动下一批。
+    expect(streamFn.calls.count).toBe(2);
   });
 
   it("后续块失败：仅回滚失败批，已提交批的记录、证据与台账保留", async () => {
-    // 前两次流式调用（块 1：工具轮 + 回答轮）走成功脚本；第 3 次起（块 2）失败
-    const calls = { n: 0 };
-    const streamFn = scriptedStreamFn((context) => {
-      calls.n += 1;
-      if (calls.n >= 3) {
-        return assistantMessage([textMessage("模型炸了")], "error", "模型炸了");
-      }
-      if (!lastToolResult(context)) {
-        return assistantMessage(
-          [
-            toolCallMessage("call-1", MUTATE_TOOL_NAME, {
-              op: "create",
-              table: "characters",
-              patch: { name: "云烬" },
-            }),
-            toolCallMessage("call-3", SUBMIT_PROPOSAL_TOOL_NAME, {}),
-          ],
-          "toolUse",
-        );
-      }
-      return assistantMessage([textMessage("已提交")], "stop");
-    });
+    const streamFn = scriptedStreamFn(unconfirmedBatch(2));
     const onSavedSuccess = vi.fn(async () => {});
     const harness = await createHarness({ streamFn, onSavedSuccess });
     const { service, spaceId } = harness;
@@ -668,7 +644,7 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     const terminal = await waitForTerminal(harness, view.runId);
     expect(terminal.status).toBe("failed");
     expect(onSavedSuccess).not.toHaveBeenCalled();
-    expect(terminal.errorMessage).toContain("模型炸了");
+    expect(terminal.errorMessage).toContain("未确认本块完成");
 
     // 块 1 已提交：楼层 processed、记录与证据落库；块 2 出错楼层标记 error；块 3 未跑
     expect(await floorStatuses(harness)).toEqual([
@@ -950,10 +926,13 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     const recent = await service.recentTasks(spaceId, 5);
     expect(recent.map((row) => row.runId)).toEqual([second.runId, first.runId]);
     expect(recent[0]).toMatchObject({ status: "succeeded", processedCount: 2, totalCount: 2 });
+    expect(await service.recentTasks(spaceId, 1)).toEqual([recent[0]]);
+    expect(await service.recentTasks(spaceId, 1, [first.runId, second.runId])).toEqual(recent);
+    expect(await service.recentTasks("other" as MemorySpaceId, 1, [first.runId])).toEqual([]);
   });
 
   it("失败任务重试：按原范围与原块大小重跑为新任务，旧任务保持 failed，error 楼层重跑成功覆盖为 processed", async () => {
-    const harness = await createHarness({ streamFn: failOnceThenFill() });
+    const harness = await createHarness({ streamFn: scriptedStreamFn(unconfirmedBatch()) });
     const { service, spaceId } = harness;
 
     // 首轮：块 [1,2] 失败 → 任务 failed，出错楼层标记 error
@@ -1034,7 +1013,7 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
   });
 
   it("并发重试阻塞项只替换一次，保留原队列位置", async () => {
-    const streamFn = gatedStreamFn(makeFailFirstRespond(), 2);
+    const streamFn = gatedStreamFn(unconfirmedBatch(), 3);
     const harness = await createHarness({ streamFn });
     const { service, spaceId } = harness;
     const first = await service.submit({ memorySpaceId: spaceId, from: 0, to: 1 });
@@ -1531,28 +1510,7 @@ describe("FillTaskService 填表生命周期行流（issue 02 / ADR 0016）", ()
   });
 
   it("失败任务：出错批结束行与任务结束行为 error 级并携带失败原因，已提交批正常收尾", async () => {
-    // 前两次调用（块 1）成功；第 3 次起（块 2）失败
-    const calls = { n: 0 };
-    const streamFn = scriptedStreamFn((context) => {
-      calls.n += 1;
-      if (calls.n >= 3) {
-        return assistantMessage([textMessage("模型炸了")], "error", "模型炸了");
-      }
-      if (!lastToolResult(context)) {
-        return assistantMessage(
-          [
-            toolCallMessage("call-1", MUTATE_TOOL_NAME, {
-              op: "create",
-              table: "characters",
-              patch: { name: "云烬" },
-            }),
-            toolCallMessage("call-3", SUBMIT_PROPOSAL_TOOL_NAME, {}),
-          ],
-          "toolUse",
-        );
-      }
-      return assistantMessage([textMessage("已提交")], "stop");
-    });
+    const streamFn = scriptedStreamFn(unconfirmedBatch(2));
     const harness = await createHarness({ streamFn });
     const view = await harness.service.submit({
       memorySpaceId: harness.spaceId,
@@ -1581,14 +1539,14 @@ describe("FillTaskService 填表生命周期行流（issue 02 / ADR 0016）", ()
       batch: 2,
       block: { from: 2, to: 3 },
       status: "failed",
-      errorMessage: "Agent 运行失败：模型炸了",
+      errorMessage: "Agent 已修改记录但未确认本块完成，本次任务已撤销",
       endedAt: NOW,
       durationMs: 0,
     });
     expect(payloadOf(lifecycle[5]!)).toEqual({
       phase: "end",
       status: "failed",
-      errorMessage: "Agent 运行失败：模型炸了",
+      errorMessage: "Agent 已修改记录但未确认本块完成，本次任务已撤销",
       endedAt: NOW,
       durationMs: 0,
     });
@@ -2039,7 +1997,7 @@ describe("FillTaskService 填表 Agent 决策行（ADR 0016「上下文 + 轮次
     expect(turns[1]!.output).toBe("无需变更");
   });
 
-  it("失败任务：失败轮 turn 行为 error 级，已发生的轮次行均落库", async () => {
+  it("等待手动重试：失败轮记为 error 级，取消后已发生的轮次行均保留", async () => {
     // 块 1 两轮成功（info）；块 2 首轮即失败（error 级 turn 行）
     const calls = { n: 0 };
     const streamFn = scriptedStreamFn((context) => {
@@ -2062,7 +2020,13 @@ describe("FillTaskService 填表 Agent 决策行（ADR 0016「上下文 + 轮次
       to: 3,
       blockSize: 2,
     });
-    expect((await waitForTerminal(harness, view.runId)).status).toBe("failed");
+    await vi.waitFor(() =>
+      expect(harness.service.retryStates.get(view.runId)).toMatchObject({
+        mode: "manual",
+        errorMessage: "模型炸了",
+      }),
+    );
+    await harness.service.cancel(harness.spaceId, view.runId);
     await waitForTaskEndRow(harness, view.runId);
 
     const rows = await agentRows(harness, view.runId);
@@ -2376,7 +2340,7 @@ describe("FillTaskService（初始化填表，spec init-fill）", () => {
   });
 
   it("失败任务重试：init 任务复用原文本重跑为新任务（kind=init），旧任务保持 failed", async () => {
-    const harness = await createHarness({ streamFn: failOnceThenFill() });
+    const harness = await createHarness({ streamFn: scriptedStreamFn(unconfirmedBatch()) });
     const { service, spaceId } = harness;
 
     const first = await service.submitInit({ memorySpaceId: spaceId, text: INIT_TEXT });
@@ -2656,7 +2620,7 @@ describe("填表 API 请求重试", () => {
     expect(streamFn.calls.count).toBe(1);
   });
 
-  it("耗尽配置次数后失败，并在任务终态前通知持久化暂停", async () => {
+  it("耗尽配置次数后保留事务，手动恢复重置本轮预算，重复失败仍可取消", async () => {
     const streamFn = failingAgent("500 Internal Server Error");
     const harness = await createHarness({ streamFn });
     const onFailure = vi.fn();
@@ -2664,13 +2628,123 @@ describe("填表 API 请求重试", () => {
       memorySpaceId: harness.spaceId,
       from: 0,
       to: 1,
-      automatic: { retries: 1, delaySeconds: 1, canContinue: () => true, onFailure },
+      automatic: { retries: 1, delaySeconds: 0, canContinue: () => true, onFailure },
     });
-    expect((await waitForTerminal(harness, task.runId)).status).toBe("failed");
+    const wait = () =>
+      vi.waitFor(() => expect(harness.service.retryStates.get(task.runId)?.mode).toBe("manual"));
+    await wait();
     expect(streamFn.calls.count).toBe(2);
-    expect(onFailure).toHaveBeenCalledTimes(1);
-    expect(onFailure).toHaveBeenCalledWith(expect.stringContaining("500"));
+    expect(await harness.service.activeTask(harness.spaceId)).toMatchObject({
+      status: "running",
+      phase: "running",
+      retryState: { mode: "manual", from: 0, to: 1, errorMessage: "500 Internal Server Error" },
+    });
+    await harness.service.retryCurrentRequest(harness.spaceId, task.runId);
+    await wait();
+    expect(streamFn.calls.count).toBe(4);
+    expect(onFailure).not.toHaveBeenCalled();
+    await harness.service.cancel(harness.spaceId, task.runId);
+    expect((await harness.tasks.find(task.runId))?.status).toBe("interrupted");
     expect(harness.service.retryStates.size).toBe(0);
+    expect(await harness.ledger.statuses(harness.spaceId, 0, 1)).toEqual([
+      { floor: 0, status: "untracked" },
+      { floor: 1, status: "untracked" },
+    ]);
+  });
+
+  it("手动重试读取新连接，保留暂存写入与上下文，拦截重复点击，后续批次继续用新连接", async () => {
+    const create = scriptedFillAgent();
+    const streamFn = scriptedStreamFn((context) =>
+      !lastToolResult(context)
+        ? create.respond(context)
+        : assistantMessage([textMessage("未完成")], "error", "Monthly usage limit reached"),
+    );
+    const trace = new FillTaskTraceStore();
+    const options = { streamFn, trace, createLlmThrows: false };
+    const harness = await createHarness(options);
+    const { service, spaceId } = harness;
+    const { runId } = await service.submit({
+      memorySpaceId: spaceId,
+      from: 0,
+      to: 3,
+      blockSize: 2,
+    });
+    await vi.waitFor(() => expect(service.retryStates.get(runId)?.mode).toBe("manual"));
+    expect((await harness.services.memoryStore.snapshot(spaceId))!.records).toHaveLength(0);
+    expect(
+      (await harness.services.memoryStore.client.exportSpace(spaceId, "write")).records,
+    ).toHaveLength(1);
+    expect(trace.get(spaceId, runId)?.batches[0]?.turns).toHaveLength(2);
+    expect(trace.get(spaceId, runId)?.batches[0]?.turns[0]?.segments[0]).toMatchObject({
+      kind: "tool",
+      name: MUTATE_TOOL_NAME,
+      isError: false,
+      running: false,
+      result: { status: "applied", commitState: "staged", recordId: "record-1" },
+    });
+    options.createLlmThrows = true;
+    await expect(service.retryCurrentRequest(spaceId, runId)).rejects.toThrow("配置可用源");
+    expect(service.retryStates.get(runId)?.mode).toBe("manual");
+    options.createLlmThrows = false;
+    const replacement = emptyProposalAgent();
+    options.streamFn = replacement;
+    const attempts = await Promise.allSettled([
+      service.retryCurrentRequest(spaceId, runId),
+      service.retryCurrentRequest(spaceId, runId),
+    ]);
+    expect(attempts.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect((await waitForTerminal(harness, runId)).status).toBe("succeeded");
+    expect(streamFn.calls.count).toBe(2);
+    expect(replacement.calls.count).toBe(2);
+    expect(replacement.contexts[0]?.messages).toEqual(streamFn.contexts[1]?.messages);
+    expect((await harness.services.memoryStore.snapshot(spaceId))!.records).toHaveLength(1);
+    expect(await harness.ledger.processedCount(spaceId, 0, 3)).toBe(4);
+    await vi.waitFor(() => expect(trace.get(spaceId, runId)?.finishedAt).toBeDefined());
+    expect(trace.get(spaceId, runId)?.batches).toHaveLength(2);
+    expect(trace.get(spaceId, runId)?.batches[0]?.turns[2]).toMatchObject({ turn: 2, attempt: 2 });
+    await expect(service.retryCurrentRequest(spaceId, runId)).rejects.toThrow(FillTaskStateError);
+  });
+
+  it("初始化等待时切换对话释放写权限，不再允许原地重试", async () => {
+    const streamFn = failingAgent("模型额度不足（429 insufficient_quota）");
+    const harness = await createHarness({ streamFn });
+    const { service, spaceId } = harness;
+    const { runId } = await service.submitInit({ memorySpaceId: spaceId, text: "人物" });
+    await vi.waitFor(() => expect(service.retryStates.get(runId)?.mode).toBe("manual"));
+    await service.interruptForChatChange();
+    expect(await harness.tasks.find(runId)).toMatchObject({
+      status: "interrupted",
+      interruptionReason: "chat-changed",
+    });
+    expect(streamFn.calls.count).toBe(1);
+    expect(() => harness.services.memoryStore.assertCanEdit(spaceId)).not.toThrow();
+    expect(harness.service.retryStates.size).toBe(0);
+    await expect(service.retryCurrentRequest(spaceId, runId)).rejects.toThrow(FillTaskStateError);
+  });
+
+  it("自动重试预算为零仍可手动重试，等待期间输入变化时回滚，不发送过期请求", async () => {
+    let content = "原文";
+    const streamFn = failingAgent("502 Bad Gateway");
+    const harness = await createHarness({
+      streamFn,
+      source: {
+        chatId: () => "story",
+        chatMessageCount: () => 1,
+        messagesInRange: () => [{ floor: 0, name: "甲", content }],
+      },
+    });
+    const { service, spaceId } = harness;
+    const { runId } = await service.submit({
+      memorySpaceId: spaceId,
+      from: 0,
+      to: 0,
+      automatic: { retries: 0, delaySeconds: 1, canContinue: () => true },
+    });
+    await vi.waitFor(() => expect(service.retryStates.get(runId)?.mode).toBe("manual"));
+    content = "重写";
+    await service.retryCurrentRequest(spaceId, runId);
+    expect((await waitForTerminal(harness, runId)).errorMessage).toContain("输入消息已变化");
+    expect(streamFn.calls.count).toBe(1);
   });
 
   it("每批独立重试且不重放成功批次", async () => {
@@ -2768,20 +2842,20 @@ describe("统一填表队列", () => {
     expect((await h.tasks.find(manual.runId))!.status).toBe("succeeded");
   });
 
-  it("失败后暂停，新增任务仍可入队，取消失败项后按序继续", async () => {
+  it("等待手动重试时新增任务仍可入队，取消后按序继续", async () => {
     let fail = true;
     const streamFn = scriptedStreamFn(() =>
       assistantMessage([textMessage("响应")], fail ? "error" : "stop", fail ? "失败" : undefined),
     );
     const h = await createHarness({ streamFn });
     const first = await h.service.submit({ memorySpaceId: h.spaceId, from: 0, to: 1 });
-    await waitForTerminal(h, first.runId);
+    await vi.waitFor(() => expect(h.service.retryStates.get(first.runId)?.mode).toBe("manual"));
     const later = await h.service.submit({ memorySpaceId: h.spaceId, from: 2, to: 3 });
     const init = await h.service.submitInit({ memorySpaceId: h.spaceId, text: "设定" });
     expect(
       (await h.service.pendingTasks(h.spaceId)).map((task) => [task.runId, task.status]),
     ).toEqual([
-      [first.runId, "failed"],
+      [first.runId, "running"],
       [later.runId, "queued"],
       [init.runId, "queued"],
     ]);
@@ -2789,7 +2863,10 @@ describe("统一填表队列", () => {
     fail = false;
     await h.service.cancel(h.spaceId, first.runId);
     expect((await waitForTerminal(h, init.runId)).status).toBe("succeeded");
-    expect(await h.tasks.find(first.runId)).toMatchObject({ status: "failed", blocksQueue: false });
+    expect(await h.tasks.find(first.runId)).toMatchObject({
+      status: "interrupted",
+      blocksQueue: false,
+    });
   });
 
   it("运行中取消后等待旧循环退出，再开始下一项", async () => {
