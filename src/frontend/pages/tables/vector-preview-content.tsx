@@ -5,23 +5,10 @@ import { Button } from "../../primitives/button.tsx";
 import { Input } from "../../primitives/input.tsx";
 import { Badge } from "../../primitives/badge.tsx";
 import { Field, FieldGroup, FieldLabel } from "../../primitives/field.tsx";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-} from "../../primitives/card.tsx";
-import {
-  Item,
-  ItemGroup,
-  ItemContent,
-  ItemTitle,
-  ItemDescription,
-  ItemActions,
-} from "../../primitives/item.tsx";
+import { PageSection } from "../../components/page-section.tsx";
+import { Item, ItemGroup, ItemContent, ItemTitle, ItemActions } from "../../primitives/item.tsx";
 import { Skeleton } from "../../primitives/skeleton.tsx";
-import { PageEmpty, PageError, StatusNotice } from "../../components/page-state.tsx";
+import { PageEmpty, PageError } from "../../components/page-state.tsx";
 import type { TablesWorkspace, VectorRecordPreview } from "./tables-workspace.ts";
 
 const statusLabels: Record<VectorPreview["status"], string> = {
@@ -41,11 +28,8 @@ export function VectorPreviewContent({
 }) {
   const [search, setSearch] = useState(preview.search);
   return (
-    <div className="ste:flex ste:min-w-0 ste:flex-col ste:gap-5">
-      <StatusNotice>
-        {preview.configuration ? "正在预览未保存的向量草稿。" : "正在预览已保存的向量配置。"}
-        这里只生成本地输入，不调用 Embedding 服务，也不创建索引任务。
-      </StatusNotice>
+    <div className="ste:flex ste:min-w-0 ste:flex-col ste:gap-4">
+      <p className="ste:text-xs ste:text-muted-foreground">仅在本地预览，不调用 Embedding 服务。</p>
       {preview.record ? (
         <p className="ste:text-sm ste:break-words" data-testid="vector-preview-record-title">
           {preview.record.displayText}
@@ -105,10 +89,12 @@ export function VectorPreviewContent({
         <>
           {preview.groups.length ? (
             preview.groups.map((group) => (
-              <Card key={group.groupId} size="sm" data-vector-group={group.groupId}>
-                <CardHeader>
-                  <CardTitle className="ste:break-words">{group.groupName}</CardTitle>
-                  <CardDescription className="ste:flex ste:flex-wrap ste:items-center ste:gap-2">
+              <PageSection
+                key={group.groupId}
+                data-vector-group={group.groupId}
+                title={<span className="ste:break-all">{group.groupName}</span>}
+                meta={
+                  <span className="ste:flex ste:flex-wrap ste:items-center ste:gap-2 ste:text-xs ste:text-muted-foreground">
                     <Badge
                       variant={
                         group.status === "ready"
@@ -121,25 +107,22 @@ export function VectorPreviewContent({
                       {statusLabels[group.status]}
                     </Badge>
                     <span>{group.input.length} 字符</span>
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="ste:flex ste:flex-col ste:gap-3">
-                  {group.error ? (
-                    <p
-                      role="note"
-                      className="ste:text-sm ste:text-muted-foreground ste:break-words"
-                    >
-                      {group.error}
-                    </p>
-                  ) : null}
-                  <pre
-                    data-testid="vector-preview-input"
-                    className="ste:max-w-full ste:text-sm ste:break-words ste:whitespace-pre-wrap ste:select-text"
-                  >
-                    {group.input || "（空输入）"}
-                  </pre>
-                </CardContent>
-              </Card>
+                  </span>
+                }
+                bodyClassName="ste:flex ste:flex-col ste:gap-3"
+              >
+                {group.error ? (
+                  <p role="note" className="ste:text-sm ste:text-muted-foreground ste:break-words">
+                    {group.error}
+                  </p>
+                ) : null}
+                <pre
+                  data-testid="vector-preview-input"
+                  className="ste:max-w-full ste:text-sm ste:break-words ste:whitespace-pre-wrap ste:select-text"
+                >
+                  {group.input || "（空输入）"}
+                </pre>
+              </PageSection>
             ))
           ) : (
             <PageEmpty
@@ -155,22 +138,29 @@ export function VectorPreviewContent({
       ) : (
         <>
           {preview.records?.records.length ? (
-            <ItemGroup>
+            <ItemGroup className="ste:gap-0 ste:divide-y ste:divide-border ste:rounded-xl ste:border ste:overflow-hidden">
               {preview.records.records.map((record) => (
                 <Item
                   key={record.id}
                   render={<button type="button" />}
-                  variant="outline"
+
                   data-action="open-vector-record"
                   onClick={() => void workspace.selectVectorRecord(record.id)}
-                  className="ste:cursor-pointer ste:text-left ste:hover:bg-muted"
+                  className="ste:cursor-pointer ste:rounded-none ste:border-0 ste:not-last:border-b ste:border-border ste:text-left ste:hover:bg-muted/60 ste:py-3 ste:px-4"
                 >
                   <ItemContent>
-                    <ItemTitle>{record.displayText}</ItemTitle>
-                    <ItemDescription>{record.id}</ItemDescription>
+                    <ItemTitle>{record.displayText || record.id}</ItemTitle>
+                    {preview.records?.records.some(
+                      (item) => item.id !== record.id && item.displayText === record.displayText,
+                    ) &&
+                      record.displayText && (
+                        <span className="ste:text-xs ste:text-muted-foreground ste:break-all">
+                          {record.id}
+                        </span>
+                      )}
                   </ItemContent>
                   <ItemActions>
-                    <ChevronRight />
+                    <ChevronRight className="ste:size-4 ste:text-muted-foreground" />
                   </ItemActions>
                 </Item>
               ))}
@@ -183,7 +173,7 @@ export function VectorPreviewContent({
               }
             />
           )}
-          {preview.records ? (
+          {preview.records && preview.records.totalPages > 1 ? (
             <div className="ste:flex ste:flex-wrap ste:items-center ste:justify-between ste:gap-3">
               <p className="ste:text-xs ste:text-muted-foreground">
                 {preview.records.total} 条记录 · 第 {preview.records.page} /{" "}

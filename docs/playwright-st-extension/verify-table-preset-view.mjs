@@ -28,10 +28,7 @@ try {
   await action("nav-settings").click();
   await button("表格预设").click();
 
-  await page
-    .locator('[data-action="open-table-preset"]')
-    .filter({ hasText: "剧情记忆" })
-    .click();
+  await page.locator('[data-action="open-table-preset"]').filter({ hasText: "剧情记忆" }).click();
   await page.getByText("内置结构只读", { exact: true }).waitFor();
   check(
     "builtin preset has no save bar",
@@ -75,7 +72,10 @@ try {
   await page.getByLabel("搜索预设表格和字段", { exact: true }).fill("认知现状");
   const searchTables = page.locator('[data-action="toggle-preset-table"]');
   check("search narrows tables", (await searchTables.count()) === 1);
-  check("search finds information gap", (await searchTables.first().innerText()).includes("信息差"));
+  check(
+    "search finds information gap",
+    (await searchTables.first().innerText()).includes("信息差"),
+  );
   await page.getByLabel("清空预设结构搜索", { exact: true }).click();
   check("clearing search restores all tables", (await searchTables.count()) === 10);
 
@@ -98,7 +98,7 @@ try {
   await page.locator('[data-action="toggle-preset-table"][data-table-key="items"]').click();
   await page.locator('[data-action="edit-preset-field"][data-field-key="name"]').click();
   await page.getByRole("heading", { name: "编辑预设字段", exact: true }).waitFor();
-  await page.getByLabel("Prompt", { exact: true }).fill("物品名称的直接编辑验收。");
+  await page.getByLabel("填写提示词", { exact: true }).fill("物品名称的直接编辑验收。");
   await button("完成编辑").click();
   await page.getByRole("heading", { name: "表格与字段", exact: true }).waitFor();
   check(

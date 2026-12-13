@@ -21,6 +21,17 @@ const check = (name, value) => {
   assert.ok(value, name);
   console.log(`PASS ${name}`);
 };
+async function checkFieldSwitches() {
+  const required = await page.getByRole("switch", { name: "必填", exact: true }).boundingBox();
+  const enabled = await page.getByRole("switch", { name: "启用", exact: true }).boundingBox();
+  check(
+    "field switches occupy separate, right-aligned rows",
+    required &&
+      enabled &&
+      required.y + required.height <= enabled.y &&
+      Math.abs(required.x + required.width - enabled.x - enabled.width) < 1,
+  );
+}
 async function save(kind) {
   await action(`save-${kind}`).click();
   await action(`save-${kind}`).waitFor({ state: "hidden" });
@@ -54,7 +65,7 @@ try {
   await label("名称").fill("预览事件");
   await label("Key").fill("preview_events");
   await action("cancel-edit").click();
-  await button("保留编辑").waitFor();
+  await button("保留编辑").and(page.locator(":focus")).waitFor();
   check(
     "dirty cancel focuses keep editing",
     await button("保留编辑").evaluate((el) => document.activeElement === el),
@@ -117,6 +128,13 @@ try {
   );
   await switchChat("a");
   await button("新增字段").click();
+  await checkFieldSwitches();
+  check(
+    "text validation starts folded",
+    (await button("文本限制与校验").getAttribute("aria-expanded")) === "false",
+  );
+  await button("文本限制与校验").click();
+  await label("字符数上限").fill("100");
   await label("名称").fill("标题");
   await label("Key").fill("title");
   await page.getByRole("switch", { name: "必填", exact: true }).click();
@@ -126,6 +144,12 @@ try {
   );
   check("field creation persists required", field?.required);
   await page.getByRole("button", { name: /标题.*title/ }).click();
+  await checkFieldSwitches();
+  await label("字符数上限").waitFor();
+  check(
+    "configured text limit is visible on edit",
+    (await label("字符数上限").inputValue()) === "100",
+  );
   check("field type immutable", await label("类型").isDisabled());
   await label("名称").fill("事件标题");
   await save("field");
@@ -184,6 +208,11 @@ try {
     (await schema()).fields.find((item) => item.id === field.id).enabled,
   );
   await discard();
+  check(
+    "field deletion hidden until management opens",
+    (await button("删除字段 事件标题").count()) === 0,
+  );
+  await button("管理").click();
   await button("删除字段 事件标题").click();
   await button("确认删除").click();
   await page
@@ -208,6 +237,11 @@ try {
       !window.frontendPreview.schemaSnapshot().fields.some((item) => item.key === "destination"),
   );
   check("field deletion commits", true);
+  await button("完成").click();
+  check(
+    "leaving field management hides delete actions",
+    (await button("删除字段 事件标题").count()) === 0,
+  );
   await button("删除表格").click();
   await button("取消").click();
   check(
@@ -282,7 +316,7 @@ try {
   await action("open-table").waitFor();
   await page.evaluate(async () => {
     const workspace = window.frontendPreview.tablesWorkspace;
-    for (let index = 0; index < 12; index++) {
+    for (let index = 0; index < 20; index++) {
       await workspace.selectTable(null);
       workspace.begin("table");
       const editor = workspace.getSnapshot().editor;
@@ -292,7 +326,7 @@ try {
           ...editor.draft,
           name: `滚动表 ${index}`,
           key: `scroll_${index}`,
-          description: index === 11 ? "长表说明\n".repeat(80) : "",
+          description: index === 19 ? "长表说明\n".repeat(80) : "",
         },
       });
       await workspace.save();
@@ -316,7 +350,7 @@ try {
   }
   const listOffset = await scrollTo(10000);
   check("long table list scrolls", listOffset > 500);
-  await page.locator('[data-action="open-table"]').filter({ hasText: "滚动表 11" }).click();
+  await page.locator('[data-action="open-table"]').filter({ hasText: "滚动表 19" }).click();
   await button("编辑表格").waitFor();
   await expectScroll(0);
   check("opening table starts at top", true);
@@ -329,16 +363,18 @@ try {
   await action("open-table").waitFor();
   await expectScroll(listOffset);
   check("table back restores list offset after loading", true);
-  await page.locator('[data-action="open-table"]').filter({ hasText: "滚动表 11" }).click();
+  await page.locator('[data-action="open-table"]').filter({ hasText: "滚动表 19" }).click();
   await expectScroll(0);
   check("reopening table starts at top", true);
   await action("page-back").click();
   await page.locator('[data-action="open-table"]').filter({ hasText: "人物" }).click();
   await page.waitForFunction(() => !window.frontendPreview.tablesWorkspace.getSnapshot().loading);
-  const displayButton = page.getByRole("button", { name: /显示策略/ });
-  await displayButton.scrollIntoViewIfNeeded();
+  const fieldButton = page.getByRole("button", { name: /旧备注.*legacy/ });
+  await fieldButton.scrollIntoViewIfNeeded();
   const fieldsOffset = await scrollTo(await scrollArea().evaluate((element) => element.scrollTop));
-  await displayButton.click();
+  check("editing a lower field starts from a scrolled table", fieldsOffset > 0);
+  await fieldButton.click();
+  await action("save-field").waitFor();
   await expectScroll(0);
   check("opening editor starts at top", true);
   await action("cancel-edit").click();

@@ -1,17 +1,11 @@
 import { SchemaEditorFields } from "../../components/schema-editor-fields.tsx";
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ChevronRight, Plus, Table2, Trash2 } from "lucide-react";
-import type { MemoryFieldId } from "../../../features/memory/index.ts";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { PageSection } from "../../components/page-section.tsx";
+import { ChevronRight, Plus, Table2, Trash2, Network, PanelsTopLeft } from "lucide-react";
+import type { MemoryField, MemoryFieldId } from "../../../features/memory/index.ts";
 import { Button } from "../../primitives/button.tsx";
 import { usePrimitivesActive } from "../../primitives/provider.tsx";
-import {
-  Item,
-  ItemGroup,
-  ItemContent,
-  ItemTitle,
-  ItemDescription,
-  ItemActions,
-} from "../../primitives/item.tsx";
+import { ItemGroup } from "../../primitives/item.tsx";
 import { cn } from "../../primitives/utils.ts";
 import {
   PageHeader,
@@ -30,6 +24,9 @@ import { displayStrategySummary } from "../../models/memory/display-strategy-mod
 import { FIELD_TYPE_LABELS } from "../../models/memory/table-list-model.ts";
 import type { TablesWorkspace } from "./tables-workspace.ts";
 import { VectorPreviewContent } from "./vector-preview-content.tsx";
+
+const rowClass =
+  "ste:flex ste:w-full ste:min-h-11 ste:cursor-pointer ste:appearance-none ste:items-center ste:gap-3 ste:border-0 ste:bg-transparent ste:px-4 ste:py-2 ste:text-left ste:text-sm ste:font-medium ste:text-foreground ste:hover:bg-muted/60 ste:focus-visible:ring-inset ste:focus-visible:ring-2 ste:focus-visible:ring-ring ste:outline-none";
 
 export function TablesPage({
   workspace,
@@ -90,7 +87,7 @@ export function TablesPage({
     register: registerLeaveGuard,
   });
   const table = state.tables.find((item) => item.id === state.tableId);
-  const listing = !state.editor && !state.tableId && !state.vectorPreview;
+  const strategy = table?.displayStrategy;
   const back = () => {
     if (state.vectorPreview) {
       if (state.vectorPreview.record) {
@@ -115,7 +112,7 @@ export function TablesPage({
     : state.editor
       ? {
           table: state.editor.kind === "table" && !state.editor.original ? "创建表格" : "编辑表格",
-          field: "编辑字段",
+          field: state.editor.kind === "field" && !state.editor.original ? "新增字段" : "编辑字段",
           display: "显示策略",
           vector: "向量索引",
         }[state.editor.kind]
@@ -128,37 +125,26 @@ export function TablesPage({
           state.vectorPreview
             ? `${state.vectorPreview.configuration ? "当前草稿" : "已保存配置"} · ${state.context?.title}`
             : state.editor
-              ? "修改后保存到当前对话"
+              ? (table?.name ?? state.context?.title)
               : state.context?.title
         }
         icon={Table2}
         onBack={state.tableId || state.editor ? back : undefined}
         {...controls}
         busy={state.saving}
-        actions={
-          !state.editor && !state.tableId ? (
-            <Button
-              data-action="create-table"
-              disabled={!!writeBlockReason || state.saving || !state.context}
-              onClick={() => workspace.begin("table")}
-            >
-              <Plus />
-              创建表格
-            </Button>
-          ) : undefined
-        }
       />
       <PageContent
         key={viewKey}
         ref={scroll.ref}
         onScroll={scroll.onScroll}
+        className="ste:@container"
         data-page-scroll="tables"
       >
         <fieldset
           disabled={state.saving}
           className={cn(
-            "ste:mx-auto ste:flex ste:w-full ste:min-w-0 ste:flex-col ste:border-0 ste:p-0",
-            listing ? "ste:gap-4" : "ste:max-w-3xl ste:gap-5",
+            "ste:mx-auto ste:flex ste:w-full ste:min-w-0 ste:flex-col ste:gap-4 ste:border-0 ste:p-0",
+            (state.editor || state.vectorPreview) && "ste:max-w-3xl",
           )}
         >
           {state.error ? (
@@ -186,7 +172,7 @@ export function TablesPage({
             >
               <fieldset
                 disabled={state.saving}
-                className="ste:flex ste:min-w-0 ste:flex-col ste:gap-5 ste:border-0 ste:p-0"
+                className="ste:flex ste:min-w-0 ste:flex-col ste:gap-4 ste:border-0 ste:p-0"
               >
                 <SchemaEditorFields
                   state={state}
@@ -207,13 +193,31 @@ export function TablesPage({
                 />
                 {state.editor.kind === "display" || state.editor.kind === "vector" ? (
                   <>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => void workspace.preview()}
+                    <div
+                      className={
+                        state.editor.kind === "vector"
+                          ? "ste:grid ste:grid-cols-2 ste:gap-2"
+                          : "ste:grid"
+                      }
                     >
-                      {state.editor.kind === "vector" ? "向量状态" : "预览当前草稿"}
-                    </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => void workspace.preview()}
+                      >
+                        {state.editor.kind === "vector" ? "向量状态" : "预览当前草稿"}
+                      </Button>
+                      {state.editor.kind === "vector" ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          data-action="preview-vector-records"
+                          onClick={() => void workspace.openVectorPreview()}
+                        >
+                          逐条预览
+                        </Button>
+                      ) : null}
+                    </div>
                     {state.previews.map((preview, index) => (
                       <div
                         key={index}
@@ -224,184 +228,117 @@ export function TablesPage({
                     ))}
                   </>
                 ) : null}
-                {state.editor.kind === "vector" ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    data-action="preview-vector-records"
-                    onClick={() => void workspace.openVectorPreview()}
-                  >
-                    逐记录预览草稿输入
-                  </Button>
-                ) : null}
               </fieldset>
             </form>
           ) : table ? (
-            <div className="ste:flex ste:min-w-0 ste:flex-col ste:gap-6">
-              <section className="ste:overflow-hidden ste:rounded-xl ste:border ste:border-border">
-                <div className="ste:flex ste:items-start ste:justify-between ste:gap-3 ste:p-4">
-                  <div className="ste:min-w-0 ste:flex-1">
-                    <p className="ste:font-mono ste:text-xs ste:text-muted-foreground">
-                      {table.key} · {table.enabled ? "已开启" : "已关闭"}
-                    </p>
-                    <p className="ste:mt-2 ste:whitespace-pre-wrap ste:break-words ste:text-sm">
-                      {table.description || "暂无描述"}
-                    </p>
-                  </div>
-                  <Button variant="outline" size="sm" onClick={() => workspace.begin("table")}>
-                    编辑表格
-                  </Button>
-                </div>
-                {table.prompt ? (
-                  <details className="ste:border-t ste:border-border ste:p-4">
-                    <summary className="ste:cursor-pointer ste:text-xs ste:font-medium ste:text-muted-foreground ste:hover:text-foreground">
-                      Prompt
-                    </summary>
-                    <p className="ste:mt-2 ste:whitespace-pre-wrap ste:break-words ste:text-sm">
-                      {table.prompt}
-                    </p>
-                  </details>
-                ) : null}
-              </section>
-
-              <TableSection
-                title={
-                  <>
-                    字段{" "}
-                    <span className="ste:font-normal ste:text-muted-foreground">
-                      {state.fields.length}
+            <div className="ste:grid ste:shrink-0 ste:grid-cols-1 ste:items-start ste:gap-4 ste:@min-[710px]:grid-cols-[1.2fr_1fr] ste:@min-[710px]:grid-rows-[auto_1fr]">
+              <div className="ste:min-w-0 ste:@min-[710px]:col-start-2 ste:@min-[710px]:row-start-1">
+                <PageSection
+                  title={<span className="ste:break-all">{table.key}</span>}
+                  bodyClassName="ste:divide-y ste:divide-border ste:p-0"
+                  meta={
+                    <span className="ste:text-xs ste:text-muted-foreground">
+                      {table.enabled ? "已启用" : "已停用"}
                     </span>
-                  </>
-                }
-                action={
-                  <Button variant="outline" size="sm" onClick={() => workspace.begin("field")}>
-                    <Plus />
-                    新增字段
-                  </Button>
-                }
-              >
-                {state.fields.length ? (
-                  <ItemGroup className="ste:gap-0 ste:divide-y ste:divide-border ste:overflow-hidden ste:rounded-xl ste:border ste:border-border">
-                    {state.fields.map((field) => (
-                      <div
-                        key={field.id}
-                        role="listitem"
-                        className="ste:flex ste:items-center ste:gap-2 ste:px-4 ste:py-2.5 ste:transition-colors ste:hover:bg-muted/60 ste:focus-within:bg-muted/60"
+                  }
+                  action={
+                    <Button variant="outline" size="sm" onClick={() => workspace.begin("table")}>
+                      编辑表格
+                    </Button>
+                  }
+                >
+                  {table.description.trim() && (
+                    <p className="ste:whitespace-pre-wrap ste:break-words ste:text-sm ste:px-4 ste:py-3">
+                      {table.description}
+                    </p>
+                  )}
+                  {table.prompt && (
+                    <details className="ste:px-4 ste:py-3 ste:text-sm">
+                      <summary className="ste:cursor-pointer ste:font-medium">填写提示词</summary>
+                      <p className="ste:mt-2 ste:whitespace-pre-wrap ste:break-words">
+                        {table.prompt}
+                      </p>
+                    </details>
+                  )}
+                  <button
+                    type="button"
+                    className={rowClass}
+                    onClick={() => workspace.begin("display")}
+                  >
+                    <PanelsTopLeft className="ste:size-4 ste:shrink-0" />
+                    显示策略
+                    <span
+                      title={displayStrategySummary(table.displayStrategy, state.fields)}
+                      className="ste:min-w-0 ste:flex-1 ste:truncate ste:text-right ste:text-xs ste:font-normal ste:text-muted-foreground"
+                    >
+                      {!strategy
+                        ? "未配置"
+                        : strategy.type === "template"
+                          ? "字段模板"
+                          : (state.fields.find((field) => field.id === strategy.fieldId)?.name ??
+                            "未知字段")}
+                    </span>
+                    <ChevronRight className="ste:size-4 ste:shrink-0 ste:text-muted-foreground" />
+                  </button>
+                  <button
+                    type="button"
+                    className={rowClass}
+                    onClick={() => {
+                      scroll.forget(JSON.stringify([...contextKey, state.tableId, "vector", null]));
+                      workspace.begin("vector");
+                    }}
+                  >
+                    <Network className="ste:size-4 ste:shrink-0" />
+                    向量索引
+                    <span className="ste:ml-auto ste:text-xs ste:font-normal ste:text-muted-foreground">
+                      {table.vectorIndex?.enabled ? "已启用" : "未启用"}
+                    </span>
+                    <ChevronRight className="ste:size-4 ste:shrink-0 ste:text-muted-foreground" />
+                  </button>
+                </PageSection>
+              </div>
+              <div className="ste:min-w-0 ste:@min-[710px]:col-start-1 ste:@min-[710px]:row-start-1 ste:@min-[710px]:row-span-2">
+                <TableFields
+                  fields={state.fields}
+                  deleteDisabled={!!writeBlockReason || state.saving}
+                  onEdit={(field) => workspace.begin("field", field)}
+                  onDelete={(field) =>
+                    setDeletion({ kind: "field", fieldId: field.id, name: field.name })
+                  }
+                />
+              </div>
+              <div className="ste:flex ste:flex-col ste:gap-4 ste:min-w-0 ste:@min-[710px]:col-start-2 ste:@min-[710px]:row-start-2 ste:@min-[710px]:self-start">
+                {table.vectorIndex?.enabled ? (
+                  <PageSection title="索引维护">
+                    <div className="ste:flex ste:flex-wrap ste:gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={state.saving}
+                        onClick={() => void workspace.index("build").catch(() => {})}
                       >
-                        <button
-                          type="button"
-                          className="ste:flex ste:min-w-0 ste:flex-1 ste:flex-col ste:items-start ste:gap-0.5 ste:appearance-none ste:rounded-sm ste:border-0 ste:bg-transparent ste:p-0 ste:text-left ste:text-foreground ste:outline-none ste:focus-visible:ring-[3px] ste:focus-visible:ring-ring/50 ste:focus-visible:ring-inset"
-                          onClick={() => workspace.begin("field", field)}
-                        >
-                          <span className="ste:text-sm ste:font-medium">
-                            {field.name}
-                            {field.required ? " *" : ""}
-                          </span>
-                          <span className="ste:text-xs ste:text-muted-foreground ste:break-all">
-                            {FIELD_TYPE_LABELS[field.type]} · {field.key}
-                          </span>
-                        </button>
-                        <span className="ste:shrink-0 ste:text-xs ste:text-muted-foreground">
-                          {field.enabled ? "启用" : "停用"}
-                        </span>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`删除字段 ${field.name}`}
-                          disabled={!!writeBlockReason || state.saving}
-                          onClick={() =>
-                            setDeletion({ kind: "field", fieldId: field.id, name: field.name })
-                          }
-                        >
-                          <Trash2 />
-                        </Button>
-                      </div>
-                    ))}
-                  </ItemGroup>
-                ) : (
-                  <PageEmpty
-                    title="尚未添加字段"
-                    description="先创建字段，再配置记录的显示方式。"
-                  />
-                )}
-              </TableSection>
+                        补建索引
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={state.saving}
+                        onClick={() => void workspace.index("rebuild").catch(() => {})}
+                      >
+                        强制重算
+                      </Button>
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        disabled={state.saving}
+                        onClick={() => setDeletion({ kind: "vectors", name: table.name })}
+                      >
+                        清除向量
+                      </Button>
+                    </div>
+                  </PageSection>
+                ) : null}
 
-              <TableSection title="显示与检索">
-                <ItemGroup className="ste:gap-0 ste:divide-y ste:divide-border ste:overflow-hidden ste:rounded-xl ste:border ste:border-border">
-                  <div role="listitem">
-                    <Item
-                      render={<button type="button" />}
-                      onClick={() => workspace.begin("display")}
-                      className="ste:rounded-none ste:px-4 ste:py-3 ste:text-left ste:hover:bg-muted/60 ste:focus-visible:ring-inset"
-                    >
-                      <ItemContent>
-                        <ItemTitle>显示策略</ItemTitle>
-                        <ItemDescription className="ste:line-clamp-1">
-                          {displayStrategySummary(table.displayStrategy, state.fields)}
-                        </ItemDescription>
-                      </ItemContent>
-                      <ItemActions>
-                        <ChevronRight className="ste:size-4 ste:text-muted-foreground" />
-                      </ItemActions>
-                    </Item>
-                  </div>
-                  <div role="listitem">
-                    <Item
-                      render={<button type="button" />}
-                      onClick={() => {
-                        scroll.forget(
-                          JSON.stringify([...contextKey, state.tableId, "vector", null]),
-                        );
-                        workspace.begin("vector");
-                      }}
-                      className="ste:rounded-none ste:px-4 ste:py-3 ste:text-left ste:hover:bg-muted/60 ste:focus-visible:ring-inset"
-                    >
-                      <ItemContent>
-                        <ItemTitle>向量索引</ItemTitle>
-                        <ItemDescription className="ste:line-clamp-1">
-                          {table.vectorIndex?.enabled ? "已启用" : "未启用"}
-                        </ItemDescription>
-                      </ItemContent>
-                      <ItemActions>
-                        <ChevronRight className="ste:size-4 ste:text-muted-foreground" />
-                      </ItemActions>
-                    </Item>
-                  </div>
-                </ItemGroup>
-              </TableSection>
-
-              {table.vectorIndex?.enabled ? (
-                <TableSection title="索引维护">
-                  <div className="ste:flex ste:flex-wrap ste:gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={state.saving}
-                      onClick={() => void workspace.index("build").catch(() => {})}
-                    >
-                      补建索引
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={state.saving}
-                      onClick={() => void workspace.index("rebuild").catch(() => {})}
-                    >
-                      强制重算
-                    </Button>
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      disabled={state.saving}
-                      onClick={() => setDeletion({ kind: "vectors", name: table.name })}
-                    >
-                      清除向量
-                    </Button>
-                  </div>
-                </TableSection>
-              ) : null}
-
-              <TableSection title={<span className="ste:text-destructive">危险操作</span>}>
                 <Button
                   variant="destructive"
                   size="sm"
@@ -412,52 +349,75 @@ export function TablesPage({
                   <Trash2 />
                   删除表格
                 </Button>
-              </TableSection>
+              </div>
             </div>
           ) : !state.loading && state.context ? (
-            <>
+            <PageSection
+              title={`共 ${state.tables.length} 张表`}
+              action={
+                <Button
+                  size="sm"
+                  data-action="create-table"
+                  disabled={!!writeBlockReason || state.saving}
+                  onClick={() => workspace.begin("table")}
+                >
+                  <Plus />
+                  创建表格
+                </Button>
+              }
+              bodyClassName="ste:p-0"
+            >
               {state.tables.length ? (
-                <section className="ste:flex ste:flex-col ste:gap-3">
-                  <p className="ste:text-xs ste:text-muted-foreground">
-                    共 {state.tables.length} 张表 ·{" "}
-                    {state.tables.filter((item) => item.enabled).length} 张已开启
-                  </p>
-                  <ItemGroup
-                    aria-label="表格列表"
-                    className="ste:gap-0 ste:divide-y ste:divide-border ste:overflow-hidden ste:rounded-xl ste:border ste:border-border"
-                  >
-                    {state.tables.map((item) => (
-                      <div key={item.id} role="listitem">
-                        <Item
-                          render={<button type="button" />}
-                          data-action="open-table"
-                          onClick={() => {
-                            scroll.forget(JSON.stringify([...contextKey, item.id, null, null]));
-                            void workspace.selectTable(item.id);
-                          }}
-                          className="ste:cursor-pointer ste:rounded-none ste:px-4 ste:py-2.5 ste:text-left ste:hover:bg-muted/60 ste:focus-visible:ring-inset"
-                        >
-                          <ItemContent>
-                            <ItemTitle>{item.name}</ItemTitle>
-                            <ItemDescription className="ste:line-clamp-1">
-                              {[item.key, item.description].filter(Boolean).join(" · ")}
-                            </ItemDescription>
-                          </ItemContent>
-                          <ItemActions>
-                            <span className="ste:text-xs ste:text-muted-foreground">
-                              {item.enabled ? "开启" : "关闭"}
+                <ItemGroup
+                  aria-label="表格列表"
+                  className="ste:gap-0 ste:divide-y ste:divide-border"
+                >
+                  {state.tables.map((item) => (
+                    <div key={item.id} role="listitem">
+                      <button
+                        className={cn(rowClass, "ste:min-h-12 ste:py-3")}
+                        type="button"
+                        data-action="open-table"
+                        onClick={() => {
+                          scroll.forget(JSON.stringify([...contextKey, item.id, null, null]));
+                          void workspace.selectTable(item.id);
+                        }}
+                      >
+                        <Table2 className="ste:size-4 ste:shrink-0" />
+                        <span className="ste:flex ste:flex-1 ste:min-w-0 ste:flex-col ste:gap-1">
+                          <span className="ste:flex ste:items-center ste:justify-between ste:gap-2">
+                            <span className="ste:min-w-0 ste:break-all">
+                              {item.name}
+                              {!item.enabled && (
+                                <span className="ste:ml-2 ste:font-normal ste:text-muted-foreground ste:text-xs">
+                                  已停用
+                                </span>
+                              )}
                             </span>
-                            <ChevronRight className="ste:size-4 ste:shrink-0 ste:text-muted-foreground" />
-                          </ItemActions>
-                        </Item>
-                      </div>
-                    ))}
-                  </ItemGroup>
-                </section>
+                            <span className="ste:max-w-1/2 ste:truncate ste:text-xs ste:text-muted-foreground ste:font-normal">
+                              {item.key}
+                            </span>
+                          </span>
+                          {item.description && (
+                            <span className="ste:line-clamp-1 ste:break-all ste:text-xs ste:font-normal ste:text-muted-foreground">
+                              {item.description}
+                            </span>
+                          )}
+                        </span>
+                        <ChevronRight className="ste:size-4 ste:shrink-0 ste:text-muted-foreground" />
+                      </button>
+                    </div>
+                  ))}
+                </ItemGroup>
               ) : (
-                <PageEmpty title="还没有表格" description="创建一张表，定义需要保存的记忆结构。" />
+                <div className="ste:p-4">
+                  <PageEmpty
+                    title="还没有表格"
+                    description="创建一张表，定义需要保存的记忆结构。"
+                  />
+                </div>
               )}
-            </>
+            </PageSection>
           ) : null}
         </fieldset>
       </PageContent>
@@ -503,22 +463,96 @@ export function TablesPage({
   );
 }
 
-function TableSection({
-  title,
-  action,
-  children,
+function TableFields({
+  fields,
+  deleteDisabled,
+  onEdit,
+  onDelete,
 }: {
-  title: ReactNode;
-  action?: ReactNode;
-  children: ReactNode;
+  fields: readonly MemoryField[];
+  deleteDisabled: boolean;
+  onEdit: (field?: MemoryField) => void;
+  onDelete: (field: MemoryField) => void;
 }) {
+  const [managing, setManaging] = useState(false);
   return (
-    <section className="ste:flex ste:min-w-0 ste:flex-col ste:gap-3">
-      <div className="ste:flex ste:min-h-8 ste:items-center ste:justify-between ste:gap-3">
-        <h2 className="ste:text-sm ste:font-semibold">{title}</h2>
-        {action}
-      </div>
-      {children}
-    </section>
+    <PageSection
+      title={
+        <span>
+          字段
+          <span className="ste:ml-2 ste:font-normal ste:text-muted-foreground">
+            {fields.length}
+          </span>
+        </span>
+      }
+      bodyClassName="ste:p-0"
+      action={
+        <>
+          {fields.length > 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-pressed={managing}
+              onClick={() => setManaging(!managing)}
+            >
+              {managing ? "完成" : "管理"}
+            </Button>
+          )}
+          <Button variant="outline" size="sm" onClick={() => onEdit()}>
+            <Plus />
+            新增字段
+          </Button>
+        </>
+      }
+    >
+      {fields.length ? (
+        <ItemGroup className="ste:gap-0 ste:divide-y ste:divide-border">
+          {fields.map((field) => (
+            <div key={field.id} role="listitem" className="ste:flex ste:items-center ste:gap-1">
+              <button
+                type="button"
+                className={cn(rowClass, "ste:min-w-0 ste:flex-1")}
+                onClick={() => onEdit(field)}
+              >
+                <span className="ste:flex ste:flex-1 ste:min-w-0 ste:items-baseline ste:flex-wrap ste:gap-x-2">
+                  <span className="ste:text-sm ste:font-medium ste:break-all">
+                    {field.name}
+                    {field.required ? " *" : ""}
+                  </span>
+
+                  <span className="ste:font-normal ste:text-xs ste:text-muted-foreground ste:break-all">
+                    {field.key}
+                  </span>
+                </span>
+                <span className="ste:shrink-0 ste:text-xs ste:font-normal ste:text-muted-foreground">
+                  {field.enabled ? "" : "停用 · "}
+                  {FIELD_TYPE_LABELS[field.type]}
+                </span>
+                {!managing && (
+                  <ChevronRight className="ste:size-4 ste:shrink-0 ste:text-muted-foreground" />
+                )}
+              </button>
+              {managing && (
+                <div className="ste:pr-3">
+                  <Button
+                    variant="destructive"
+                    size="icon"
+                    aria-label={`删除字段 ${field.name}`}
+                    disabled={deleteDisabled}
+                    onClick={() => onDelete(field)}
+                  >
+                    <Trash2 />
+                  </Button>
+                </div>
+              )}
+            </div>
+          ))}
+        </ItemGroup>
+      ) : (
+        <div className="ste:p-4">
+          <PageEmpty title="尚未添加字段" />
+        </div>
+      )}
+    </PageSection>
   );
 }

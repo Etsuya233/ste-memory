@@ -61,6 +61,7 @@ try {
   await page.getByRole("button", { name: /描述 · notes · long_text/ }).click();
   check("preset field type stays editable", !(await field("类型").isDisabled()));
   await field("Key").fill("notes_ext");
+  await button("文本限制与校验").click();
   await field("字符数上限").fill("500");
   await field("格式校验正则").fill("^[\\s\\S]+$");
   await done();
