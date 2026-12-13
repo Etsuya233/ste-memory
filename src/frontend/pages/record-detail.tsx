@@ -8,7 +8,10 @@ import type {
 } from "../../infrastructure/sillytavern/chat-adapter.ts";
 import type { RecordsWorkspace, RecordsSnapshot } from "./records-workspace.ts";
 import { RecordFieldInput, referenceLabels } from "../components/record-fields.tsx";
+import { RecordSearchText } from "../components/record-search.tsx";
+import { recordSearchHit } from "../models/memory/record-search.ts";
 import { copyText } from "../components/copy-text.ts";
+import { formatRecordTime } from "../components/format-time.ts";
 import { recordFieldValueText } from "../models/memory/record-form-model.ts";
 import { Button } from "../primitives/button.tsx";
 import { Badge } from "../primitives/badge.tsx";
@@ -54,6 +57,10 @@ export function RecordDetailPage({
   const labels = referenceLabels(state.references);
   const [deleteTarget, setDeleteTarget] = useState<typeof state.detail>(null);
   const record = state.editor?.original ?? state.detail;
+  const hit =
+    state.detail && !state.editor && state.viewMode === "list"
+      ? recordSearchHit(state.detail, state.fields, state.search)
+      : null;
   return (
     <form
       id={formId}
@@ -77,13 +84,22 @@ export function RecordDetailPage({
             tabIndex={-1}
             className="ste:wrap-anywhere ste:text-xl ste:font-semibold ste:tracking-tight ste:outline-none"
           >
-            {state.editor?.original?.displayText ??
+            {hit?.source === "title" ? (
+              <RecordSearchText hit={hit} />
+            ) : (
+              (state.editor?.original?.displayText ??
               state.detail?.displayText ??
-              (state.editor ? "新建记录" : "正在加载…")}
+              (state.editor ? "新建记录" : "正在加载…"))
+            )}
           </h2>
+          {hit?.source === "id" && (
+            <p className="ste:wrap-anywhere ste:text-xs ste:text-muted-foreground">
+              {hit.label} <RecordSearchText hit={hit} />
+            </p>
+          )}
           {!state.editor && state.detail ? (
             <p className="ste:text-xs ste:text-muted-foreground">
-              更新于 {state.detail.updatedAt.slice(0, 16).replace("T", " ")}
+              更新于 {formatRecordTime(state.detail.updatedAt)}
             </p>
           ) : null}
           {record ? (
@@ -113,7 +129,7 @@ export function RecordDetailPage({
               <Alert className="ste:mb-4">
                 <AlertTitle>已载入历史修订</AlertTitle>
                 <AlertDescription>
-                  归档于 {state.editor.restoredFrom.slice(0, 16).replace("T", " ")}
+                  归档于 {formatRecordTime(state.editor.restoredFrom)}
                   ，点击保存后生效。 仅恢复当前启用字段；已停用字段保持当前值，已删除字段不恢复。
                 </AlertDescription>
               </Alert>
@@ -184,7 +200,10 @@ export function RecordDetailPage({
                     {!field.enabled ? <Badge variant="secondary">已停用</Badge> : null}
                   </div>
                   <p className="ste:wrap-anywhere ste:whitespace-pre-wrap ste:leading-relaxed">
-                    {recordFieldValueText(field, state.detail!.payload[field.id], labels)}
+                    <RecordSearchText
+                      hit={hit?.fieldId === field.id ? hit : null}
+                      value={recordFieldValueText(field, state.detail!.payload[field.id], labels)}
+                    />
                   </p>
                   <div className="ste:flex ste:flex-wrap ste:gap-2">
                     {(state.detail!.fieldEvidence[field.id] ?? [])
@@ -217,7 +236,7 @@ export function RecordDetailPage({
                 {state.history.map((entry) => (
                   <div key={entry.id} className="ste:mb-4 ste:flex ste:flex-col ste:gap-2">
                     <p className="ste:text-xs ste:text-muted-foreground">
-                      {entry.archivedAt.slice(0, 16).replace("T", " ")}
+                      {formatRecordTime(entry.archivedAt)}
                     </p>
                     <Button
                       type="button"
