@@ -330,7 +330,7 @@ export function MacrosPage(props: MacrosPageProps) {
     }
   }
   async function remove() {
-    if (!deletion) {
+    if (!deletion || deletion.editorKey !== key) {
       return;
     }
     const selected = deletion;
@@ -353,6 +353,7 @@ export function MacrosPage(props: MacrosPageProps) {
       if (!result.saved) {
         throw new Error(result.error ?? "宏未删除");
       }
+      setDeletion(null);
       closeEditor(selected.editorKey);
       setNotice({
         text: result.error ? `宏已删除，后续刷新失败：${result.error}` : "宏已删除。",
@@ -387,7 +388,7 @@ export function MacrosPage(props: MacrosPageProps) {
           controls={props.controls}
           onBack={() => closeEditor(key)}
           dirty={JSON.stringify(editor.draft) !== JSON.stringify(editor.baseline)}
-          busy={editor.busy}
+          busy={editor.busy || deleting}
           onDiscard={() => closeEditor(key)}
           onSave={() => void saveEditor()}
           error={editor.error}
@@ -411,8 +412,8 @@ export function MacrosPage(props: MacrosPageProps) {
           {editor.original ? (
             <Button
               type="button"
-              variant="destructive"
-              className="ste:self-start"
+              variant="ghost"
+              className="ste:self-center ste:text-destructive ste:hover:text-destructive"
               data-action="delete-macro"
               disabled={editor.busy}
               onClick={() =>
@@ -430,6 +431,19 @@ export function MacrosPage(props: MacrosPageProps) {
           ) : null}
         </SettingsEditor>
         {confirmation}
+        <ConfirmAction
+          open={deletion !== null}
+          onOpenChange={(open) => {
+            if (!open) {
+              setDeletion(null);
+            }
+          }}
+          title={`删除宏 ${deletion?.macro.name ?? ""}？`}
+          description="删除后会使用较低作用域的同名定义；没有其他定义时，该宏将不再提供内容。"
+          confirmLabel="删除宏"
+          destructive
+          onConfirm={remove}
+        />
       </>
     );
   }
@@ -452,7 +466,7 @@ export function MacrosPage(props: MacrosPageProps) {
         ) : null}
         {page === "overview" ? (
           <>
-            <PageSection title="宏设置" bodyClassName="ste:p-0">
+            <PageSection title="宏管理" bodyClassName="ste:p-0">
               <ItemGroup className="ste:gap-0 ste:divide-y ste:divide-border">
                 <div role="listitem">
                   <Item
@@ -462,7 +476,7 @@ export function MacrosPage(props: MacrosPageProps) {
                   >
                     <ItemContent>
                       <ItemTitle>前缀与输出上限</ItemTitle>
-                      <ItemDescription className="ste:line-clamp-1">
+                      <ItemDescription className="ste:line-clamp-1 ste:text-xs">
                         {settings.macroName || "未注册"} · 每个宏 {settings.macroLimit} 字符
                       </ItemDescription>
                     </ItemContent>
@@ -479,11 +493,11 @@ export function MacrosPage(props: MacrosPageProps) {
                   >
                     <ItemContent>
                       <ItemTitle>全局宏</ItemTitle>
-                      <ItemDescription className="ste:flex ste:flex-wrap ste:items-center ste:gap-1.5">
-                        <Badge variant="secondary">{global.length} 个</Badge>
-                      </ItemDescription>
                     </ItemContent>
                     <ItemActions>
+                      <span className="ste:text-xs ste:text-muted-foreground">
+                        {global.length} 个
+                      </span>
                       <ChevronRight className="ste:size-4 ste:text-muted-foreground" />
                     </ItemActions>
                   </Item>
@@ -496,12 +510,11 @@ export function MacrosPage(props: MacrosPageProps) {
                   >
                     <ItemContent>
                       <ItemTitle>当前对话宏</ItemTitle>
-                      <ItemDescription className="ste:flex ste:flex-wrap ste:items-center ste:gap-1.5">
-                        <Badge variant="secondary">{chat.length} 个</Badge>
-                        {context ? null : <span>打开对话后可编辑</span>}
-                      </ItemDescription>
                     </ItemContent>
                     <ItemActions>
+                      <span className="ste:text-xs ste:text-muted-foreground">
+                        {context ? chat.length + " 个" : "需打开对话"}
+                      </span>
                       <ChevronRight className="ste:size-4 ste:text-muted-foreground" />
                     </ItemActions>
                   </Item>
@@ -515,11 +528,11 @@ export function MacrosPage(props: MacrosPageProps) {
                   >
                     <ItemContent>
                       <ItemTitle>内置宏</ItemTitle>
-                      <ItemDescription className="ste:line-clamp-none">
-                        查看并复制摘要、完整表格与当前对话的单表宏
-                      </ItemDescription>
                     </ItemContent>
                     <ItemActions>
+                      <span className="ste:text-xs ste:text-muted-foreground">
+                        {builtin.length} 个
+                      </span>
                       <ChevronRight className="ste:size-4 ste:shrink-0 ste:text-muted-foreground" />
                     </ItemActions>
                   </Item>
@@ -527,14 +540,14 @@ export function MacrosPage(props: MacrosPageProps) {
               </ItemGroup>
               <div className="ste:border-t ste:border-border ste:px-4 ste:py-2.5">
                 <FieldDescription>
-                  对话宏优先于全局宏和内置宏；停用仍占用同名位置，删除后才使用下一层定义。
+                  同名优先级为对话宏 → 全局宏 → 内置宏。停用仍占用名称。
                 </FieldDescription>
               </div>
             </PageSection>
-            <PageSection title="可用宏">
+            <PageSection title="最近展开" bodyClassName="ste:py-0">
               <Accordion>
                 <AccordionItem>
-                  <AccordionTrigger>可用宏与最近展开内容</AccordionTrigger>
+                  <AccordionTrigger>查看可用宏与输出</AccordionTrigger>
                   <AccordionContent>
                     <div className="ste:flex ste:flex-col ste:gap-4">
                       {macroServices.overview().length ? (
@@ -557,9 +570,7 @@ export function MacrosPage(props: MacrosPageProps) {
           </>
         ) : page === "builtin" ? (
           <>
-            <StatusNotice>
-              内置宏在实际生成时读取当前记忆，受默认输出字符上限限制。同名对话宏、全局宏优先，停用后仍会覆盖内置宏。
-            </StatusNotice>
+            <StatusNotice>生成时读取当前记忆，遵循默认输出上限。</StatusNotice>
             {!prefix ? (
               <StatusNotice>尚未设置有效的宏前缀，请在「前缀与输出上限」中设置。</StatusNotice>
             ) : null}
@@ -614,10 +625,9 @@ export function MacrosPage(props: MacrosPageProps) {
           <PageEmpty title="请先打开对话" />
         ) : (
           <PageSection
-            title={label}
+            title={page === "chat" ? "当前对话宏" : "全局宏"}
             action={
               <div className="ste:flex ste:flex-wrap ste:items-center ste:gap-2">
-                <Badge variant="secondary">{list.length} 个</Badge>
                 <Button
                   size="sm"
                   variant="outline"
@@ -661,6 +671,9 @@ export function MacrosPage(props: MacrosPageProps) {
                             {prefix ? `{{${prefix}::${macro.name}}}` : macro.name}
                           </ItemTitle>
                           <ItemDescription className="ste:line-clamp-none ste:flex ste:flex-wrap ste:items-center ste:gap-1.5">
+                            {page === "global" && chat.some((item) => item.name === macro.name) && (
+                              <Badge variant="outline">已被对话宏覆盖</Badge>
+                            )}
                             <Badge variant={macro.enabled ? "secondary" : "outline"}>
                               {macro.enabled ? "已启用" : "已停用"}
                             </Badge>
@@ -698,19 +711,6 @@ export function MacrosPage(props: MacrosPageProps) {
         )}
       </PageContent>
       {confirmation}
-      <ConfirmAction
-        open={deletion !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setDeletion(null);
-          }
-        }}
-        title={`删除宏 ${deletion?.macro.name ?? ""}？`}
-        description="删除后会使用较低作用域的同名定义；没有其他定义时，该宏将不再提供内容。"
-        confirmLabel="删除宏"
-        destructive
-        onConfirm={remove}
-      />
     </div>
   );
 }
@@ -769,7 +769,7 @@ function MacroDefaults(props: MacrosPageProps) {
   }
   return (
     <SettingsEditor
-      title="宏前缀与输出上限"
+      title="前缀与输出上限"
       scope="global-macro-defaults"
       controls={props.controls}
       onBack={props.onBack}
@@ -781,12 +781,9 @@ function MacroDefaults(props: MacrosPageProps) {
       error={notice?.error ? notice.text : null}
       notice={notice && !notice.error ? notice.text : null}
     >
-      <PageSection
-        title="默认值"
-        meta={<span className="ste:text-xs ste:text-muted-foreground">全局生效</span>}
-      >
+      <PageSection title="默认值">
         <div className="ste:flex ste:flex-col ste:gap-4">
-          <Field>
+          <Field className="ste:gap-1.5">
             <FieldLabel htmlFor="macro-prefix">宏前缀</FieldLabel>
             <Input
               id="macro-prefix"
@@ -794,9 +791,9 @@ function MacroDefaults(props: MacrosPageProps) {
               onChange={(event) => setDraft({ ...draft, name: event.target.value })}
               placeholder="{{ste}}"
             />
-            <FieldDescription>可填 ste 或 {"{{ste}}"}；留空会注销记忆宏。</FieldDescription>
+            <FieldDescription>留空会注销记忆宏。</FieldDescription>
           </Field>
-          <Field>
+          <Field className="ste:gap-1.5">
             <FieldLabel htmlFor="macro-limit">默认输出字符上限</FieldLabel>
             <Input
               id="macro-limit"
@@ -807,9 +804,7 @@ function MacroDefaults(props: MacrosPageProps) {
               value={draft.limit}
               onChange={(event) => setDraft({ ...draft, limit: event.target.value })}
             />
-            <FieldDescription>
-              每个宏分别生效，可被单个宏的上限覆盖。只输出完整结果行，JSON 保持完整结构。
-            </FieldDescription>
+            <FieldDescription>各宏可单独设置。仅输出完整行，保留 JSON 结构。</FieldDescription>
           </Field>
         </div>
       </PageSection>

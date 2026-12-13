@@ -59,7 +59,7 @@ export function SnapshotSyncControl({
     message = "同步完成";
   }
   return (
-    <div className="ste:flex ste:min-w-0 ste:items-center ste:gap-2 ste:@min-[316px]:gap-3 ste:px-4 ste:py-1">
+    <div className="ste:flex ste:min-h-11 ste:min-w-0 ste:items-center ste:gap-2 ste:@min-[316px]:gap-3 ste:px-4 ste:py-1">
       <MessageCircle className="ste:size-4 ste:shrink-0" aria-hidden="true" />
       <div
         className="ste:flex ste:min-w-0 ste:flex-1 ste:flex-wrap ste:items-center ste:justify-between ste:gap-1.5"
@@ -68,12 +68,7 @@ export function SnapshotSyncControl({
         data-save-phase={status.kind === "failed" ? status.phase : undefined}
         data-cleanup-state={status.cleanup.kind}
       >
-        <p className="ste:text-sm ste:font-medium">
-          当前对话
-          <span className="ste:block ste:text-xs ste:font-normal ste:text-muted-foreground">
-            仅同步已提交的记忆
-          </span>
-        </p>
+        <p className="ste:text-sm ste:font-medium">当前对话</p>
         <Button
           variant="outline"
           size="sm"

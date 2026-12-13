@@ -197,7 +197,7 @@ try {
   );
   await action("nav-settings").click();
   await button("Embedding 连接").click();
-  await label("API Base URL").fill("https://preview.invalid/v1");
+  await label("API 地址（Base URL）").fill("https://preview.invalid/v1");
   await label("Embedding 模型").fill("preview-embedding");
   await action("save-changes").click();
   await page.getByText("向量连接已保存，新的索引请求会使用此配置。", { exact: true }).waitFor();

@@ -261,7 +261,7 @@ export function PresetUpdatePage(
         onBack={() => requestLeave(props.onBack)}
         busy={busy}
       />
-      <PageContent className="ste:flex ste:flex-col ste:gap-5" data-page="preset-update">
+      <PageContent className="ste:flex ste:flex-col ste:gap-4" data-page="preset-update">
         <PageSection
           title={preset.name}
           action={
@@ -306,10 +306,7 @@ export function PresetUpdatePage(
           </StatusNotice>
         ) : null}
         {active && !plan && !result ? (
-          <PageEmpty
-            title="尚未比较变更"
-            description="比较当前空间与已保存预设，按需勾选要执行的差异。"
-          />
+          <PageEmpty title="尚未比较变更" description="点击「比较变更」查看可更新项。" />
         ) : null}
         {plan ? (
           <PageSection
@@ -317,11 +314,12 @@ export function PresetUpdatePage(
             action={
               <div className="ste:flex ste:flex-wrap ste:items-center ste:justify-end ste:gap-2">
                 <span className="ste:text-xs ste:text-muted-foreground">
-                  {changes.length} 项变更
+                  已选 {selected.size} / {changes.length} 项
                 </span>
                 <Button
                   size="sm"
                   variant="outline"
+                  aria-label="选择全部更新"
                   disabled={busy || !changes.some((change) => change.action === "update")}
                   onClick={() =>
                     toggle(
@@ -332,11 +330,12 @@ export function PresetUpdatePage(
                     )
                   }
                 >
-                  选择全部更新
+                  全选更新
                 </Button>
                 <Button
                   size="sm"
                   variant="outline"
+                  aria-label="选择全部新增"
                   disabled={busy || !changes.some((change) => change.action === "create")}
                   onClick={() =>
                     toggle(
@@ -347,7 +346,7 @@ export function PresetUpdatePage(
                     )
                   }
                 >
-                  选择全部新增
+                  全选新增
                 </Button>
                 <Button
                   size="sm"
@@ -362,7 +361,7 @@ export function PresetUpdatePage(
           >
             <div className="ste:flex ste:flex-col ste:gap-4">
               <FieldGroup>
-                <Field>
+                <Field orientation="horizontal">
                   <FieldLabel htmlFor="preset-update-filter">差异筛选</FieldLabel>
                   <NativeSelect
                     id="preset-update-filter"

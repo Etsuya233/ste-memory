@@ -32,6 +32,9 @@ try {
   await page.goto(process.env.FRONTEND_URL ?? "http://127.0.0.1:18825");
   await action("nav-settings").click();
   await button("清洗规则").click();
+  const initialRules = (await settings()).cleaningRules;
+  const previewRule = () =>
+    page.locator('[data-action="edit-cleaning-rule"]').filter({ hasText: "预览清洗" });
   await action("create-cleaning-rule").click();
   await label("规则名称").fill("预览清洗");
   await button("添加排除标签").click();
@@ -41,7 +44,10 @@ try {
   await button("运行测试").click();
   await page.getByText("保留正文", { exact: true }).waitFor();
   check("draft cleaning test excludes tagged content", true);
-  check("draft test never saves settings", (await settings()).cleaningRules.length === 0);
+  check(
+    "draft test never saves settings",
+    JSON.stringify((await settings()).cleaningRules) === JSON.stringify(initialRules),
+  );
   await button("添加保留标签").click();
   await label("保留标签 1 开始").fill("<body>");
   await label("保留标签 1 结束").fill("</body>");
@@ -62,7 +68,7 @@ try {
   );
   await action("save-changes").click();
   await action("create-cleaning-rule").waitFor();
-  const rule = (await settings()).cleaningRules[0];
+  const rule = (await settings()).cleaningRules.find((item) => item.name === "预览清洗");
   check(
     "rule saves normalized tags",
     rule.name === "预览清洗" &&
@@ -83,7 +89,7 @@ try {
     rule.id,
   );
   check("return restores original chat rule", true);
-  await action("edit-cleaning-rule").click();
+  await previewRule().click();
   await button("移除保留标签 1").click();
   await button("载入当前对话").click();
   await button("运行测试").click();
@@ -96,18 +102,24 @@ try {
   await page.getByText("<think>停用后保留</think>正文", { exact: true }).last().waitFor();
   check("disabled rule test preserves source text", true);
   await action("save-changes").click();
-  await action("edit-cleaning-rule").waitFor();
-  check("rule edit persists disabled state", (await settings()).cleaningRules[0].enabled === false);
-  await action("edit-cleaning-rule").click();
+  await previewRule().waitFor();
+  check(
+    "rule edit persists disabled state",
+    (await settings()).cleaningRules.find((item) => item.name === "预览清洗").enabled === false,
+  );
+  await previewRule().click();
   await button("删除规则").click();
   await button("取消").click();
-  check("cancel rule deletion preserves config", (await settings()).cleaningRules.length === 1);
+  check(
+    "cancel rule deletion preserves config",
+    (await settings()).cleaningRules.length === initialRules.length + 1,
+  );
   await button("删除规则").click();
   await button("确认删除").click();
   await action("create-cleaning-rule").waitFor();
   check(
     "rule deletion clears current chat selection",
-    (await settings()).cleaningRules.length === 0 &&
+    JSON.stringify((await settings()).cleaningRules) === JSON.stringify(initialRules) &&
       (await label("当前对话使用的规则").inputValue()) === "",
   );
   check(

@@ -1,17 +1,17 @@
+import {
+  Item,
+  ItemContent,
+  ItemTitle,
+  ItemDescription,
+  ItemMedia,
+} from "../../primitives/item.tsx";
+import { JsonFilePicker } from "../../components/json-file-picker.tsx";
 import { useEffect, useRef, useState } from "react";
-import { ArchiveRestore, Download, History, Trash2 } from "lucide-react";
+import { ArchiveRestore, ChevronRight, Download, History, Trash2 } from "lucide-react";
 import type { HistoryServices } from "./memory-history-page.tsx";
 import type { RecordsContext } from "../records-workspace.ts";
 import { Button } from "../../primitives/button.tsx";
-import { Input } from "../../primitives/input.tsx";
-import { Field, FieldLabel } from "../../primitives/field.tsx";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-} from "../../primitives/card.tsx";
+import { PageSection } from "../../components/page-section.tsx";
 import { PageContent, PageHeader, type PageControls } from "../../components/page-layout.tsx";
 import { StatusNotice } from "../../components/page-state.tsx";
 import { SaveErrorDetails } from "../../components/save-error-details.tsx";
@@ -213,58 +213,58 @@ export function MaintenancePage({
             )}
           </StatusNotice>
         )}
-        <Card size="sm">
-          <CardHeader>
-            <CardTitle>记忆历史</CardTitle>
-            <CardDescription>查看当前对话的本机历史，保存或恢复完整记忆空间。</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button variant="outline" disabled={busy} onClick={() => requestLeave(onHistory)}>
-              <History />
-              历史版本
-            </Button>
-          </CardContent>
-        </Card>
-        <Card size="sm">
-          <CardHeader>
-            <CardTitle>导出备份</CardTitle>
-            <CardDescription>
-              导出当前对话的完整记忆空间，包含表格、字段、记录、修订历史与证据。插件设置、向量和
-              Agent 会话单独保存在本机。
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="ste:flex ste:flex-col ste:gap-4">
-            <Button disabled={busy || !context?.spaceId} onClick={() => void exportFile()}>
-              <Download />
-              导出 JSON 文件
-            </Button>
-          </CardContent>
-        </Card>
-        <Card size="sm">
-          <CardHeader>
-            <CardTitle>导入当前对话</CardTitle>
-            <CardDescription>
-              先校验单个空间的文件并预览；确认后替换当前对话的记忆空间。
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="ste:flex ste:flex-col ste:gap-4">
-            <Field>
-              <FieldLabel htmlFor="backup-import-file">选择备份 JSON</FieldLabel>
-              <Input
-                key={contextKey}
-                id="backup-import-file"
-                type="file"
-                accept=".json,application/json"
-                disabled={busy || !context}
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = "";
-                  if (file) {
-                    void readFile(file);
-                  }
-                }}
-              />
-            </Field>
+
+        <PageSection title="当前对话" bodyClassName="ste:p-0">
+          <div className="ste:divide-y ste:divide-border">
+            <div>
+              <Item
+                render={<button type="button" disabled={busy} />}
+                onClick={() => requestLeave(onHistory)}
+                className="ste:min-h-12 ste:flex-nowrap ste:gap-3 ste:rounded-none ste:border-0 ste:px-4 ste:py-2 ste:text-left ste:hover:bg-muted/60 ste:focus-visible:ring-inset"
+              >
+                <ItemMedia variant="icon">
+                  <History />
+                </ItemMedia>
+                <ItemTitle className="ste:flex-1">历史版本</ItemTitle>
+                <ChevronRight className="ste:size-4 ste:text-muted-foreground" />
+              </Item>
+            </div>
+            <div>
+              <Item
+                render={<button type="button" disabled={busy || !context?.spaceId} />}
+                aria-label="导出 JSON 文件"
+                aria-describedby="backup-export-description"
+                onClick={() => void exportFile()}
+                className="ste:min-h-12 ste:flex-nowrap ste:gap-3 ste:rounded-none ste:border-0 ste:px-4 ste:py-2.5 ste:text-left ste:hover:bg-muted/60 ste:focus-visible:ring-inset"
+              >
+                <ItemMedia variant="icon">
+                  <Download />
+                </ItemMedia>
+                <ItemContent className="ste:min-w-0">
+                  <ItemTitle>导出 JSON 文件</ItemTitle>
+                  <ItemDescription
+                    id="backup-export-description"
+                    className="ste:line-clamp-none ste:text-xs"
+                  >
+                    含表结构、记录、修订和证据，不含设置、向量和 Agent 会话。
+                  </ItemDescription>
+                </ItemContent>
+              </Item>
+            </div>
+          </div>
+        </PageSection>
+        <PageSection
+          title="导入备份"
+          meta={<span className="ste:text-xs ste:text-muted-foreground">确认后替换当前空间</span>}
+        >
+          <div className="ste:flex ste:flex-col ste:gap-3">
+            <JsonFilePicker
+              id="backup-import-file"
+              label="选择备份 JSON"
+              key={contextKey}
+              disabled={busy || !context}
+              onFile={readFile}
+            />
             {preview && (
               <div
                 className="ste:flex ste:flex-col ste:gap-3 ste:rounded-xl ste:bg-muted ste:p-3"
@@ -285,31 +285,26 @@ export function MaintenancePage({
                 </Button>
               </div>
             )}
-          </CardContent>
-        </Card>
-        <Card size="sm">
-          <CardHeader>
-            <CardTitle>清除当前空间记录</CardTitle>
-            <CardDescription>
-              删除当前空间全部记录、修订历史、证据与填表进度，保留表格结构。清除后立即交给 ST
-              保存，文件核验状态见工作台顶部。
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button
-              variant="destructive"
-              disabled={busy || !context?.spaceId}
-              onClick={() => {
-                if (context?.spaceId) {
-                  setClearTarget({ ...context, spaceId: context.spaceId });
-                }
-              }}
-            >
-              <Trash2 />
-              清除当前空间记录
-            </Button>
-          </CardContent>
-        </Card>
+          </div>
+        </PageSection>
+        <PageSection title="清理记录">
+          <p className="ste:mb-3 ste:text-xs ste:text-muted-foreground">
+            保留表结构，删除记录、修订、证据和填表进度。操作无法撤销。
+          </p>
+          <Button
+            variant="outline"
+            className="ste:text-destructive ste:hover:text-destructive"
+            disabled={busy || !context?.spaceId}
+            onClick={() => {
+              if (context?.spaceId) {
+                setClearTarget({ ...context, spaceId: context.spaceId });
+              }
+            }}
+          >
+            <Trash2 />
+            清除当前空间记录
+          </Button>
+        </PageSection>
       </PageContent>
       <ConfirmAction
         open={confirmImport && preview !== null}

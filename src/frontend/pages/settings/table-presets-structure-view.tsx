@@ -100,14 +100,14 @@ export function PresetStructureView({
       }
       bodyClassName="ste:p-0"
     >
-      <div className="ste:border-b ste:border-border ste:p-3">
+      <div className="ste:border-b ste:border-border ste:px-4 ste:py-2">
         <div className="ste:flex ste:items-center ste:gap-2">
           <Search className="ste:size-4 ste:shrink-0 ste:text-muted-foreground" />
           <Input
             id="preset-structure-search"
             type="search"
             value={query}
-            placeholder="搜索表名、字段名、Key 或 Prompt"
+            placeholder="搜索表、字段、Key 或提示词"
             aria-label="搜索预设表格和字段"
             className="ste:border-0 ste:bg-transparent ste:px-0"
             onKeyDown={(event) => {
@@ -218,21 +218,19 @@ function PresetTableRow({
         >
           <span className="ste:min-w-0 ste:flex-1">
             <span className="ste:flex ste:flex-wrap ste:items-center ste:gap-1.5">
-              <span className="ste:text-sm ste:font-medium">{table.name}</span>
-              <span className="ste:font-mono ste:text-xs ste:text-muted-foreground">
+              <span className="ste:text-sm ste:font-medium ste:break-all">{table.name}</span>
+              <span className="ste:font-mono ste:text-xs ste:text-muted-foreground ste:break-all">
                 {table.key}
               </span>
-              <Badge variant={table.enabled ? "secondary" : "outline"}>
-                {table.enabled ? "启用" : "停用"}
-              </Badge>
+              {!table.enabled && <Badge variant="outline">停用</Badge>}
             </span>
-            <span className="ste:mt-0.5 ste:block ste:text-xs ste:text-muted-foreground">
-              {[table.description, `${table.fields.length} 个字段`].filter(Boolean).join(" · ")}
-            </span>
-            <span className="ste:mt-0.5 ste:block ste:text-xs ste:text-muted-foreground">
-              {presetDisplayStrategySummary(table)} · 向量分组{" "}
-              {table.vectorIndex?.groups.length ?? 0}
-              {searching && !tableMatches ? ` · 匹配 ${fields.length} 个字段` : ""}
+            <span className="ste:mt-0.5 ste:block ste:text-xs ste:text-muted-foreground ste:break-words">
+              {table.fields.length} 个字段
+              {table.vectorIndex?.groups.length
+                ? " · " + table.vectorIndex.groups.length + " 个向量分组"
+                : ""}
+              {searching && !tableMatches ? " · 匹配 " + fields.length + " 个字段" : ""}
+              {table.description ? " · " + table.description : ""}
             </span>
           </span>
           {open ? (
@@ -301,6 +299,9 @@ function PresetTableContent({
   const groups = table.vectorIndex?.groups ?? [];
   return (
     <div className="ste:flex ste:flex-col ste:gap-3 ste:border-t ste:border-border ste:bg-muted/20 ste:px-4 ste:py-3">
+      <p className="ste:text-xs ste:text-muted-foreground ste:break-all">
+        {presetDisplayStrategySummary(table)}
+      </p>
       {table.prompt ? (
         <PromptBlock label="表格填写规则" text={table.prompt} />
       ) : (
@@ -564,7 +565,11 @@ export function PresetMacroSection({ macros }: { macros: readonly MemoryMacro[] 
   return (
     <PageSection
       title="预设宏"
-      meta={<span className="ste:text-xs ste:text-muted-foreground">随应用写入空间 · 只读</span>}
+      meta={
+        <span className="ste:text-xs ste:text-muted-foreground">
+          {macros.length ? macros.length + " 个 · 只读" : "无"}
+        </span>
+      }
       bodyClassName="ste:p-0"
     >
       {macros.length ? (
@@ -573,9 +578,7 @@ export function PresetMacroSection({ macros }: { macros: readonly MemoryMacro[] 
             <PresetMacroRow key={macro.id} macro={macro} />
           ))}
         </div>
-      ) : (
-        <p className="ste:px-4 ste:py-3 ste:text-sm ste:text-muted-foreground">此预设不包含宏。</p>
-      )}
+      ) : null}
     </PageSection>
   );
 }
@@ -594,7 +597,7 @@ function PresetMacroRow({ macro }: { macro: MemoryMacro }) {
       >
         <span className="ste:min-w-0 ste:flex-1">
           <span className="ste:flex ste:flex-wrap ste:items-center ste:gap-1.5">
-            <span className="ste:text-sm ste:font-medium">{macro.name}</span>
+            <span className="ste:text-sm ste:font-medium ste:break-all">{macro.name}</span>
             <Badge variant={macro.enabled ? "secondary" : "outline"}>
               {macro.enabled ? "启用" : "停用"}
             </Badge>

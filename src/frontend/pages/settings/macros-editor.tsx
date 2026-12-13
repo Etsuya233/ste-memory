@@ -46,8 +46,8 @@ export function MacroEditorFields(props: {
   return (
     <>
       <PageSection title="定义">
-        <div className="ste:flex ste:flex-col ste:gap-4">
-          <Field>
+        <div className="ste:flex ste:flex-col ste:gap-3">
+          <Field className="ste:gap-1.5">
             <FieldLabel htmlFor={`${id}-name`}>宏名</FieldLabel>
             <Input
               id={`${id}-name`}
@@ -55,18 +55,16 @@ export function MacroEditorFields(props: {
               required
               onChange={(event) => onChange({ ...draft, name: event.target.value })}
             />
-            <FieldDescription>
-              提示词中使用 {"{{前缀::宏名}}"}；名称在同一作用域内唯一。
-            </FieldDescription>
+            <FieldDescription>提示词写法 {"{{前缀::宏名}}"}</FieldDescription>
           </Field>
           <SwitchField
             label="启用宏"
-            description="停用仍占用同名位置。新建的语义宏默认停用，确认后可再次启用。"
+            description="新建语义宏默认停用。停用仍占用名称。"
             checked={draft.enabled}
             onCheckedChange={(enabled) => onChange({ ...draft, enabled })}
           />
-          <Field>
-            <FieldLabel htmlFor={`${id}-language`}>表达式语言</FieldLabel>
+          <Field orientation="horizontal">
+            <FieldLabel htmlFor={id + "-language"}>表达式语言</FieldLabel>
             <NativeSelect
               id={`${id}-language`}
               value={draft.language}
@@ -85,7 +83,7 @@ export function MacroEditorFields(props: {
         </div>
       </PageSection>
       <PageSection title="表达式">
-        <div className="ste:flex ste:flex-col ste:gap-4">
+        <div className="ste:flex ste:flex-col ste:gap-3">
           {legacy ? (
             <>
               <StatusNotice>
@@ -121,7 +119,7 @@ export function MacroEditorFields(props: {
           ) : null}
           {!locked ? (
             draft.language === "query" ? (
-              <Field>
+              <Field className="ste:gap-1.5">
                 <FieldLabel htmlFor={`${id}-query`}>Query JSON</FieldLabel>
                 <Textarea
                   id={`${id}-query`}
@@ -138,7 +136,7 @@ export function MacroEditorFields(props: {
                 </FieldDescription>
               </Field>
             ) : (
-              <Field>
+              <Field className="ste:gap-1.5">
                 <FieldLabel htmlFor={`${id}-sql`}>SQL 正文</FieldLabel>
                 <Textarea
                   id={`${id}-sql`}
@@ -161,7 +159,7 @@ export function MacroEditorFields(props: {
             <AccordionItem>
               <AccordionTrigger>当前对话的表与字段参考</AccordionTrigger>
               <AccordionContent>
-                <div className="ste:flex ste:flex-col ste:gap-4">
+                <div className="ste:flex ste:flex-col ste:gap-3">
                   {props.schemaError ? (
                     <StatusNotice variant="destructive">{props.schemaError}</StatusNotice>
                   ) : props.schema.length ? (
@@ -206,9 +204,9 @@ export function MacroEditorFields(props: {
         </div>
       </PageSection>
       <PageSection title="输出">
-        <div className="ste:flex ste:flex-col ste:gap-4">
-          <Field>
-            <FieldLabel htmlFor={`${id}-format`}>输出格式</FieldLabel>
+        <div className="ste:flex ste:flex-col ste:gap-3">
+          <Field orientation="horizontal">
+            <FieldLabel htmlFor={id + "-format"}>输出格式</FieldLabel>
             <NativeSelect
               id={`${id}-format`}
               value={draft.format}
@@ -221,7 +219,7 @@ export function MacroEditorFields(props: {
               <option value="json">JSON</option>
             </NativeSelect>
           </Field>
-          <Field>
+          <Field className="ste:gap-1.5">
             <FieldLabel htmlFor={`${id}-max-chars`}>此宏输出字符上限</FieldLabel>
             <Input
               id={`${id}-max-chars`}
@@ -232,7 +230,6 @@ export function MacroEditorFields(props: {
               value={draft.maxChars}
               onChange={(event) => onChange({ ...draft, maxChars: event.target.value })}
             />
-            <FieldDescription>留空跟随全局，或填写 0 / 正整数。</FieldDescription>
           </Field>
         </div>
       </PageSection>
@@ -252,7 +249,7 @@ export function MacroEditorFields(props: {
         }
       >
         <div className="ste:flex ste:flex-col ste:gap-3">
-          <Field>
+          <Field className="ste:gap-1.5">
             <FieldLabel htmlFor={`${id}-test-input`}>测试用用户消息</FieldLabel>
             <Textarea
               id={`${id}-test-input`}
@@ -262,7 +259,7 @@ export function MacroEditorFields(props: {
               placeholder="语义查询使用 last_user_message 时，可在这里提供内容"
             />
             <FieldDescription>
-              测试使用当前草稿和当前对话，不保存定义。语义表达式可能请求 Embedding 和重排服务。
+              使用当前对话测试草稿。语义查询可能调用 Embedding 和重排服务。
             </FieldDescription>
           </Field>
           {!props.canTest ? (

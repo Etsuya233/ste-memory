@@ -14,7 +14,6 @@ import { Input } from "../../primitives/input.tsx";
 import { Textarea } from "../../primitives/textarea.tsx";
 import { NativeSelect } from "../../primitives/native-select.tsx";
 import { Field, FieldLabel, FieldDescription } from "../../primitives/field.tsx";
-import { Card, CardContent } from "../../primitives/card.tsx";
 import {
   Item,
   ItemActions,
@@ -78,7 +77,7 @@ export function CleaningRulesPage({
     <div className="ste:flex ste:h-full ste:min-h-0 ste:flex-col">
       <PageHeader
         title="清洗规则"
-        subtitle="全局规则 · 对话独立选择"
+
         {...controls}
         onBack={onBack}
       />
@@ -86,11 +85,17 @@ export function CleaningRulesPage({
         {(notice || error) && (
           <StatusNotice variant={error ? "destructive" : "default"}>{error ?? notice}</StatusNotice>
         )}
-        <PageSection title="当前对话规则">
-          <Field>
-            <FieldLabel htmlFor="cleaning-selection">当前对话使用的规则</FieldLabel>
+        <PageSection
+          title="当前对话"
+          meta={
+            contextKey && <span className="ste:text-xs ste:text-muted-foreground">自动保存</span>
+          }
+        >
+          <Field className="ste:gap-1.5">
             <NativeSelect
               id="cleaning-selection"
+              aria-label="当前对话使用的规则"
+              className="ste:w-full"
               value={selection ?? ""}
               disabled={!contextKey}
               onChange={(event) => {
@@ -117,18 +122,18 @@ export function CleaningRulesPage({
             </NativeSelect>
             <FieldDescription>
               {contextKey
-                ? "仅清洗填表输入中的 AI 输出；用户消息、系统消息和初始化文本保持原文。"
+                ? "仅处理填表时的 AI 输出。"
                 : "请先打开已绑定记忆空间的对话，再选择规则。"}
             </FieldDescription>
           </Field>
         </PageSection>
         <PageSection
-          title="规则"
+          title="共享规则"
           action={
             <div className="ste:flex ste:flex-wrap ste:items-center ste:justify-end ste:gap-2">
-              <span className="ste:text-xs ste:text-muted-foreground">{rules.length} 条</span>
               <Button
                 size="sm"
+                variant="outline"
                 data-action="create-cleaning-rule"
                 onClick={() => {
                   setNotice(null);
@@ -167,13 +172,16 @@ export function CleaningRulesPage({
                     }}
                   >
                     <ItemContent>
-                      <ItemTitle>{rule.name}</ItemTitle>
-                      <ItemDescription className="ste:line-clamp-1">
+                      <ItemTitle className="ste:break-all">{rule.name}</ItemTitle>
+                      <ItemDescription className="ste:line-clamp-1 ste:text-xs">
                         {rule.enabled ? "启用" : "停用"} · 排除 {rule.excludeTags.length} 对 · 保留{" "}
                         {rule.keepTags.length} 对
                       </ItemDescription>
                     </ItemContent>
                     <ItemActions>
+                      {rule.id === selection && (
+                        <span className="ste:text-xs ste:text-muted-foreground">当前对话</span>
+                      )}
                       <ChevronRight className="ste:size-4 ste:text-muted-foreground" />
                     </ItemActions>
                   </Item>
@@ -297,9 +305,16 @@ function CleaningRuleEditor({
       onSave={() => void save()}
       error={error}
     >
-      <PageSection title="规则">
-        <div className="ste:flex ste:flex-col ste:gap-5">
-          <Field>
+      <PageSection
+        title="规则"
+        meta={
+          original && (
+            <span className="ste:text-xs ste:text-muted-foreground">影响所有使用它的对话</span>
+          )
+        }
+      >
+        <div className="ste:flex ste:flex-col ste:gap-3">
+          <Field className="ste:gap-1.5">
             <FieldLabel htmlFor="cleaning-name">规则名称</FieldLabel>
             <Input
               id="cleaning-name"
@@ -313,24 +328,28 @@ function CleaningRuleEditor({
             label="启用此规则"
             checked={draft.enabled}
             onCheckedChange={(enabled) => change({ ...draft, enabled })}
-            description="停用后保留规则配置，填表输入使用原文。"
+            description={!draft.enabled ? "停用后使用原文。" : undefined}
           />
-          <FieldDescription>
-            先删除排除标签及其内容，再从剩余文本提取保留标签内的正文。同组标签按 OR
-            匹配，区分大小写；保留标签为空时使用排除后的全文。
-          </FieldDescription>
+          <details className="ste:text-xs ste:text-muted-foreground">
+            <summary className="ste:cursor-pointer ste:py-1">标签匹配顺序</summary>
+            先删除排除标签和其中的内容，再提取保留标签内的正文。未设置保留标签时使用剩下的全文。同组任一项匹配即可，区分大小写。
+          </details>
         </div>
       </PageSection>
-      <TagPairs
-        label="排除标签"
-        tags={draft.excludeTags}
-        onChange={(excludeTags) => change({ ...draft, excludeTags })}
-      />
-      <TagPairs
-        label="保留标签"
-        tags={draft.keepTags}
-        onChange={(keepTags) => change({ ...draft, keepTags })}
-      />
+      <div className="ste:@container">
+        <div className="ste:grid ste:grid-cols-1 ste:items-start ste:gap-4 ste:@min-[670px]:grid-cols-2">
+          <TagPairs
+            label="排除标签"
+            tags={draft.excludeTags}
+            onChange={(excludeTags) => change({ ...draft, excludeTags })}
+          />
+          <TagPairs
+            label="保留标签"
+            tags={draft.keepTags}
+            onChange={(keepTags) => change({ ...draft, keepTags })}
+          />
+        </div>
+      </div>
       <PageSection
         title="测试"
         action={
@@ -360,10 +379,10 @@ function CleaningRuleEditor({
         }
       >
         <div className="ste:flex ste:min-w-0 ste:flex-col ste:gap-3">
-          <Field>
-            <FieldLabel htmlFor="cleaning-test-input">测试文本</FieldLabel>
+          <Field className="ste:gap-1.5">
             <Textarea
               id="cleaning-test-input"
+              aria-label="测试文本"
               value={text}
               placeholder="输入包含标签的 AI 输出"
               onChange={(event) => {
@@ -372,7 +391,6 @@ function CleaningRuleEditor({
                 setResult(null);
               }}
             />
-            <FieldDescription>测试在本地执行，不保存规则或修改对话消息。</FieldDescription>
           </Field>
           {messages && (
             <p className="ste:text-xs ste:text-muted-foreground">
@@ -406,7 +424,12 @@ function CleaningRuleEditor({
         </div>
       </PageSection>
       {original && (
-        <Button type="button" variant="destructive" onClick={() => setDeleting(true)}>
+        <Button
+          type="button"
+          variant="ghost"
+          className="ste:self-center ste:text-destructive ste:hover:text-destructive"
+          onClick={() => setDeleting(true)}
+        >
           <Trash2 />
           删除规则
         </Button>
@@ -441,72 +464,74 @@ function TagPairs({
           type="button"
           variant="outline"
           size="sm"
+          aria-label={"添加" + label}
           onClick={() => onChange([...tags, { pre: "", post: "" }])}
         >
           <Plus />
-          添加{label}
+          添加
         </Button>
       }
     >
       {tags.length ? (
         <div className="ste:flex ste:min-w-0 ste:flex-col ste:gap-3">
           {tags.map((tag, index) => (
-            <Card
+            <div
               key={index}
-              size="sm"
-              className="ste:rounded-xl ste:shadow-none ste:ring-1 ste:ring-border"
+              className="ste:grid ste:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] ste:items-end ste:gap-2"
             >
-              <CardContent className="ste:flex ste:min-w-0 ste:flex-col ste:gap-3">
-                <Field>
-                  <FieldLabel htmlFor={`${label}-${index}-pre`}>
-                    {label} {index + 1} 开始
-                  </FieldLabel>
-                  <Input
-                    id={`${label}-${index}-pre`}
-                    value={tag.pre}
-                    required
-                    onChange={(event) =>
-                      onChange(
-                        tags.map((item, i) =>
-                          i === index ? { ...item, pre: event.target.value } : item,
-                        ),
-                      )
-                    }
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor={`${label}-${index}-post`}>
-                    {label} {index + 1} 结束
-                  </FieldLabel>
-                  <Input
-                    id={`${label}-${index}-post`}
-                    value={tag.post}
-                    required
-                    onChange={(event) =>
-                      onChange(
-                        tags.map((item, i) =>
-                          i === index ? { ...item, post: event.target.value } : item,
-                        ),
-                      )
-                    }
-                  />
-                </Field>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="ste:self-end"
-                  onClick={() => onChange(tags.filter((_, i) => i !== index))}
-                >
-                  <Trash2 />
-                  移除{label} {index + 1}
-                </Button>
-              </CardContent>
-            </Card>
+              <Field className="ste:gap-1.5">
+                <FieldLabel htmlFor={`${label}-${index}-pre`}>
+                  <span className="ste:sr-only">
+                    {label} {index + 1}{" "}
+                  </span>
+                  开始
+                </FieldLabel>
+                <Input
+                  id={`${label}-${index}-pre`}
+                  value={tag.pre}
+                  required
+                  onChange={(event) =>
+                    onChange(
+                      tags.map((item, i) =>
+                        i === index ? { ...item, pre: event.target.value } : item,
+                      ),
+                    )
+                  }
+                />
+              </Field>
+              <Field className="ste:gap-1.5">
+                <FieldLabel htmlFor={`${label}-${index}-post`}>
+                  <span className="ste:sr-only">
+                    {label} {index + 1}{" "}
+                  </span>
+                  结束
+                </FieldLabel>
+                <Input
+                  id={`${label}-${index}-post`}
+                  value={tag.post}
+                  required
+                  onChange={(event) =>
+                    onChange(
+                      tags.map((item, i) =>
+                        i === index ? { ...item, post: event.target.value } : item,
+                      ),
+                    )
+                  }
+                />
+              </Field>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={"移除" + label + " " + (index + 1)}
+                onClick={() => onChange(tags.filter((_, i) => i !== index))}
+              >
+                <Trash2 />
+              </Button>
+            </div>
           ))}
         </div>
-      ) : (
-        <p className="ste:text-sm ste:text-muted-foreground">尚未添加{label}。</p>
-      )}
+      ) : null}
     </PageSection>
   );
 }

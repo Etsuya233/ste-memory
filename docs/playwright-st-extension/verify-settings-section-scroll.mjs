@@ -92,7 +92,7 @@ try {
     await action("save-changes").click();
     await rules.filter({ hasText: name }).waitFor({ state: "attached" });
   }
-  await verifyWheelToBottom("规则", rules.last());
+  await verifyWheelToBottom("共享规则", rules.last());
 
   await openSettings("table-presets");
   const presets = page.locator('[data-action="open-table-preset"]');

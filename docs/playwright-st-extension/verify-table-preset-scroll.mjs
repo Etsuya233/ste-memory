@@ -57,7 +57,7 @@ try {
     const content = page
       .locator("section")
       .filter({
-        has: page.getByRole("heading", { name: "新空间默认", exact: true }),
+        has: page.getByRole("heading", { name: "新空间默认预设", exact: true }),
       })
       .locator("..");
     const dimensions = await content.evaluate((el) => ({
@@ -91,10 +91,11 @@ try {
       `${width}px final preset and import remain reachable`,
       await content.evaluate((el) => {
         const last = el.querySelectorAll('[data-action="open-table-preset"]');
-        const input = el.querySelector('input[type="file"]');
+        const input = el.querySelector('button[aria-controls="import-table-preset"]');
         const bottom = el.getBoundingClientRect().bottom;
         return (
           last[last.length - 1].getBoundingClientRect().bottom <= bottom + 1 &&
+          input.getBoundingClientRect().height > 0 &&
           input.getBoundingClientRect().bottom <= bottom + 1
         );
       }),

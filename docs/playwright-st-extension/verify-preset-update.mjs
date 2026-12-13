@@ -177,7 +177,7 @@ try {
   );
   const committed = (await metrics()).applies;
   await button("重试保存与索引核对").click();
-  await page.getByText("所选变更已提交，保存和索引核对已完成。", { exact: true }).waitFor();
+  await page.getByText("所选变更已提交，索引已核对。聊天文件尚未核验。", { exact: true }).waitFor();
   check(
     "retry only saves and reconciles without replaying mutations",
     (await metrics()).applies === committed && (await metrics()).retries === 1,
@@ -233,7 +233,7 @@ try {
       (await button("重试保存与索引核对").isVisible()),
   );
   await button("重试保存与索引核对").click();
-  await page.getByText("所选变更已提交，保存和索引核对已完成。", { exact: true }).waitFor();
+  await page.getByText("所选变更已提交，索引已核对。聊天文件尚未核验。", { exact: true }).waitFor();
   const final = await schema();
   check(
     "selected create and delete apply only to the confirmed space",

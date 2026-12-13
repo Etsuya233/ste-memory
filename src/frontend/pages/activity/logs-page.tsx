@@ -182,7 +182,9 @@ export function LogsPage({
       <PageHeader
         title={selected ? "日志详情" : title}
         subtitle={
-          selected ? `${selected.type} · ${levelNames[selected.level]}` : (context ?? "最近日志")
+          selected
+            ? `${selected.type} · ${levelNames[selected.level]}`
+            : context || `共 ${filtered.length} 条 · 上限 ${LOG_LIMIT} 条`
         }
         {...controls}
         busy={clearing}
@@ -190,10 +192,10 @@ export function LogsPage({
         backLabel={selected ? "返回日志" : (backLabel ?? "返回")}
         actions={
           !selected ? (
-            <>
+            <div className="ste:flex ste:items-center">
               <Button
                 variant="ghost"
-                size="icon"
+                size="icon-sm"
                 aria-label="刷新日志"
                 disabled={loading}
                 onClick={() => void refresh()}
@@ -202,18 +204,18 @@ export function LogsPage({
               </Button>
               <Button
                 variant="ghost"
-                size="icon"
+                size="icon-sm"
                 aria-label="清空全部日志"
                 disabled={loading || !entries.length}
                 onClick={() => setConfirm(true)}
               >
                 <Trash2 />
               </Button>
-            </>
+            </div>
           ) : undefined
         }
       />
-      <PageContent className="ste:flex ste:min-w-0 ste:flex-col ste:overflow-hidden">
+      <PageContent className="ste:@container ste:flex ste:min-w-0 ste:flex-col ste:overflow-hidden">
         {selected ? (
           <div
             ref={scroll.ref}
@@ -280,9 +282,9 @@ export function LogsPage({
                 <PageError error={error} onRetry={() => void refresh()} />
               </div>
             ) : null}
-            <div className="ste:flex ste:shrink-0 ste:flex-col ste:gap-2 ste:pb-4">
+            <div className="ste:flex ste:shrink-0 ste:flex-col ste:gap-2 ste:pb-3 ste:@min-[670px]:grid ste:@min-[670px]:grid-cols-[1fr_21rem]">
               <div className="ste:flex ste:flex-wrap ste:items-center ste:gap-2">
-                <div className="ste:relative ste:min-w-40 ste:flex-1">
+                <div className="ste:relative ste:min-w-0 ste:flex-1">
                   <Search className="ste:pointer-events-none ste:absolute ste:top-1/2 ste:left-3 ste:size-4 ste:-translate-y-1/2 ste:text-muted-foreground" />
                   <Input
                     id="logs-keyword"
@@ -297,9 +299,33 @@ export function LogsPage({
                     }}
                   />
                 </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="复制当前页"
+                  title="复制当前页"
+                  disabled={loading || clearing || Boolean(error) || !pageEntries.length}
+                  onClick={() => void copyLogs(formatLogs(pageEntries))}
+                >
+                  <Copy />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="导出日志"
+                  title="导出当前筛选的全部日志，包含所有分页"
+                  disabled={loading || clearing || Boolean(error) || !filtered.length}
+                  onClick={exportLogs}
+                >
+                  <Download />
+                </Button>
+              </div>
+              <div className="ste:grid ste:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] ste:items-center ste:gap-2">
                 <NativeSelect
+                  size="sm"
                   aria-label="级别"
-                  className="ste:w-28"
+                  selectClassName="ste:pl-2.5 ste:pr-7"
+                  className="ste:min-w-0 ste:w-full"
                   value={level}
                   onChange={(event) => {
                     setLevel(event.target.value as LogLevel | "");
@@ -315,7 +341,9 @@ export function LogsPage({
                 </NativeSelect>
                 <NativeSelect
                   aria-label="类型"
-                  className="ste:w-32"
+                  selectClassName="ste:pl-2.5 ste:pr-7"
+                  size="sm"
+                  className="ste:min-w-0 ste:w-full"
                   value={type}
                   onChange={(event) => {
                     setType(event.target.value);
@@ -334,11 +362,10 @@ export function LogsPage({
                     render={<Button variant="outline" size="sm" data-action="filter-task-key" />}
                     aria-label="任务 Key 筛选"
                   >
-                    <Filter data-icon="inline-start" />
-                    任务 Key
-                    {key ? <Badge variant="secondary">已筛选</Badge> : null}
+                    <Filter />
+                    任务
                   </PopoverTrigger>
-                  <PopoverContent align="end" className="ste:w-80">
+                  <PopoverContent align="end" className="ste:w-80 ste:max-w-[calc(100vw-2rem)]">
                     <form
                       className="ste:flex ste:flex-col ste:gap-3"
                       onSubmit={(event) => {
@@ -380,26 +407,7 @@ export function LogsPage({
                   </PopoverContent>
                 </Popover>
               </div>
-              <div className="ste:flex ste:flex-wrap ste:items-center ste:gap-2 ste:text-xs ste:text-muted-foreground">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={loading || clearing || Boolean(error) || !pageEntries.length}
-                  onClick={() => void copyLogs(formatLogs(pageEntries))}
-                >
-                  <Copy data-icon="inline-start" />
-                  复制当前页
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  title="导出当前筛选的全部日志，包含所有分页"
-                  disabled={loading || clearing || Boolean(error) || !filtered.length}
-                  onClick={exportLogs}
-                >
-                  <Download data-icon="inline-start" />
-                  导出日志
-                </Button>
+              <div className="ste:flex ste:flex-wrap ste:items-center ste:gap-2 ste:text-xs ste:text-muted-foreground ste:empty:hidden ste:@min-[670px]:col-span-2">
                 {exportError ? (
                   <span role="alert" className="ste:text-destructive">
                     导出失败：{exportError}
@@ -413,9 +421,7 @@ export function LogsPage({
                     {copied === "done" ? "已复制当前页日志" : "复制失败，请重试。"}
                   </span>
                 ) : null}
-                <span>
-                  共 {filtered.length} 条 · 上限 {LOG_LIMIT} 条
-                </span>
+
                 {key ? (
                   <FilterChip
                     label={`任务 Key：${key}`}
@@ -426,29 +432,11 @@ export function LogsPage({
                     }}
                   />
                 ) : null}
-                {level ? (
-                  <FilterChip
-                    label={`级别：${levelNames[level]}`}
-                    onClear={() => {
-                      setLevel("");
-                      setPage(0);
-                    }}
-                  />
-                ) : null}
-                {type ? (
-                  <FilterChip
-                    label={`类型：${type}`}
-                    onClear={() => {
-                      setType("");
-                      setPage(0);
-                    }}
-                  />
-                ) : null}
                 {filtering ? (
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="ste:h-7 ste:px-2 ste:text-xs"
+                    className="ste:ml-auto ste:h-7 ste:px-2 ste:text-xs"
                     onClick={clearFilters}
                   >
                     清除筛选
@@ -580,7 +568,9 @@ function LogRow({
               {formatCompactTime(entry.createdAt)}
             </span>
           </div>
-          <ItemDescription className="ste:line-clamp-2 ste:break-all">{entry.text}</ItemDescription>
+          <ItemDescription className="ste:line-clamp-2 ste:break-all ste:text-xs">
+            {entry.text}
+          </ItemDescription>
           {entry.key ? (
             <p className="ste:line-clamp-1 ste:break-all ste:text-xs ste:text-muted-foreground">
               Key {entry.key}

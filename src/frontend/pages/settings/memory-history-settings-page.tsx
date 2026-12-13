@@ -1,10 +1,10 @@
+import { SettingNumber } from "./setting-number.tsx";
 import { useState } from "react";
 import { validateHistorySettings } from "../../../features/memory-history/history.ts";
 import { SwitchField } from "../../components/form-fields.tsx";
 import { PageSection } from "../../components/page-section.tsx";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "../../primitives/field.tsx";
+import { FieldDescription, FieldGroup } from "../../primitives/field.tsx";
 import { Button } from "../../primitives/button.tsx";
-import { Input } from "../../primitives/input.tsx";
 import { SettingsEditor, type SettingsSubpageProps } from "./connection-settings-editor.tsx";
 import { persistSettingsEdit } from "./connection-settings-model.ts";
 
@@ -99,45 +99,52 @@ export function MemoryHistorySettingsPage({
           重试历史清理
         </Button>
       )}
-      <PageSection title="历史版本自动保存">
-        <FieldGroup className="ste:gap-5">
-          <SwitchField
-            label="填表成功后自动保存版本"
-            description="首次成功填表并保存后建立版本，之后按新增处理楼层累计。关闭后仍可手动保存，恢复前仍会保存当前版本。"
-            checked={enabled}
-            disabled={busy}
-            onCheckedChange={setEnabled}
-          />
-          <Field>
-            <FieldLabel htmlFor="memory-history-interval">保存间隔（层）</FieldLabel>
-            <Input
-              id="memory-history-interval"
-              type="number"
-              min={1}
-              step={1}
-              required
-              value={interval}
-              onChange={(event) => setInterval(event.target.value)}
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="memory-history-limit">每个对话保留的自动版本（份）</FieldLabel>
-            <Input
-              id="memory-history-limit"
-              type="number"
-              min={1}
-              step={1}
-              required
-              value={limit}
-              onChange={(event) => setLimit(event.target.value)}
-              aria-describedby="memory-history-limit-description"
-            />
-            <FieldDescription id="memory-history-limit-description">
-              填表自动版本与恢复前版本共用上限，超出后删除最旧版本。手动保存的版本由你删除。
-            </FieldDescription>
-          </Field>
-        </FieldGroup>
-      </PageSection>
+      <div className="ste:@container">
+        <div className="ste:grid ste:grid-cols-1 ste:items-start ste:gap-4 ste:@min-[670px]:grid-cols-2">
+          <PageSection title="填表自动保存">
+            <FieldGroup className="ste:gap-2">
+              <SwitchField
+                label="填表成功后自动保存版本"
+                description={
+                  enabled
+                    ? "首次填表成功后保存，之后按新增处理楼层累计。"
+                    : "关闭后仍可手动保存，恢复前也会保留当前版本。"
+                }
+                checked={enabled}
+                disabled={busy}
+                onCheckedChange={setEnabled}
+              />
+              <SettingNumber
+                id="memory-history-interval"
+                label="保存间隔（层）"
+                min={1}
+                step={1}
+                required
+                value={interval}
+                onChange={(event) => setInterval(event.target.value)}
+              />
+            </FieldGroup>
+          </PageSection>
+          <PageSection title="版本保留">
+            <FieldGroup className="ste:gap-1">
+              <SettingNumber
+                id="memory-history-limit"
+                label="每个对话保留（份）"
+                aria-label="每个对话保留的自动版本（份）"
+                min={1}
+                step={1}
+                required
+                value={limit}
+                onChange={(event) => setLimit(event.target.value)}
+                aria-describedby="memory-history-limit-description"
+              />
+              <FieldDescription id="memory-history-limit-description">
+                填表和恢复前的自动版本共用上限，超出时删除最旧的。手动版本不受影响。
+              </FieldDescription>
+            </FieldGroup>
+          </PageSection>
+        </div>
+      </div>
     </SettingsEditor>
   );
 }

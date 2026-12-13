@@ -1,3 +1,4 @@
+import { JsonFilePicker } from "../../components/json-file-picker.tsx";
 import { defaultIdFactory } from "../../../common/id.ts";
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, Copy, Plus, Trash2, Download } from "lucide-react";
@@ -204,11 +205,16 @@ function AgentPresetList({
         ) : notice ? (
           <StatusNotice>{notice}</StatusNotice>
         ) : null}
-        <PageSection title="活动预设">
-          <Field>
-            <FieldLabel htmlFor="active-agent-preset">活动预设</FieldLabel>
+        <PageSection
+          title="活动预设"
+          meta={
+            <span className="ste:text-xs ste:text-muted-foreground">自动保存，仅影响新任务</span>
+          }
+        >
+          <Field className="ste:gap-1.5">
             <NativeSelect
               id="active-agent-preset"
+              aria-label="活动预设"
               className="ste:w-full"
               disabled={busy}
               value={settings.agentPresets.activePresetId}
@@ -221,16 +227,12 @@ function AgentPresetList({
                 </NativeSelectOption>
               ))}
             </NativeSelect>
-            <FieldDescription>运行中的任务保持原提示词快照。</FieldDescription>
           </Field>
         </PageSection>
         <PageSection
-          title="预设"
+          title="预设列表"
           action={
             <div className="ste:flex ste:flex-wrap ste:items-center ste:justify-end ste:gap-2">
-              <span className="ste:text-xs ste:text-muted-foreground">
-                {settings.agentPresets.presets.length + 1} 个
-              </span>
               <Button
                 type="button"
                 size="sm"
@@ -272,16 +274,18 @@ function AgentPresetList({
                   onClick={() => onEdit(preset)}
                   data-action="open-agent-preset"
                 >
-                  <ItemContent>
-                    <ItemTitle>{preset.name}</ItemTitle>
-                    <ItemDescription className="ste:line-clamp-1">
+                  <ItemContent className="ste:min-w-0">
+                    <ItemTitle className="ste:break-all">{preset.name}</ItemTitle>
+                    <ItemDescription className="ste:line-clamp-1 ste:text-xs">
                       {preset.id === BUILTIN_AGENT_PRESET_ID
-                        ? "内置 · 只读，可复制"
-                        : `自定义 · ${preset.messages.length} 条消息`}
-                      {preset.id === settings.agentPresets.activePresetId ? " · 使用中" : ""}
+                        ? "内置 · 只读"
+                        : `${preset.messages.length} 条消息`}
                     </ItemDescription>
                   </ItemContent>
                   <ItemActions>
+                    {preset.id === settings.agentPresets.activePresetId && (
+                      <span className="ste:text-xs ste:text-muted-foreground">使用中</span>
+                    )}
                     <ChevronRight className="ste:size-4 ste:text-muted-foreground" />
                   </ItemActions>
                 </Item>
@@ -289,23 +293,16 @@ function AgentPresetList({
             ))}
           </ItemGroup>
         </PageSection>
-        <PageSection title="导入">
-          <Field>
-            <FieldLabel htmlFor="import-agent-preset">导入 Agent 预设 JSON</FieldLabel>
-            <Input
-              id="import-agent-preset"
-              type="file"
-              accept=".json,application/json"
-              disabled={busy}
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (file) {
-                  void importFile(file);
-                }
-              }}
-            />
-          </Field>
+        <PageSection
+          title="导入 JSON"
+          meta={<span className="ste:text-xs ste:text-muted-foreground">导入后自动启用</span>}
+        >
+          <JsonFilePicker
+            id="import-agent-preset"
+            label="导入 Agent 预设 JSON"
+            disabled={busy}
+            onFile={importFile}
+          />
         </PageSection>
       </PageContent>
       {confirmation}
@@ -324,6 +321,7 @@ function AgentPresetEditor({
   onSaved,
 }: Props & { initial: AgentPromptPreset; isNew: boolean; onSaved: (message: string) => void }) {
   const [draft, setDraft] = useState(initial);
+  const messageInputs = useRef(new Map<string, HTMLTextAreaElement>());
   const [baseline, setBaseline] = useState(initial);
   const [newPreset, setNewPreset] = useState(isNew);
   const [busy, setBusy] = useState(false);
@@ -504,22 +502,11 @@ function AgentPresetEditor({
               <Download />
               导出草稿
             </Button>
-            {!readOnly && !newPreset ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="destructive"
-                onClick={() => setDeleting(true)}
-              >
-                <Trash2 />
-                删除
-              </Button>
-            ) : null}
           </div>
         }
       >
-        <div className="ste:flex ste:flex-col ste:gap-4">
-          <Field>
+        <div className="ste:flex ste:flex-col ste:gap-3">
+          <Field className="ste:gap-1.5">
             <FieldLabel htmlFor="agent-preset-name">预设名称</FieldLabel>
             <Input
               id="agent-preset-name"
@@ -531,8 +518,7 @@ function AgentPresetEditor({
           </Field>
           {!containsDigestReference(draft) ? (
             <StatusNotice>
-              未引用表结构摘要，填写 Agent 将无法获取表与字段定义；可加入 {"{{tablesDigest}}"} 或{" "}
-              {"{{systemDefaultPrompt}}"}。
+              缺少表结构，请插入 {"{{tablesDigest}}"} 或 {"{{systemDefaultPrompt}}"}。
             </StatusNotice>
           ) : null}
         </div>
@@ -580,54 +566,56 @@ function AgentPresetEditor({
           {draft.messages.map((message, index) => (
             <Card key={message.id} size="sm">
               <CardHeader>
-                <CardTitle>消息 {index + 1}</CardTitle>
+                <CardTitle className="ste:text-sm">消息 {index + 1}</CardTitle>
               </CardHeader>
-              <CardContent className="ste:flex ste:flex-col ste:gap-4">
-                <Field>
-                  <FieldLabel htmlFor={`preset-message-name-${message.id}`}>
-                    消息 {index + 1} 名称
-                  </FieldLabel>
-                  <Input
-                    id={`preset-message-name-${message.id}`}
-                    value={message.name}
-                    disabled={readOnly}
-                    onChange={(event) =>
-                      change({
-                        ...draft,
-                        messages: draft.messages.map((item) =>
-                          item.id === message.id ? { ...item, name: event.target.value } : item,
-                        ),
-                      })
-                    }
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor={`preset-message-role-${message.id}`}>
-                    消息 {index + 1} 角色
-                  </FieldLabel>
-                  <NativeSelect
-                    id={`preset-message-role-${message.id}`}
-                    disabled={readOnly}
-                    className="ste:w-full"
-                    value={message.role}
-                    onChange={(event) =>
-                      change({
-                        ...draft,
-                        messages: draft.messages.map((item) =>
-                          item.id === message.id
-                            ? { ...item, role: event.target.value as AgentPresetRole }
-                            : item,
-                        ),
-                      })
-                    }
-                  >
-                    {AGENT_PRESET_ROLES.map((role) => (
-                      <NativeSelectOption key={role} value={role}>
-                        {role}
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
-                </Field>
+              <CardContent className="ste:flex ste:flex-col ste:gap-3">
+                <div className="ste:grid ste:grid-cols-[minmax(0,1fr)_minmax(6rem,0.65fr)] ste:gap-2">
+                  <Field className="ste:gap-1.5">
+                    <FieldLabel htmlFor={`preset-message-name-${message.id}`}>
+                      <span className="ste:sr-only">消息 {index + 1} </span>名称
+                    </FieldLabel>
+                    <Input
+                      id={`preset-message-name-${message.id}`}
+                      value={message.name}
+                      disabled={readOnly}
+                      onChange={(event) =>
+                        change({
+                          ...draft,
+                          messages: draft.messages.map((item) =>
+                            item.id === message.id ? { ...item, name: event.target.value } : item,
+                          ),
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field className="ste:gap-1.5">
+                    <FieldLabel htmlFor={`preset-message-role-${message.id}`}>
+                      <span className="ste:sr-only">消息 {index + 1} </span>角色
+                    </FieldLabel>
+                    <NativeSelect
+                      id={`preset-message-role-${message.id}`}
+                      disabled={readOnly}
+                      className="ste:w-full"
+                      value={message.role}
+                      onChange={(event) =>
+                        change({
+                          ...draft,
+                          messages: draft.messages.map((item) =>
+                            item.id === message.id
+                              ? { ...item, role: event.target.value as AgentPresetRole }
+                              : item,
+                          ),
+                        })
+                      }
+                    >
+                      {AGENT_PRESET_ROLES.map((role) => (
+                        <NativeSelectOption key={role} value={role}>
+                          {role}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                  </Field>
+                </div>
                 <SwitchField
                   label={`启用消息 ${index + 1}`}
                   checked={message.enabled}
@@ -641,12 +629,19 @@ function AgentPresetEditor({
                     })
                   }
                 />
-                <Field>
+                <Field className="ste:gap-1.5">
                   <FieldLabel htmlFor={`preset-message-content-${message.id}`}>
-                    消息 {index + 1} 内容
+                    <span className="ste:sr-only">消息 {index + 1} </span>内容
                   </FieldLabel>
                   <Textarea
                     id={`preset-message-content-${message.id}`}
+                    ref={(node) => {
+                      if (node) {
+                        messageInputs.current.set(message.id, node);
+                      } else {
+                        messageInputs.current.delete(message.id);
+                      }
+                    }}
                     className="ste:min-h-40"
                     readOnly={readOnly}
                     value={message.content}
@@ -662,38 +657,59 @@ function AgentPresetEditor({
                 </Field>
                 {!readOnly ? (
                   <>
-                    <div className="ste:flex ste:flex-wrap ste:gap-2">
-                      {(
-                        Object.entries(AGENT_PRESET_PLACEHOLDERS) as [
-                          AgentPresetPlaceholderName,
-                          string,
-                        ][]
-                      ).map(([name, value]) => (
-                        <Button
-                          key={name}
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          title={AGENT_PRESET_PLACEHOLDER_HINTS[name]}
-                          onClick={() =>
-                            change({
-                              ...draft,
-                              messages: draft.messages.map((item) =>
-                                item.id === message.id
-                                  ? { ...item, content: item.content + value }
-                                  : item,
-                              ),
-                            })
-                          }
-                        >
-                          {value}
-                        </Button>
-                      ))}
-                    </div>
+                    <details>
+                      <summary className="ste:cursor-pointer ste:py-1 ste:text-sm">
+                        插入占位符
+                      </summary>
+                      <div className="ste:mt-2 ste:flex ste:flex-wrap ste:gap-2">
+                        {(
+                          Object.entries(AGENT_PRESET_PLACEHOLDERS) as [
+                            AgentPresetPlaceholderName,
+                            string,
+                          ][]
+                        ).map(([name, value]) => (
+                          <Button
+                            key={name}
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            title={AGENT_PRESET_PLACEHOLDER_HINTS[name]}
+                            onClick={() => {
+                              const input = messageInputs.current.get(message.id);
+                              const start = input?.selectionStart ?? message.content.length;
+                              const end = input?.selectionEnd ?? start;
+                              const content =
+                                message.content.slice(0, start) +
+                                value +
+                                message.content.slice(end);
+                              change({
+                                ...draft,
+                                messages: draft.messages.map((item) =>
+                                  item.id === message.id ? { ...item, content } : item,
+                                ),
+                              });
+                              requestAnimationFrame(() => {
+                                if (input?.isConnected) {
+                                  input.focus();
+                                  input.setSelectionRange(
+                                    start + value.length,
+                                    start + value.length,
+                                  );
+                                }
+                              });
+                            }}
+                          >
+                            {value}
+                          </Button>
+                        ))}
+                      </div>
+                    </details>
                     <div className="ste:flex ste:flex-wrap ste:gap-2">
                       {([-1, 1] as const).map((offset) => (
                         <Button
                           key={offset}
+                          aria-label={(offset < 0 ? "上移" : "下移") + "消息 " + (index + 1)}
+                          size="sm"
                           type="button"
                           variant="ghost"
                           disabled={index + offset < 0 || index + offset >= draft.messages.length}
@@ -707,12 +723,15 @@ function AgentPresetEditor({
                           }}
                         >
                           {offset < 0 ? <ArrowUp /> : <ArrowDown />}
-                          {offset < 0 ? "上移" : "下移"}消息 {index + 1}
+                          {offset < 0 ? "上移" : "下移"}
                         </Button>
                       ))}
                       <Button
                         type="button"
                         variant="ghost"
+                        size="sm"
+                        className="ste:ml-auto ste:text-destructive"
+                        aria-label={"删除消息 " + (index + 1)}
                         onClick={() =>
                           change({
                             ...draft,
@@ -721,7 +740,7 @@ function AgentPresetEditor({
                         }
                       >
                         <Trash2 />
-                        删除消息 {index + 1}
+                        删除
                       </Button>
                     </div>
                   </>
@@ -749,7 +768,7 @@ function AgentPresetEditor({
         }
       >
         <div className="ste:flex ste:flex-col ste:gap-4">
-          <Field>
+          <Field className="ste:gap-1.5">
             <FieldLabel htmlFor="preset-preview-input">预览剧情输入</FieldLabel>
             <Textarea
               id="preset-preview-input"
@@ -761,7 +780,7 @@ function AgentPresetEditor({
                 setInput(event.target.value);
               }}
             />
-            <FieldDescription>仅展开当前草稿和上下文；有输入时执行世界书试扫描。</FieldDescription>
+            <FieldDescription>填写剧情后也会试扫描世界书。</FieldDescription>
           </Field>
           {preview?.length === 0 ? (
             <StatusNotice>没有启用且非空的消息。</StatusNotice>
@@ -788,6 +807,17 @@ function AgentPresetEditor({
           ) : null}
         </div>
       </PageSection>
+      {!readOnly && !newPreset && (
+        <Button
+          type="button"
+          variant="ghost"
+          className="ste:self-center ste:text-destructive ste:hover:text-destructive"
+          onClick={() => setDeleting(true)}
+        >
+          <Trash2 />
+          删除预设
+        </Button>
+      )}
       <ConfirmAction
         open={deleting}
         onOpenChange={setDeleting}

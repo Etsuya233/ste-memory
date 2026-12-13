@@ -223,29 +223,28 @@ function SearchSession(props: SearchPageProps & { state: RetrievalState }) {
   }
   const result = state.result;
   return (
-    <div className="ste:mx-auto ste:flex ste:w-full ste:min-w-0 ste:max-w-3xl ste:flex-col ste:gap-5">
+    <div className="ste:mx-auto ste:flex ste:w-full ste:min-w-0 ste:max-w-3xl ste:flex-col ste:gap-3">
       {!connection ? (
-        <PageEmpty
-          title="先配置向量连接"
-          description="配置 Embedding 连接并建立索引后，就能按含义检索记忆。"
-        >
+        <div className="ste:flex ste:flex-wrap ste:items-center ste:justify-between ste:gap-2 ste:rounded-xl ste:border ste:border-border ste:px-4 ste:py-3">
+          <span className="ste:text-sm ste:font-medium">先配置向量连接</span>
           <Button
+            size="sm"
             onClick={() =>
               props.onSettings({ epoch: state.epoch, query, topK, threshold, custom, selection })
             }
           >
             配置向量连接
           </Button>
-        </PageEmpty>
+        </div>
       ) : null}
       <form
         onSubmit={(event) => {
           event.preventDefault();
           void search();
         }}
-        className="ste:flex ste:flex-col ste:gap-4"
+        className="ste:flex ste:flex-col ste:gap-2"
       >
-        <Field data-disabled={busy}>
+        <Field className="ste:gap-2" data-disabled={busy}>
           <FieldLabel htmlFor={`${id}-query`}>想找什么记忆？</FieldLabel>
           <Textarea
             id={`${id}-query`}
@@ -260,7 +259,7 @@ function SearchSession(props: SearchPageProps & { state: RetrievalState }) {
             aria-describedby={`${id}-query-description`}
           />
           <FieldDescription id={`${id}-query-description`}>
-            {query.length}/{queryLimit} 字符 · 搜索当前对话中已有的向量索引。
+            {query.length}/{queryLimit} 字符
           </FieldDescription>
         </Field>
         <div className="ste:flex ste:flex-wrap ste:gap-2">
@@ -286,14 +285,16 @@ function SearchSession(props: SearchPageProps & { state: RetrievalState }) {
         <Accordion>
           <AccordionItem>
             <AccordionTrigger>
-              搜索选项 · 最多 {topK} 条 · {custom ? "自选范围" : "全部可用表"}
+              搜索选项 · {topK || "—"} 条{threshold ? " · ≥ " + threshold : ""} ·{" "}
+              {custom ? "自选范围" : "全部表"}
             </AccordionTrigger>
             <AccordionContent>
-              <FieldGroup>
-                <Field>
-                  <FieldLabel htmlFor={`${id}-top-k`}>最多返回条数</FieldLabel>
+              <FieldGroup className="ste:gap-3">
+                <Field orientation="horizontal">
+                  <FieldLabel htmlFor={`${id}-top-k`}>最多返回条数（1–50）</FieldLabel>
                   <Input
                     id={`${id}-top-k`}
+                    className="ste:w-28 ste:text-right"
                     data-action="retrieval-top-k"
                     type="number"
                     min={1}
@@ -304,12 +305,12 @@ function SearchSession(props: SearchPageProps & { state: RetrievalState }) {
                     disabled={busy}
                     onChange={(event) => setTopK(event.target.value)}
                   />
-                  <FieldDescription>1–50 条，同一记录的多个分组合并显示。</FieldDescription>
                 </Field>
-                <Field>
-                  <FieldLabel htmlFor={`${id}-threshold`}>最低相似度</FieldLabel>
+                <Field orientation="horizontal">
+                  <FieldLabel htmlFor={`${id}-threshold`}>最低相似度（−1 至 1）</FieldLabel>
                   <Input
                     id={`${id}-threshold`}
+                    className="ste:w-28 ste:text-right"
                     data-action="retrieval-threshold"
                     type="number"
                     min={-1}
@@ -320,11 +321,10 @@ function SearchSession(props: SearchPageProps & { state: RetrievalState }) {
                     disabled={busy}
                     onChange={(event) => setThreshold(event.target.value)}
                   />
-                  <FieldDescription>范围 -1 到 1；相似度分数不表示事实可信度。</FieldDescription>
                 </Field>
                 <SwitchField
                   label="自选搜索范围"
-                  description="关闭时搜索当前空间全部可用索引。"
+
                   checked={custom}
                   disabled={busy || loading}
                   onCheckedChange={(value) => {
@@ -385,10 +385,10 @@ function SearchSession(props: SearchPageProps & { state: RetrievalState }) {
         </Accordion>
       </form>
       {loading ? <Skeleton className="ste:h-12 ste:w-full" /> : null}
-      {rangeError ? (
+      {connection && rangeError ? (
         <PageError error={rangeError} onRetry={() => setReload((value) => value + 1)} />
       ) : null}
-      {!loading && !rangeError && !ranges.some((range) => !range.error) ? (
+      {connection && !loading && !rangeError && !ranges.some((range) => !range.error) ? (
         <PageEmpty
           title="还没有可检索的索引"
           description="在表格页开启向量索引并补建，再回来搜索。"
@@ -398,7 +398,7 @@ function SearchSession(props: SearchPageProps & { state: RetrievalState }) {
           </Button>
         </PageEmpty>
       ) : null}
-      {ranges.some((range) => range.error) ? (
+      {connection && ranges.some((range) => range.error) ? (
         <StatusNotice>
           {ranges
             .filter((range) => range.error)
@@ -530,7 +530,7 @@ function SearchSession(props: SearchPageProps & { state: RetrievalState }) {
       ) : null}
       <p className="ste:text-xs ste:text-muted-foreground ste:break-words">
         {connection ? `Embedding：${connection.model}。` : ""}
-        每次搜索最多请求一次查询向量。取消或离开页面会停止等待，已发送的请求仍可能计费。
+        {connection && "取消后已发送的请求仍可能计费。"}
       </p>
     </div>
   );

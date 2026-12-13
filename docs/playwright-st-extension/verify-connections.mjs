@@ -132,7 +132,7 @@ try {
   await back();
 
   await button("Embedding 连接").click();
-  await field("API Base URL").fill("https://embedding.example/v1");
+  await field("API 地址（Base URL）").fill("https://embedding.example/v1");
   await field("API Key").fill("embedding-key");
   await field("Embedding 模型").fill("embed-preview");
   await field("单条输入字符上限").fill("6000");

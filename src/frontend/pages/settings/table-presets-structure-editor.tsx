@@ -408,7 +408,7 @@ export function TablePresetStructureEditor({
         {editing ? (
           <form
             id="preset-structure-editor"
-            className="ste:flex ste:flex-col ste:gap-5"
+            className="ste:flex ste:flex-col ste:gap-4"
             onSubmit={(event) => {
               event.preventDefault();
               complete();
@@ -589,7 +589,7 @@ export function TablePresetStructureEditor({
                 <span className="ste:text-xs ste:text-muted-foreground">
                   {value.tables.length} 项
                 </span>
-                <Button type="button" size="sm" onClick={() => editTable(null)}>
+                <Button type="button" size="sm" variant="outline" onClick={() => editTable(null)}>
                   <Plus />
                   新增表格
                 </Button>
@@ -598,7 +598,7 @@ export function TablePresetStructureEditor({
             bodyClassName="ste:p-0"
           >
             <p className="ste:border-b ste:border-border ste:px-4 ste:py-2.5 ste:text-xs ste:break-words ste:text-muted-foreground">
-              这里修改预设草稿，完成后返回预设页统一保存。不会修改任何现有对话。
+              在预设页保存草稿，不影响已有对话。
             </p>
             {value.tables.length ? (
               <ItemGroup className="ste:gap-0 ste:divide-y ste:divide-border">
@@ -692,7 +692,7 @@ export function TablePresetStructureEditor({
           }
         }}
         title={`从预设草稿删除「${deletion?.name ?? ""}」？`}
-        description="只修改预设草稿，完成后需要保存；仍被显示策略、向量分组或宏引用的内容需要先调整依赖。"
+        description="仅从草稿移除。如有显示策略、向量分组或宏引用，请先调整。"
         confirmLabel="删除草稿项"
         destructive
         onConfirm={() => {

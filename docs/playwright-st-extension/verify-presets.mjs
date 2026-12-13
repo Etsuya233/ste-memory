@@ -46,7 +46,15 @@ try {
   check("builtin agent preset is read only", await field("预设名称").isDisabled());
   await button("复制为自定义").click();
   await field("预设名称").fill("提示词验收");
-  await field("消息 1 内容").fill("保持事实一致。{{tablesDigest}}");
+  const message = field("消息 1 内容");
+  await message.fill("保持事实一致。[表]。");
+  await message.evaluate((el) => el.setSelectionRange(7, 10));
+  await page.getByText("插入占位符", { exact: true }).first().click();
+  await button("{{tablesDigest}}").first().click();
+  check(
+    "placeholder replaces only selected text",
+    (await message.inputValue()) === "保持事实一致。{{tablesDigest}}。",
+  );
   await field("消息 2 角色").selectOption("user");
   await field("消息 2 名称").fill("剧情输入");
   await field("消息 2 内容").fill("待处理：{{msg}}");
@@ -87,7 +95,7 @@ try {
     (await settings()).agentPresets.activePresetId === preset.id,
   );
   await page.locator('[data-action="open-agent-preset"]').filter({ hasText: "提示词验收" }).click();
-  await button("删除").click();
+  await button("删除预设").click();
   await page
     .getByRole("alertdialog")
     .getByRole("button", { name: "删除预设", exact: true })
@@ -110,7 +118,9 @@ try {
   const importedAgentSettings = (await settings()).agentPresets;
   check(
     "agent import creates and activates a fresh preset",
-    importedAgentSettings.presets.some((item) => item.id === importedAgentSettings.activePresetId) &&
+    importedAgentSettings.presets.some(
+      (item) => item.id === importedAgentSettings.activePresetId,
+    ) &&
       importedAgentSettings.activePresetId !== preset.id &&
       importedAgentSettings.presets.length === initialAgentPresetCount + 1,
   );
@@ -145,7 +155,7 @@ try {
     .filter({ hasText: "当前空间结构" })
     .click();
   await field("跨表填写规则").fill("合并跨表上下文后填写。");
-  check("dirty table preset cannot apply", await button("应用到当前空间").isDisabled());
+  check("dirty table preset cannot apply", await button("清空并重建当前空间").isDisabled());
   await save();
   await page.getByText("预设已保存，不影响已有空间。", { exact: true }).waitFor();
   check(
@@ -206,7 +216,7 @@ try {
     (await settings()).tablePresets.userPresets.length === 2,
   );
   await action("open-table-preset").click();
-  await button("应用到当前空间").click();
+  await button("清空并重建当前空间").click();
   check(
     "apply confirms the destructive scope",
     (await page
@@ -226,7 +236,7 @@ try {
   await page.getByRole("alertdialog").waitFor({ state: "hidden" });
   check("chat switch dismisses stale apply confirmation", true);
   await page.evaluate(() => window.frontendPreview.cancelPresetBackup(false));
-  await button("应用到当前空间").click();
+  await button("清空并重建当前空间").click();
   await button("备份并应用").click();
   await page.getByText(/已按「系统默认」重建/).waitFor();
   const afterApply = await schema();

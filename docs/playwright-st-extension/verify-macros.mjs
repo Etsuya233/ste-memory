@@ -153,7 +153,7 @@ try {
     (await page.getByLabel("宏名", { exact: true }).inputValue()) === "书店对话宏",
   );
   await action("save-changes").click();
-  await page.getByText("宏已保存。", { exact: true }).waitFor();
+  await page.getByText("对话宏已提交，聊天文件尚未核验。", { exact: true }).waitFor();
   await action("page-back").click();
   check(
     "chat macro saved to chat A list",
@@ -182,7 +182,7 @@ try {
     await page.getByText("还没有对话宏", { exact: true }).isVisible(),
   );
   await action("page-back").click();
-  await page.getByRole("button", { name: "可用宏与最近展开内容", exact: true }).click();
+  await page.getByRole("button", { name: "查看可用宏与输出", exact: true }).click();
   check(
     "built in overview shows actual provided snapshot",
     await page.getByText("预览模拟快照：雨后书店", { exact: true }).isVisible(),

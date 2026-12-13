@@ -206,12 +206,16 @@ export function MemoryHistoryPage({
             </Button>
           </StatusNotice>
         )}
-        <PageSection title="当前对话的版本">
-          <p className="ste:mb-3 ste:text-sm ste:text-muted-foreground">
-            历史保存在当前浏览器。换设备前可导出备份文件，清除站点数据会删除本机历史。
+        <PageSection
+          title="本机历史"
+          meta={<span className="ste:text-xs ste:text-muted-foreground">仅当前浏览器</span>}
+        >
+          <p className="ste:mb-3 ste:text-xs ste:text-muted-foreground">
+            清除站点数据会删除历史。换设备前请先导出备份。
           </p>
           <div className="ste:flex ste:flex-wrap ste:gap-2">
             <Button
+              size="sm"
               disabled={busy || !context?.spaceId}
               onClick={() => {
                 setName("");
@@ -220,7 +224,12 @@ export function MemoryHistoryPage({
             >
               保存版本
             </Button>
-            <Button variant="outline" disabled={busy} onClick={() => requestLeave(onSettings)}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => requestLeave(onSettings)}
+            >
               自动保存设置
             </Button>
           </div>
@@ -286,12 +295,19 @@ export function MemoryHistoryPage({
           <ul className="ste:m-0 ste:flex ste:list-none ste:flex-col ste:gap-3 ste:p-0">
             {versions.map((version) => (
               <li key={version.id}>
-                <PageSection title={<span className="ste:break-all">{version.name}</span>}>
-                  <p className="ste:text-sm ste:text-muted-foreground">
+                <PageSection
+                  title={<span className="ste:break-all">{version.name}</span>}
+                  meta={
+                    <span className="ste:text-xs ste:text-muted-foreground">
+                      {sourceNames[version.source]}
+                    </span>
+                  }
+                >
+                  <p className="ste:text-xs ste:text-muted-foreground">
                     <time dateTime={version.createdAt}>{formatCompactTime(version.createdAt)}</time>{" "}
-                    · {sourceNames[version.source]} · {version.recordCount} 条记录
+                    · {version.recordCount} 条记录
                   </p>
-                  <p className="ste:text-sm ste:text-muted-foreground">
+                  <p className="ste:text-xs ste:text-muted-foreground">
                     {version.processedRanges.reduce(
                       (sum, range) => sum + range.to - range.from + 1,
                       0,
@@ -300,7 +316,7 @@ export function MemoryHistoryPage({
                     {version.errorRanges.reduce((sum, range) => sum + range.to - range.from + 1, 0)}{" "}
                     层出错
                   </p>
-                  <details className="ste:my-3 ste:text-sm">
+                  <details className="ste:my-2 ste:text-sm">
                     <summary className="ste:cursor-pointer">版本详情</summary>
                     <dl className="ste:mt-2 ste:space-y-2 ste:break-words">
                       <div>
@@ -330,7 +346,7 @@ export function MemoryHistoryPage({
                       </div>
                     </dl>
                   </details>
-                  <div className="ste:flex ste:flex-wrap ste:gap-2">
+                  <div className="ste:flex ste:flex-wrap ste:gap-1">
                     <Button
                       size="sm"
                       disabled={busy || !context.spaceId}
@@ -382,7 +398,8 @@ export function MemoryHistoryPage({
                     </Button>
                     <Button
                       size="sm"
-                      variant="destructive"
+                      variant="ghost"
+                      className="ste:ml-auto ste:text-destructive ste:hover:text-destructive"
                       disabled={busy}
                       onClick={() => setAction({ kind: "remove", version })}
                     >

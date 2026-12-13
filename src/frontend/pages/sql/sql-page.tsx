@@ -7,7 +7,7 @@ import type {
 } from "../../../features/sql-console/sql-console.ts";
 import { Button } from "../../primitives/button.tsx";
 import { Textarea } from "../../primitives/textarea.tsx";
-import { Field, FieldLabel } from "../../primitives/field.tsx";
+import { PageSection } from "../../components/page-section.tsx";
 import {
   Accordion,
   AccordionItem,
@@ -53,6 +53,7 @@ export function SqlPage(
 }
 function SqlSession(props: SqlServices & { context: RecordsContext; active: boolean }) {
   const [sql, setSql] = useState("");
+  const input = useRef<HTMLTextAreaElement>(null);
   const [schema, setSchema] = useState<readonly SqlSchemaEntry[]>([]);
   const [schemaError, setSchemaError] = useState<string | null>(null);
   const [result, setResult] = useState<SqlExecutionResult | null>(null);
@@ -131,23 +132,29 @@ function SqlSession(props: SqlServices & { context: RecordsContext; active: bool
   }
   return (
     <div className="ste:flex ste:min-w-0 ste:flex-col ste:gap-5">
-      <StatusNotice>
-        修改仅作用于本次加载，不自动保存为记忆快照。执行 SQL 前请确认当前对话与语句内容。
-      </StatusNotice>
-      <form
-        className="ste:flex ste:flex-col ste:gap-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void execute();
-        }}
+      <PageSection
+        title="SQL 语句"
+        meta={
+          <kbd className="ste:hidden ste:text-xs ste:text-muted-foreground ste:md:inline">
+            Ctrl / ⌘ + Enter
+          </kbd>
+        }
       >
-        <Field>
-          <FieldLabel htmlFor="ste-sql-input">SQL 语句</FieldLabel>
+        <form
+          className="ste:flex ste:flex-col ste:gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void execute();
+          }}
+        >
           <Textarea
+            ref={input}
             id="ste-sql-input"
-            rows={9}
+            aria-label="SQL 语句"
+            placeholder="从下方表结构选择示例，或直接输入 SQL"
+            rows={6}
             spellCheck={false}
-            className="ste:font-mono"
+            className="ste:min-h-32 ste:max-h-[38dvh] ste:overflow-auto ste:font-mono ste:text-sm"
             value={sql}
             disabled={running}
             onChange={(event) => setSql(event.target.value)}
@@ -168,18 +175,21 @@ function SqlSession(props: SqlServices & { context: RecordsContext; active: bool
               }
             }}
           />
-        </Field>
-        <div className="ste:flex ste:gap-2">
-          <Button type="submit" disabled={running || !sql.trim()}>
-            {running ? "正在执行…" : "执行 SQL"}
-          </Button>
-          {running ? (
-            <Button type="button" variant="outline" onClick={() => controller.current?.abort()}>
-              取消执行
+          <p className="ste:text-xs ste:text-muted-foreground">
+            修改仅在本次加载中生效，不自动保存为记忆快照。
+          </p>
+          <div className="ste:flex ste:gap-2">
+            <Button type="submit" disabled={running || !sql.trim()}>
+              {running ? "正在执行…" : "执行 SQL"}
             </Button>
-          ) : null}
-        </div>
-      </form>
+            {running ? (
+              <Button type="button" variant="outline" onClick={() => controller.current?.abort()}>
+                取消执行
+              </Button>
+            ) : null}
+          </div>
+        </form>
+      </PageSection>
       {error ? <PageError title="执行失败" error={error} /> : null}
       {notice ? <StatusNotice variant="destructive">{notice}</StatusNotice> : null}
       {result ? (
@@ -191,10 +201,10 @@ function SqlSession(props: SqlServices & { context: RecordsContext; active: bool
           {result.results.map((set, index) => (
             <div
               key={index}
-              className="ste:max-w-full ste:overflow-x-auto ste:rounded-xl ste:border"
+              className="ste:max-h-[50dvh] ste:max-w-full ste:overflow-auto ste:rounded-xl ste:border ste:border-border"
             >
               <table className="ste:w-full ste:text-sm">
-                <thead>
+                <thead className="ste:sticky ste:top-0 ste:bg-muted">
                   <tr>
                     {set.columns.map((column, i) => (
                       <th key={i} className="ste:border-b ste:bg-muted ste:p-2 ste:text-left">
@@ -209,7 +219,7 @@ function SqlSession(props: SqlServices & { context: RecordsContext; active: bool
                       {row.map((value, j) => (
                         <td
                           key={j}
-                          className="ste:max-w-80 ste:border-b ste:p-2 ste:align-top ste:break-words ste:whitespace-pre-wrap"
+                          className="ste:min-w-24 ste:max-w-80 ste:border-b ste:p-2 ste:align-top ste:wrap-anywhere ste:whitespace-pre-wrap"
                         >
                           {value === null
                             ? "NULL"
@@ -252,9 +262,9 @@ function SqlSession(props: SqlServices & { context: RecordsContext; active: bool
         <AccordionItem>
           <AccordionTrigger>可查询表结构（{schema.length}）</AccordionTrigger>
           <AccordionContent>
-            <div className="ste:flex ste:flex-col ste:gap-4">
+            <div className="ste:divide-y ste:divide-border">
               {schema.map((entry) => (
-                <div key={entry.name} className="ste:flex ste:flex-col ste:gap-2">
+                <div key={entry.name} className="ste:flex ste:flex-col ste:gap-2 ste:py-3">
                   <p className="ste:font-mono ste:text-sm ste:break-all">{entry.name}</p>
                   <p className="ste:text-xs ste:text-muted-foreground ste:break-all">
                     {entry.columns.map((column) => `${column.name} (${column.type})`).join(" · ")}
@@ -262,10 +272,14 @@ function SqlSession(props: SqlServices & { context: RecordsContext; active: bool
                   <Button
                     type="button"
                     variant="outline"
+                    size="sm"
+                    className="ste:self-start"
                     disabled={running}
-                    onClick={() =>
-                      setSql(`SELECT * FROM "${entry.name.replaceAll('"', '""')}" LIMIT 20;`)
-                    }
+                    onClick={() => {
+                      setSql(`SELECT * FROM "${entry.name.replaceAll('"', '""')}" LIMIT 20;`);
+                      input.current?.focus();
+                      input.current?.scrollIntoView({ block: "nearest" });
+                    }}
                   >
                     查看示例
                   </Button>

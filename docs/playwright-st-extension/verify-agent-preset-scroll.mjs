@@ -41,7 +41,7 @@ async function checkScroll(label) {
   await content().hover();
   await page.mouse.wheel(0, 5000);
   await page.waitForFunction(() => {
-    const input = document.querySelector("#import-agent-preset");
+    const input = document.querySelector('button[aria-controls="import-agent-preset"]');
     const rect = input.getBoundingClientRect();
     const bounds = input.closest("section").parentElement.getBoundingClientRect();
     return rect.top >= bounds.top && rect.bottom <= bounds.bottom;
@@ -95,7 +95,7 @@ try {
   await page.screenshot({ path: `${screenshots}/agent-preset-list-desktop.png` });
   await page
     .locator('[data-action="open-agent-preset"]')
-    .filter({ hasText: "滚动预设 11" })
+    .filter({ has: page.getByText("滚动预设 11", { exact: true }) })
     .click();
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: width === 320 ? 700 : 900 });
@@ -134,7 +134,7 @@ try {
   await page.screenshot({ path: `${screenshots}/agent-preset-preview-320.png` });
   await action("page-back").click();
   await page.waitForFunction(() => {
-    const input = document.querySelector("#import-agent-preset");
+    const input = document.querySelector('button[aria-controls="import-agent-preset"]');
     const content = input.closest("section").parentElement;
     return content.scrollTop > 0;
   });

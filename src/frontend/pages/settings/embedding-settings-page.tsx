@@ -1,3 +1,4 @@
+import { SettingNumber } from "./setting-number.tsx";
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import { Button } from "../../primitives/button.tsx";
@@ -97,88 +98,95 @@ export function EmbeddingSettingsPage({
       error={error}
       notice={notice}
     >
-      <PageSection title="连接信息">
-        <FieldGroup className="ste:gap-5">
-          <Field>
-            <FieldLabel htmlFor="embedding-url">API Base URL</FieldLabel>
-            <Input
-              id="embedding-url"
-              type="url"
-              value={draft.baseUrl}
-              required
-              placeholder="https://example.com/v1"
-              onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })}
-            />
-            <FieldDescription>
-              浏览器直接调用 /embeddings 接口，需要服务允许当前站点跨域访问。
-            </FieldDescription>
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="embedding-key">API Key</FieldLabel>
-            <SecretInput
-              id="embedding-key"
-              label="Embedding API Key"
-              value={draft.apiKey}
-              onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })}
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="embedding-model">Embedding 模型</FieldLabel>
-            <Input
-              id="embedding-model"
-              value={draft.model}
-              required
-              onChange={(event) => setDraft({ ...draft, model: event.target.value })}
-            />
-          </Field>
-        </FieldGroup>
-      </PageSection>
-      <PageSection title="输入与超时">
-        <FieldGroup className="ste:gap-5">
-          <Field>
-            <FieldLabel htmlFor="embedding-chars">单条输入字符上限</FieldLabel>
-            <Input
-              id="embedding-chars"
-              type="number"
-              min={1}
-              step={1}
-              value={draft.maxInputChars}
-              required
-              onChange={(event) => setDraft({ ...draft, maxInputChars: event.target.value })}
-            />
-            <FieldDescription>本地字符限制；模型的 token 上限由服务校验。</FieldDescription>
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="embedding-timeout">请求超时（秒）</FieldLabel>
-            <Input
-              id="embedding-timeout"
-              type="number"
-              min={1}
-              max={1800}
-              step={1}
-              value={draft.timeoutSeconds}
-              required
-              onChange={(event) => setDraft({ ...draft, timeoutSeconds: event.target.value })}
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="embedding-dimensions">向量维度（可留空）</FieldLabel>
-            <Input
-              id="embedding-dimensions"
-              type="number"
-              min={1}
-              step={1}
-              value={draft.dimensions}
-              onChange={(event) => setDraft({ ...draft, dimensions: event.target.value })}
-            />
-            <FieldDescription>
-              留空使用模型默认维度。更换模型或维度后需要重新生成相应索引。
-            </FieldDescription>
-          </Field>
-        </FieldGroup>
-      </PageSection>
+      <div className="ste:@container">
+        <div className="ste:grid ste:grid-cols-1 ste:items-start ste:gap-4 ste:@min-[670px]:grid-cols-2">
+          <PageSection
+            title="连接信息"
+            meta={
+              <span className="ste:text-xs ste:text-muted-foreground">浏览器直连，需允许跨域</span>
+            }
+          >
+            <FieldGroup className="ste:gap-3">
+              <Field className="ste:gap-1.5">
+                <FieldLabel htmlFor="embedding-url">API 地址（Base URL）</FieldLabel>
+                <Input
+                  id="embedding-url"
+                  type="url"
+                  value={draft.baseUrl}
+                  required
+                  placeholder="https://example.com/v1"
+                  onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })}
+                />
+              </Field>
+              <Field className="ste:gap-1.5">
+                <FieldLabel htmlFor="embedding-key">API Key</FieldLabel>
+                <SecretInput
+                  id="embedding-key"
+                  placeholder="可选"
+                  label="Embedding API Key"
+                  value={draft.apiKey}
+                  onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })}
+                />
+              </Field>
+              <Field className="ste:gap-1.5">
+                <FieldLabel htmlFor="embedding-model">Embedding 模型</FieldLabel>
+                <Input
+                  id="embedding-model"
+                  placeholder="text-embedding-3-small"
+                  value={draft.model}
+                  required
+                  onChange={(event) => setDraft({ ...draft, model: event.target.value })}
+                />
+              </Field>
+            </FieldGroup>
+          </PageSection>
+          <PageSection title="输入与超时" bodyClassName="ste:py-1.5">
+            <FieldGroup className="ste:gap-0">
+              <SettingNumber
+                id="embedding-chars"
+                label="单条输入字符上限"
+                min={1}
+                step={1}
+                value={draft.maxInputChars}
+                required
+                onChange={(event) => setDraft({ ...draft, maxInputChars: event.target.value })}
+              />
+              <SettingNumber
+                id="embedding-timeout"
+                label="请求超时（秒）"
+                min={1}
+                max={1800}
+                step={1}
+                value={draft.timeoutSeconds}
+                required
+                onChange={(event) => setDraft({ ...draft, timeoutSeconds: event.target.value })}
+              />
+              <SettingNumber
+                id="embedding-dimensions"
+                label="向量维度（可留空）"
+                placeholder="默认"
+                min={1}
+                step={1}
+                value={draft.dimensions}
+                onChange={(event) => setDraft({ ...draft, dimensions: event.target.value })}
+              />
+            </FieldGroup>
+            {services.settings.read().embeddingConnection &&
+              (initial.model !== draft.model || initial.dimensions !== draft.dimensions) && (
+                <FieldDescription role="status" className="ste:pb-2">
+                  更换模型或维度后，需重新生成相关索引。
+                </FieldDescription>
+              )}
+          </PageSection>
+        </div>
+      </div>
       {services.settings.read().embeddingConnection ? (
-        <Button type="button" variant="destructive" onClick={() => setDeleting(true)}>
+        <Button
+          type="button"
+          variant="ghost"
+          className="ste:self-center ste:text-destructive ste:hover:text-destructive"
+          onClick={() => setDeleting(true)}
+        >
           <Trash2 />
           移除向量连接
         </Button>

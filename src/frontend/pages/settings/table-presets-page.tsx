@@ -1,3 +1,4 @@
+import { JsonFilePicker } from "../../components/json-file-picker.tsx";
 import { defaultIdFactory } from "../../../common/id.ts";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -295,11 +296,16 @@ function TablePresetList({
         ) : notice ? (
           <StatusNotice>{notice}</StatusNotice>
         ) : null}
-        <PageSection title="新空间默认">
-          <Field>
-            <FieldLabel htmlFor="default-table-preset">新空间默认预设</FieldLabel>
+        <PageSection
+          title="新空间默认预设"
+          meta={
+            <span className="ste:text-xs ste:text-muted-foreground">自动保存，不影响已有空间</span>
+          }
+        >
+          <Field className="ste:gap-1.5">
             <NativeSelect
               id="default-table-preset"
+              aria-label="新空间默认预设"
               className="ste:w-full"
               disabled={busy}
               value={settings.defaultPresetId}
@@ -318,39 +324,41 @@ function TablePresetList({
                 </NativeSelectOption>
               ))}
             </NativeSelect>
-            <FieldDescription>已有对话的表格、字段和记录保持原有内容。</FieldDescription>
           </Field>
         </PageSection>
         <PageSection
-          title="表格预设"
-          meta={<span className="ste:text-xs ste:text-muted-foreground">{rows.length} 个</span>}
+          title="预设列表"
+          action={
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+
+                disabled={busy}
+                aria-label="新建空白预设"
+                data-action="create-blank-table-preset"
+                onClick={() => void createBlank()}
+              >
+                <Plus />
+                新建
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+
+                disabled={busy || !context}
+                aria-label="将当前表结构另存为预设"
+                onClick={() => onCapture(context!)}
+              >
+                <Save />
+                另存当前结构
+              </Button>
+            </>
+          }
           bodyClassName="ste:p-0"
         >
-          <div className="ste:flex ste:flex-col ste:gap-2 ste:border-b ste:border-border ste:p-3 ste:sm:flex-row ste:sm:flex-wrap ste:sm:justify-end">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="ste:w-full ste:sm:w-auto"
-              disabled={busy}
-              data-action="create-blank-table-preset"
-              onClick={() => void createBlank()}
-            >
-              <Plus />
-              新建空白预设
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="ste:w-full ste:sm:w-auto"
-              disabled={busy || !context}
-              onClick={() => onCapture(context!)}
-            >
-              <Save />
-              将当前表结构另存为预设
-            </Button>
-          </div>
           <ItemGroup className="ste:gap-0 ste:divide-y ste:divide-border">
             {rows.map((preset) => {
               const isDefault = settings.defaultPresetId === preset.id;
@@ -365,14 +373,15 @@ function TablePresetList({
                       data-action="open-table-preset"
                       onClick={() => onOpen(preset)}
                     >
-                      <ItemContent>
-                        <ItemTitle>{preset.name}</ItemTitle>
-                        <ItemDescription className="ste:flex ste:flex-wrap ste:items-center ste:gap-1.5 ste:line-clamp-none">
+                      <ItemContent className="ste:min-w-0">
+                        <div className="ste:flex ste:flex-wrap ste:items-center ste:gap-1.5">
+                          <ItemTitle className="ste:break-all">{preset.name}</ItemTitle>
                           {preset.builtIn ? <Badge variant="secondary">内置</Badge> : null}
-                          {isDefault ? <Badge>默认</Badge> : null}
+                          {isDefault ? <Badge variant="outline">默认</Badge> : null}
+                        </div>
+                        <ItemDescription className="ste:text-xs">
                           <span className="ste:line-clamp-1 ste:min-w-0">
                             {preset.tables.length} 张表 · {fieldCount} 个字段
-                            {preset.description ? ` · ${preset.description}` : ""}
                           </span>
                         </ItemDescription>
                       </ItemContent>
@@ -441,23 +450,16 @@ function TablePresetList({
             </p>
           ) : null}
         </PageSection>
-        <PageSection title="导入">
-          <Field>
-            <FieldLabel htmlFor="import-table-preset">导入表格预设 JSON</FieldLabel>
-            <Input
-              id="import-table-preset"
-              type="file"
-              accept=".json,application/json"
-              disabled={busy}
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (file) {
-                  void importFile(file);
-                }
-              }}
-            />
-          </Field>
+        <PageSection
+          title="导入 JSON"
+          meta={<span className="ste:text-xs ste:text-muted-foreground">保留当前默认预设</span>}
+        >
+          <JsonFilePicker
+            id="import-table-preset"
+            label="导入表格预设 JSON"
+            disabled={busy}
+            onFile={importFile}
+          />
         </PageSection>
       </PageContent>
       {confirmation}
@@ -563,7 +565,7 @@ function CaptureTablePreset({
         }
       >
         <div className="ste:flex ste:flex-col ste:gap-4">
-          <Field>
+          <Field className="ste:gap-1.5">
             <FieldLabel htmlFor="capture-preset-name">预设名称</FieldLabel>
             <Input
               id="capture-preset-name"
@@ -573,10 +575,10 @@ function CaptureTablePreset({
               onChange={(event) => setName(event.target.value)}
             />
             <FieldDescription>
-              保存表结构、填写规则、向量分组和宏，不包含记忆记录、索引或连接密钥。
+              包含表结构、填写规则、向量分组和宏，不含记录、索引或密钥。
             </FieldDescription>
           </Field>
-          <Field>
+          <Field className="ste:gap-1.5">
             <FieldLabel htmlFor="capture-preset-description">预设说明</FieldLabel>
             <Textarea
               id="capture-preset-description"
@@ -801,7 +803,7 @@ function TablePresetDetail({
   return (
     <SettingsEditor
       title={draft.builtIn ? "内置表格预设" : "编辑表格预设"}
-      subtitle={draft.builtIn ? "内置预设 · 只读 · 复制后可编辑" : "全局设置"}
+      subtitle={draft.builtIn ? "只读 · 复制后可编辑" : "全局设置"}
       scope={`settings-table-preset:${draft.id}`}
       controls={controls}
       onBack={onBack}
@@ -847,7 +849,7 @@ function TablePresetDetail({
           <PresetReadOnlyInfo preset={draft} />
         ) : (
           <div className="ste:flex ste:flex-col ste:gap-4">
-            <Field>
+            <Field className="ste:gap-1.5">
               <FieldLabel htmlFor="table-preset-name">预设名称</FieldLabel>
               <Input
                 id="table-preset-name"
@@ -857,7 +859,7 @@ function TablePresetDetail({
                 onChange={(event) => setDraft({ ...draft, name: event.target.value })}
               />
             </Field>
-            <Field>
+            <Field className="ste:gap-1.5">
               <FieldLabel htmlFor="table-preset-description">预设说明</FieldLabel>
               <Textarea
                 id="table-preset-description"
@@ -866,7 +868,7 @@ function TablePresetDetail({
                 onChange={(event) => setDraft({ ...draft, description: event.target.value })}
               />
             </Field>
-            <Field>
+            <Field className="ste:gap-1.5">
               <FieldLabel htmlFor="table-preset-prompt">跨表填写规则</FieldLabel>
               <Textarea
                 id="table-preset-prompt"
@@ -918,10 +920,11 @@ function TablePresetDetail({
             size="sm"
             variant="outline"
             disabled={dirty || !context}
+
             data-action="open-preset-update"
             onClick={() => setUpdateTarget(context!)}
           >
-            比较并增量更新当前空间
+            比较并增量更新
           </Button>
         }
       >
@@ -935,7 +938,7 @@ function TablePresetDetail({
               setApplying({ context: context!, preset: structuredClone(draft) });
             }}
           >
-            应用到当前空间
+            清空并重建当前空间
           </Button>
           {!context ? (
             <p className="ste:text-xs ste:text-muted-foreground">
@@ -950,7 +953,12 @@ function TablePresetDetail({
         </div>
       </PageSection>
       {!draft.builtIn ? (
-        <Button type="button" variant="destructive" onClick={() => setDeleting(true)}>
+        <Button
+          type="button"
+          variant="ghost"
+          className="ste:self-center ste:text-destructive ste:hover:text-destructive"
+          onClick={() => setDeleting(true)}
+        >
           <Trash2 />
           删除预设
         </Button>
@@ -1005,32 +1013,23 @@ function TablePresetDetail({
 
 function PresetReadOnlyInfo({ preset }: { preset: ResolvedTablePreset }) {
   return (
-    <div className="ste:flex ste:flex-col ste:gap-3">
-      <div>
-        <p className="ste:text-xs ste:text-muted-foreground">预设名称</p>
-        <p className="ste:text-sm ste:font-medium">{preset.name}</p>
-      </div>
-      <div>
-        <p className="ste:text-xs ste:text-muted-foreground">预设说明</p>
-        <p className="ste:whitespace-pre-wrap ste:break-words ste:text-sm">
-          {preset.description || "未填写"}
+    <div className="ste:flex ste:flex-col ste:gap-2">
+      <p className="ste:text-sm ste:font-medium ste:break-all">{preset.name}</p>
+      {preset.description && (
+        <p className="ste:whitespace-pre-wrap ste:break-words ste:text-sm ste:text-muted-foreground">
+          {preset.description}
         </p>
-      </div>
-      <div className="ste:min-w-0">
-        <p className="ste:text-xs ste:text-muted-foreground">跨表填写规则</p>
-        {preset.prompt ? (
-          <details className="ste:mt-1 ste:rounded-xl ste:border ste:border-border ste:px-3 ste:py-2">
-            <summary className="ste:cursor-pointer ste:text-xs ste:font-medium ste:text-muted-foreground">
-              共 {preset.prompt.length} 字符，点击展开
-            </summary>
-            <pre className="ste:mt-2 ste:max-h-80 ste:overflow-auto ste:whitespace-pre-wrap ste:break-words ste:text-sm">
-              {preset.prompt}
-            </pre>
-          </details>
-        ) : (
-          <p className="ste:text-sm ste:text-muted-foreground">未填写</p>
-        )}
-      </div>
+      )}
+      {preset.prompt && (
+        <details>
+          <summary className="ste:cursor-pointer ste:py-1 ste:text-sm">
+            跨表填写规则 · {preset.prompt.length} 字符
+          </summary>
+          <pre className="ste:mt-2 ste:max-h-80 ste:overflow-auto ste:whitespace-pre-wrap ste:break-words ste:text-sm">
+            {preset.prompt}
+          </pre>
+        </details>
+      )}
     </div>
   );
 }
