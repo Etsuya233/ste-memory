@@ -5,9 +5,9 @@
  *
  * 数据来源语义：
  * - 楼层 = ST 消息数组下标（0 基，ADR 0003）；范围上限 = chatLength - 1；
- * - 未处理范围从楼层进度台账计算（untracked = 无台账行，与 api 同语义），
+ * - 未处理范围从楼层进度台账计算（缺少台账行或明确标记为 untracked），
  *   覆盖视图（ticket 14）同样从台账计算；
- * - 空输入 = 全量范围（从 0 到 chatLength-1）。
+ * - 手动范围需要明确填写起止楼层，避免留空时意外重填。
  */
 import type {
   FillTaskStatus,
@@ -73,7 +73,7 @@ export interface TasksTabViewModel {
 }
 
 /**
- * 未处理连续范围：闭区间 [from, to]（楼层 0 基）。untracked = 无台账行；
+ * 未处理连续范围：闭区间 [from, to]（楼层 0 基）。untracked 也可能由台账显式返回；
  * processed 与 error 楼层都视为已跑过（error 可重试——重跑同一范围时
  * 成功会把 error 覆盖为 processed）。
  */
@@ -84,7 +84,9 @@ export function unprocessedRanges(
   if (chatLength <= 0) {
     return [];
   }
-  const covered = new Set(ledger.map((entry) => entry.floor));
+  const covered = new Set(
+    ledger.filter((entry) => entry.status !== "untracked").map((entry) => entry.floor),
+  );
   const ranges: FloorRange[] = [];
   let rangeStart: number | undefined;
   for (let floor = 0; floor < chatLength; floor += 1) {
@@ -154,7 +156,7 @@ export function validateFloorRangeIntegers(
 }
 
 /**
- * 楼层输入校验（同步楼层 0 基，闭区间）：空输入 = 全量范围；
+ * 楼层输入校验（同步楼层 0 基，闭区间）：起止楼层均必填；
  * 非整数/负值/from > to/越界 → 可读错误信息。
  */
 export function validateFloorRange(
@@ -165,22 +167,15 @@ export function validateFloorRange(
   if (chatLength <= 0) {
     return { kind: "error", message: "当前对话没有消息，无法触发填表" };
   }
-  const last = chatLength - 1;
-  // 空串 = 边界默认（起点 0 / 终点 last）；非空非整数 = 非法输入
-  const parse = (text: string): number | null | undefined => {
-    const trimmed = text.trim();
-    if (trimmed === "") {
-      return null;
-    }
-    const value = Number(trimmed);
-    return Number.isInteger(value) ? value : undefined;
-  };
-  const fromRaw = parse(fromText);
-  const toRaw = parse(toText);
-  if (fromRaw === undefined || toRaw === undefined) {
+  if (!fromText.trim() || !toText.trim()) {
+    return { kind: "error", message: "请输入起始楼层和结束楼层" };
+  }
+  const from = Number(fromText);
+  const to = Number(toText);
+  if (!Number.isInteger(from) || !Number.isInteger(to)) {
     return { kind: "error", message: "楼层请输入整数（同步楼层从 0 开始）" };
   }
-  return validateFloorRangeIntegers(fromRaw ?? 0, toRaw ?? last, chatLength);
+  return validateFloorRangeIntegers(from, to, chatLength);
 }
 
 /** 任务状态 → 文案：running 带进度；failed 带可读失败原因；succeeded/interrupted 终态短语。

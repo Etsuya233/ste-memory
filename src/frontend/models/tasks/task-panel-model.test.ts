@@ -56,7 +56,10 @@ function coverage(overrides: Partial<CoverageViewModel> = {}): CoverageViewModel
   };
 }
 
-describe("unprocessedRanges（未处理范围：台账 untracked = 无行）", () => {
+describe("unprocessedRanges（未处理范围）", () => {
+  it("显式 untracked 与缺少台账行同属未处理范围", () => {
+    expect(unprocessedRanges([{ floor: 1, status: "untracked" }], 3)).toEqual([{ from: 0, to: 2 }]);
+  });
   it("从台账 + 对话长度推出连续未处理区间（闭区间楼层）", () => {
     const ledger = entries([0, "processed"], [1, "error"], [2, "processed"], [5, "processed"]);
     expect(unprocessedRanges(ledger, 8)).toEqual([
@@ -109,10 +112,16 @@ describe("validateFloorRange（楼层输入校验：同步楼层 0 基）", () =
   it("合法闭区间 → ok（含边界 0 与 chatLength-1）", () => {
     expect(validateFloorRange("2", "5", 8)).toEqual({ kind: "ok", from: 2, to: 5 });
     expect(validateFloorRange("0", "7", 8)).toEqual({ kind: "ok", from: 0, to: 7 });
-    expect(validateFloorRange("", "", 8)).toEqual({
-      kind: "ok",
-      from: 0,
-      to: 7,
+  });
+
+  it.each([
+    ["", ""],
+    [" ", "2"],
+    ["0", ""],
+  ])("未填起止楼层不扩展为全量 (%s, %s)", (from, to) => {
+    expect(validateFloorRange(from, to, 8)).toEqual({
+      kind: "error",
+      message: "请输入起始楼层和结束楼层",
     });
   });
 
