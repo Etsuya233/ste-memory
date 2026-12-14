@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
+import { assertOpaqueJumpButton } from "./jump-to-latest.mjs";
 
 const browser = await chromium.launch({
   executablePath: process.env.CHROME ?? "/usr/bin/chromium",
@@ -54,7 +55,7 @@ const bottomGap = () =>
   viewport().evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop);
 
 try {
-  await page.goto(process.env.FRONTEND_URL ?? "http://127.0.0.1:18825/");
+  await page.goto(process.env.FRONTEND_URL ?? "http://127.0.0.1:18825/?dark");
   await action("nav-query").click();
   // This first-use empty state has its own new-conversation action.
   await action("assistant-new").click();
@@ -156,6 +157,7 @@ try {
   await settle();
   const readingTop = await viewport().evaluate((node) => node.scrollTop);
   check("user scrolling up exposes jump-to-latest", await action("assistant-latest").isVisible());
+  await assertOpaqueJumpButton(action("assistant-latest"));
   await text("\n\n用户正在阅读旧内容时追加。".repeat(50));
   await settle();
   check(

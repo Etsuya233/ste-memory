@@ -1,20 +1,13 @@
 import { memo, useCallback, useState, useSyncExternalStore } from "react";
 import { MessageScroller } from "@shadcn/react/message-scroller";
-import {
-  ArrowDown,
-  Check,
-  ChevronRight,
-  LoaderCircle,
-  MessageCircleMore,
-  ScrollText,
-  X,
-} from "lucide-react";
+import { Check, ChevronRight, LoaderCircle, MessageCircleMore, ScrollText, X } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { fillTaskActions, type FillTaskView } from "../../../features/fill-tasks/fill-task.ts";
 import type { FillTaskTrace, FillTraceTurn } from "../../../features/fill-tasks/fill-task-trace.ts";
 import type { AgentSegment } from "../../../features/agent/agent-segments.ts";
 import { formatCompactTime } from "../../components/format-time.ts";
+import { JumpToLatestButton } from "../../components/jump-to-latest-button.tsx";
 import { PageFooter, PageHeader, type PageControls } from "../../components/page-layout.tsx";
 import { StatusNotice } from "../../components/page-state.tsx";
 import {
@@ -248,14 +241,7 @@ export function TaskTracePage(
               )}
             </MessageScroller.Content>
           </MessageScroller.Viewport>
-          <MessageScroller.Button
-            render={<Button variant="outline" size="sm" />}
-            data-action="task-latest"
-            className="ste:absolute ste:bottom-3 ste:left-1/2 ste:z-10 ste:-translate-x-1/2 ste:shadow-md ste:data-[active=false]:hidden"
-          >
-            <ArrowDown data-icon="inline-start" />
-            回到底部
-          </MessageScroller.Button>
+          <JumpToLatestButton action="task-latest" label="回到底部" />
         </MessageScroller.Root>
       </MessageScroller.Provider>
       {error && <StatusNotice variant="destructive">{error}</StatusNotice>}
@@ -304,7 +290,7 @@ const Segment = memo(function Segment({
 }) {
   if (segment.kind === "thinking") {
     return (
-      <div data-trace-segment="thinking">
+      <div data-trace-segment="thinking" className="ste:flex-col">
         <TraceLine>
           <TraceIcon>
             <MessageCircleMore />

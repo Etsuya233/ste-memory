@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { MessageScroller, useMessageScroller } from "@shadcn/react/message-scroller";
-import { ArrowDown } from "lucide-react";
-import { Button } from "../../primitives/button.tsx";
+import { JumpToLatestButton } from "../../components/jump-to-latest-button.tsx";
 
 interface ReadingPosition {
   messageId: string;
@@ -93,14 +92,7 @@ function TranscriptViewport({
           {children}
         </MessageScroller.Content>
       </MessageScroller.Viewport>
-      <MessageScroller.Button
-        render={<Button variant="outline" size="sm" />}
-        data-action="assistant-latest"
-        className="ste:absolute ste:bottom-3 ste:left-1/2 ste:z-10 ste:-translate-x-1/2 ste:shadow-md ste:data-[active=false]:hidden"
-      >
-        <ArrowDown data-icon="inline-start" />
-        最新消息
-      </MessageScroller.Button>
+      <JumpToLatestButton action="assistant-latest" label="最新消息" />
     </MessageScroller.Root>
   );
 }

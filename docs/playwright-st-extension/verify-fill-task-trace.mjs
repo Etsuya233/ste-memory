@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright-core";
+import { assertOpaqueJumpButton } from "./jump-to-latest.mjs";
 
 const browser = await chromium.launch({
   executablePath:
@@ -60,7 +61,9 @@ const failedTurn = {
 
 async function verifyTrace(width, height) {
   await page.setViewportSize({ width, height });
-  await page.goto(process.env.FRONTEND_URL ?? "http://127.0.0.1:18825/");
+  const url = new URL(process.env.FRONTEND_URL ?? "http://127.0.0.1:18825/");
+  if (width === 320) url.searchParams.set("dark", "");
+  await page.goto(url.href);
   await action("nav-tasks").click();
   const running = await task();
   await page.evaluate((running) => {
@@ -83,8 +86,13 @@ async function verifyTrace(width, height) {
     trace.onEvent(running.runId, { type: "turn_start" });
   }, running);
   await update({ processedCount: 2 });
-  await emit(delta("核对人物表", "thinking_delta"));
+  await emit(delta("核对人物表 " + "information_gap_and_locations".repeat(5), "thinking_delta"));
   await transcript.getByText("核对人物表").waitFor();
+  const thinking = transcript.locator('[data-trace-segment="thinking"]');
+  const title = await thinking.locator('[data-slot="trace-title"]').boundingBox();
+  const body = await thinking.locator("p").boundingBox();
+  assert.ok(body.y >= title.y + title.height, "thinking text starts below the title");
+  assert.ok(await fits(thinking), "long thinking text wraps within the viewport");
   await emit(delta("查询爱丽丝"));
   await transcript.getByText("查询爱丽丝").waitFor();
   const tool = { toolName: "query_sql", toolCallId: "preview-sql" };
@@ -153,12 +161,14 @@ async function verifyTrace(width, height) {
   await transcript.hover();
   await page.mouse.wheel(0, -500);
   await action("task-latest").waitFor();
+  await assertOpaqueJumpButton(action("task-latest"));
   const reading = await transcript.evaluate((el) => el.scrollTop);
   await emit(delta("继续追加内容。".repeat(120) + "追加完毕"));
   await transcript.getByText(/追加完毕/).waitFor();
   assert.ok(Math.abs((await transcript.evaluate((el) => el.scrollTop)) - reading) <= 2);
   await action("task-latest").click();
   await atBottom();
+  await action("task-latest").waitFor({ state: "hidden" });
   await emit(delta("\n恢复跟随。".repeat(80)));
   await transcript.getByText(/恢复跟随/).waitFor();
   await atBottom();
