@@ -1,3 +1,4 @@
+import type { FloorReader } from "../../floor-reader.ts";
 import { Type, type Static } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { MemoryFieldValue } from "../../../memory/index.ts";
@@ -65,6 +66,7 @@ const mutateParamsSchema = Type.Object(
     recordId: Type.Optional(Type.String()),
     expectedRevisionId: Type.Optional(Type.String()),
     patch: Type.Optional(patchSchema),
+    evidence: Type.Optional(Type.Array(Type.Integer({ minimum: 0 }), { minItems: 1 })),
     tempId: Type.Optional(Type.String()),
   },
   {
@@ -85,6 +87,8 @@ export interface MutateToolResult {
 }
 
 export interface MutateToolDependencies {
+  readonly floors?: FloorReader;
+  readonly partialText?: boolean;
   readonly digest: MemorySpaceTableDigest;
   /** 会话内提案 State（每 run 一个实例）。 */
   readonly state: ProposalState;
@@ -155,7 +159,18 @@ async function executeMutate(
     validatePatchKeys(table, params.patch);
   }
 
-  const input = await buildStateOperationInput(deps, table.key, params);
+  const base = await buildStateOperationInput(deps, table.key, params);
+  if (params.evidence && (!deps.floors || params.op === "delete")) {
+    throw new ProposalToolError("当前操作不支持楼层证据");
+  }
+  const refs = params.evidence && deps.floors?.references(params.evidence);
+  const input: ProposalStateOperationInput = {
+    ...base,
+    ...(refs
+      ? { sources: Object.fromEntries(Object.keys(base.patch).map((key) => [key, refs])) }
+      : {}),
+    ...(deps.partialText ? { partialFields: Object.keys(base.patch) } : {}),
+  };
   const compiled = compileProposalOperation(deps.digest, input);
   const errors = await deps.validateOperation(compiled);
   if (errors.length > 0) {

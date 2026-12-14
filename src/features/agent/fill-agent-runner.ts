@@ -1,3 +1,4 @@
+import type { FloorReader } from "./floor-reader.ts";
 /**
  * FillAgentRunner：提案 Agent 组装模块（ADR 0024 落地，spec:
  * `.scratch/agent-app-assembly/spec.md`）。
@@ -81,6 +82,7 @@ export interface FillAgentRunInput {
   readonly messageRange: MemoryMessageRange;
   /** 外部传入的处理块整批证据，随提案返回。 */
   readonly evidence: readonly MemoryEvidence[];
+  readonly floors?: FloorReader;
   /** 单次 run 总超时（毫秒）；超时以 stopReason "aborted" 收尾，不抛异常。 */
   readonly timeoutMs: number;
   /** 调用方取消信号（如 SSE 客户端断开）；中止以 stopReason "aborted" 收尾。 */
@@ -188,12 +190,14 @@ export async function runFillAgent(input: FillAgentRunInput): Promise<FillAgentR
   const preview = (operations: Parameters<typeof previewProposal>[2]) =>
     previewProposal(ports, memorySpaceId, operations);
 
-  const mutateTool = createMutateTool({ digest, state, validateOperation });
+  const mutation = { digest, state, validateOperation, floors: input.floors };
+  const mutateTool = createMutateTool(mutation);
+  const textMutation = createMutateTool({ ...mutation, partialText: true });
   const editTextTool = createEditTextTool({
     digest,
     reader,
     state,
-    update: async (id, params) => (await mutateTool.execute(id, params)).details,
+    update: async (id, params) => (await textMutation.execute(id, params)).details,
   });
   const taskTools =
     input.taskWriter === undefined
@@ -205,6 +209,7 @@ export async function runFillAgent(input: FillAgentRunInput): Promise<FillAgentR
           memorySpaceId,
           messageRange,
           evidence,
+          floors: input.floors,
           writer: input.taskWriter,
           signal: input.signal,
         });
@@ -219,10 +224,14 @@ export async function runFillAgent(input: FillAgentRunInput): Promise<FillAgentR
     messageRange,
     evidence,
   });
+  const floorTools = input.floors ? [input.floors.tool] : [];
   const agent = new Agent({
     initialState: {
       systemPrompt:
         systemTextOf(composedMessages) +
+        (input.floors
+          ? "\n可用 read_floors 读取剧情原文。依据剧情写入时，mutate 和 edit_text 在 patch 外用 evidence:[楼层号,...] 标注本次变更的实际依据，只能引用本轮已读楼层。不同依据请分开更新。用户直接提供的修正可不引用。query_records 返回字段来源楼层。"
+          : "") +
         (input.readOnly
           ? "\n\n当前会话的上次提交结果待核对，仅允许查询记忆。mutate、edit_text、proposal_preview、drop_mutate 和 submit_proposal 均不可用。请先帮助用户查询已提交记录；用户在界面放弃旧提案后才可准备新的修改。"
           : "") +
@@ -233,9 +242,10 @@ export async function runFillAgent(input: FillAgentRunInput): Promise<FillAgentR
       messages: [...toAgentPrefixMessages(prefix, llm.model.id), ...(input.history ?? [])],
       model: llm.model,
       tools: input.readOnly
-        ? [createQueryRecordsTool({ reader, digest }), ...sqlTools]
+        ? [...floorTools, createQueryRecordsTool({ reader, digest }), ...sqlTools]
         : input.taskWriter === undefined
           ? [
+              ...floorTools,
               createQueryRecordsTool({ reader, digest }),
               ...sqlTools,
               mutateTool,
@@ -270,6 +280,7 @@ export async function runFillAgent(input: FillAgentRunInput): Promise<FillAgentR
                 : submitTool,
             ]
           : [
+              ...floorTools,
               createQueryRecordsTool({ reader, digest }),
               ...optionalQuerySqlTools(reader, digest),
               ...taskTools!.tools,

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { FillTaskSource } from "../fill-tasks/fill-task.ts";
 import type { Context } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import type { SemanticQueryExecutor } from "../semantic-query/semantic-query-session.ts";
@@ -6,6 +7,7 @@ import {
   MemoryCommitPersistenceError,
   MemoryRecordQueryService,
   MemoryRecordService,
+  type MemoryEvidenceId,
   type MemoryRecordHistoryId,
   type MemoryRecordId,
   type MemoryRevisionId,
@@ -48,6 +50,7 @@ let harnessSeq = 0;
 async function createHarness(
   options: {
     readonly streamFn?: StreamFn;
+    readonly source?: FillTaskSource;
     readonly semanticQuery?: SemanticQueryExecutor;
     readonly createLlmThrows?: boolean;
     readonly currentSpace?: () => MemorySpaceId | undefined;
@@ -87,6 +90,8 @@ async function createHarness(
     () => `history-${++historySeq}` as MemoryRecordHistoryId,
     () => `revision-${++revisionSeq}` as MemoryRevisionId,
     () => NOW,
+    services.recordRepository,
+    () => ("ev-" + ++recordSeq) as MemoryEvidenceId,
   );
   const currentSpace = { value: spaceId, generation: 0 };
   const store = new QueryChatStore(new IndexedDbAssistantSessions(db));
@@ -97,6 +102,7 @@ async function createHarness(
   ): QueryChatService =>
     new QueryChatService({
       store: sessionStore,
+      source: options.source,
       semanticQuery: options.semanticQuery,
       reader,
       ports,
@@ -234,6 +240,51 @@ describe("记忆助手会话", () => {
     expect(
       h.store.get(session.id).transcript.filter((message) => message.role === "user"),
     ).toHaveLength(2);
+  });
+  it("助手确认时按楼层关联，即使原文已编辑", async () => {
+    let content = "云烬到了";
+    const streamFn = scriptedStreamFn((context) => {
+      const last = lastToolResult(context);
+      if (!last) {
+        return assistantMessage(
+          [toolCallMessage("r", "read_floors", { from: 0, to: 0 })],
+          "toolUse",
+        );
+      }
+      if (last.toolName === "read_floors") {
+        return assistantMessage(
+          [
+            toolCallMessage("m", "mutate", {
+              op: "create",
+              table: "characters",
+              patch: { name: "云烬" },
+              evidence: [0, 0],
+            }),
+          ],
+          "toolUse",
+        );
+      }
+      return assistantMessage([textMessage("等待确认")], "stop");
+    });
+    const h = await createHarness({
+      streamFn,
+      source: {
+        chatId: () => "chat-a",
+        chatMessageCount: () => 1,
+        messagesInRange: () => [{ floor: 0, name: "甲", content }],
+      },
+    });
+    const session = createSession(h);
+    await h.service.run({ sessionId: session.id, text: "查第一楼并记录人物" });
+    const proposal = h.store.get(session.id);
+    expect(proposal.preview?.operations[0]?.changes[0]?.evidence).toEqual([0]);
+    expect((await h.services.memoryStore.snapshot(h.spaceId))!.evidence).toHaveLength(0);
+    content = "改过的正文";
+    const result = await h.service.confirm(session.id, proposal.previewId!);
+    const snapshot = (await h.services.memoryStore.snapshot(h.spaceId))!;
+    expect(result.status).toBe("committed");
+    expect(snapshot.evidence).toHaveLength(1);
+    expect(Object.values(snapshot.records[0]!.fieldEvidence)[0]).toEqual(snapshot.evidence);
   });
   it("模型调用 submit_proposal 仅准备确认，不自动写入", async () => {
     const stream = scriptedStreamFn((context) => {

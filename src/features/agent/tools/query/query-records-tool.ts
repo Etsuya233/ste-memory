@@ -75,7 +75,7 @@ const queryRecordsParamsSchema = Type.Object({
 export type QueryRecordsToolParams = Static<typeof queryRecordsParamsSchema>;
 
 // ---------------------------------------------------------------------------
-// 结果形状：剥掉 fieldEvidence/source/tableId/memorySpaceId 等噪音，
+// 仅暴露可见字段的来源楼层，隐藏内部证据 ID。
 // values 用字段 key 键控；引用字段 v1 裸 id；revisionId 为乐观并发版本号
 // ---------------------------------------------------------------------------
 
@@ -83,6 +83,7 @@ export interface QueryRecordsToolResultRecord {
   readonly id: MemoryRecordId;
   readonly revisionId: MemoryRevisionId;
   readonly display: string;
+  readonly evidence?: Readonly<Record<string, readonly number[]>>;
   readonly values: Readonly<Record<string, MemoryFieldValue>>;
 }
 
@@ -144,6 +145,7 @@ const QUERY_RECORDS_TOOL_DESCRIPTION = [
   "  value 为 string / number / boolean / null 或它们的数组，操作符与字段类型不匹配会被拒绝。",
   "- paging：可选，默认 { page: 1, pageSize: 20 }，pageSize 上限 100。",
   "- orderBy：可选，{ field, direction: asc|desc }，field 为字段 key 或系统字段；多值字段不可排序。",
+  "可选 evidence 以字段 key 映射到来源楼层数组。",
   "结果 records 中的 values 以字段 key 键控，引用字段的值为目标记录 id，revisionId 是记录版本号；",
   "display 为读时计算的显示文本：引用字段按当前目标记录的显示文本即时解析（不依赖可能过期的存储值）。",
   "无匹配记录（records 为空）时，响应附带 tips 诊断文本，请先阅读并据此修正查询；",
@@ -206,12 +208,30 @@ async function executeQueryRecords(
     pageSize: page.pageSize,
     total: page.total,
     totalPages: page.totalPages,
-    records: page.records.map((record) => ({
-      id: record.id,
-      revisionId: record.revisionId,
-      display: record.displayText,
-      values: Object.fromEntries(payloadEntriesKeyedByFieldKey(record, fieldKeyById)),
-    })),
+    records: page.records.map((record) => {
+      const evidence: Record<string, number[]> = {};
+      for (const [id, refs] of Object.entries(record.fieldEvidence)) {
+        const key = fieldKeyById.get(id as MemoryFieldId);
+        if (!key || !Object.hasOwn(record.payload, id)) {
+          continue;
+        }
+        const floors = refs.flatMap((ref) =>
+          ref.source_type === "sync_floor" && typeof ref.source_id === "number"
+            ? [ref.source_id]
+            : [],
+        );
+        if (floors.length) {
+          evidence[key] = floors;
+        }
+      }
+      return {
+        ...(Object.keys(evidence).length ? { evidence } : {}),
+        id: record.id,
+        revisionId: record.revisionId,
+        display: record.displayText,
+        values: Object.fromEntries(payloadEntriesKeyedByFieldKey(record, fieldKeyById)),
+      };
+    }),
     // 空结果诊断（非空结果不出现）：引用字段条件值校验宽松（任意非空字符串通过），
     // 拿目标记录显示文本当值会静默查空——tips 让该失败可自愈。
     ...(page.records.length === 0 ? { tips: buildEmptyResultTips(conditions, table) } : {}),

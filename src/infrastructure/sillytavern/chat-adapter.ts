@@ -954,6 +954,9 @@ export class StChatAdapter {
     if (typeof record.mes !== "string") {
       return undefined;
     }
+    // 酒馆也用 is_system 隐藏旧楼层。保留生成信息的历史回复仍须按 AI 正文清洗。
+    const extra = record.extra as { api?: unknown; model?: unknown } | undefined;
+    const generated = typeof extra?.api === "string" && typeof extra.model === "string";
     return {
       floor,
       content: record.mes,
@@ -961,7 +964,7 @@ export class StChatAdapter {
       isUser: record.is_user === true,
       // 清洗只针对 AI 输出；用户消息与系统消息保持原文。
       options: {
-        needCleaning: record.is_user !== true && record.is_system !== true,
+        needCleaning: record.is_user !== true && (record.is_system !== true || generated),
       },
     };
   }

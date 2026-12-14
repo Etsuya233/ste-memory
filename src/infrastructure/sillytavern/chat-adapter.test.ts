@@ -922,6 +922,18 @@ describe("StChatAdapter.getMessageAt（楼层消息读取，ticket 11）", () =>
     });
   });
 
+  it("酒馆隐藏的模型回复仍需清洗，隐藏的用户输入保持原文", () => {
+    const extra = { api: "openai", model: "test" };
+    const { adapter } = stableAdapter({
+      chat: [
+        { mes: "历史回复", is_user: false, is_system: true, extra },
+        { mes: "用户输入", is_user: true, is_system: true, extra },
+      ],
+    });
+    expect(adapter.getMessageAt(0)?.options?.needCleaning).toBe(true);
+    expect(adapter.getMessageAt(1)?.options?.needCleaning).toBe(false);
+  });
+
   it("系统消息标记为不清洗", () => {
     const { adapter } = stableAdapter({
       chat: [{ mes: "系统提示", name: "System", is_system: true }],

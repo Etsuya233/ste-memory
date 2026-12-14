@@ -54,6 +54,8 @@ export type MemoryRecordMutationOperation =
     }
   | {
       readonly type: "update";
+      readonly evidencePatch?: MemoryFieldEvidence;
+      readonly partialFields?: readonly string[];
       readonly tableId: MemoryTableId;
       readonly recordId: MemoryRecordId;
       readonly expectedRevisionId: MemoryRevisionId;
@@ -96,6 +98,33 @@ export interface MemoryRecordMutationContext {
     payload: MemoryRecordPayload,
     resolveReference: MemoryRecordDisplayTextResolver,
   ) => Promise<string>;
+}
+
+function mergeEvidence(
+  previous: MemoryRecord,
+  operation: Extract<MemoryRecordMutationOperation, { type: "update" }>,
+  patch: MemoryRecordPayload,
+): MemoryFieldEvidence {
+  const result = { ...previous.fieldEvidence };
+  for (const key of Object.keys(patch)) {
+    const refs = operation.evidencePatch?.[key];
+    if (patch[key] == null || patch[key] === "") {
+      delete result[key];
+    } else if (operation.partialFields?.includes(key)) {
+      if (refs) {
+        result[key] = [
+          ...new Map(
+            [...(result[key] ?? []), ...refs].map((ref) => [ref.evidence_id, ref]),
+          ).values(),
+        ];
+      }
+    } else if (refs) {
+      result[key] = refs;
+    } else if (JSON.stringify(previous.payload[key]) !== JSON.stringify(patch[key])) {
+      delete result[key];
+    }
+  }
+  return result;
 }
 
 /**
@@ -220,17 +249,19 @@ export async function commitMemoryRecordMutationBatch(
         // 定义漂移（显示策略引用的字段不在当前字段集）：保留既有显示文本，不阻断更新
         displayText = previous.displayText;
       }
+      const fieldEvidence = operation.evidencePatch
+        ? mergeEvidence(previous, operation, patchPayload)
+        : (operation.fieldEvidence ?? previous.fieldEvidence);
       if (
         JSON.stringify(payload) === JSON.stringify(previous.payload) &&
-        JSON.stringify(operation.fieldEvidence ?? previous.fieldEvidence) ===
-          JSON.stringify(previous.fieldEvidence)
+        JSON.stringify(fieldEvidence) === JSON.stringify(previous.fieldEvidence)
       ) {
         continue;
       }
       current = {
         ...previous,
         payload,
-        fieldEvidence: operation.fieldEvidence ?? previous.fieldEvidence,
+        fieldEvidence,
         displayText,
         revisionId,
         revisionSource: input.revisionSource,

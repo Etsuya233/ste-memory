@@ -34,6 +34,16 @@ export function compileProposalOperation(
       return [field.id, value];
     }),
   );
+  const sources = operation.sources
+    ? {
+        floorEvidence: Object.fromEntries(
+          Object.entries(operation.sources).map(([key, refs]) => [
+            findFieldInDigest(table, key)!.id,
+            refs,
+          ]),
+        ),
+      }
+    : {};
   const externalId = operation.mutationId;
   if (operation.op === "create") {
     return {
@@ -41,6 +51,7 @@ export function compileProposalOperation(
       tableId: table.id,
       tempId: operation.tempId!,
       patch,
+      ...sources,
       externalId,
     };
   }
@@ -51,6 +62,18 @@ export function compileProposalOperation(
     externalId,
   };
   return operation.op === "update"
-    ? { type: "update", ...base, patch }
+    ? {
+        type: "update",
+        ...base,
+        patch,
+        ...sources,
+        ...(operation.partialFields
+          ? {
+              partialFields: operation.partialFields.map(
+                (key) => findFieldInDigest(table, key)!.id,
+              ),
+            }
+          : {}),
+      }
     : { type: "delete", ...base };
 }

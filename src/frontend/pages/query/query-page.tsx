@@ -398,6 +398,9 @@ export function QueryPage(props: QueryPageProps) {
                                 >
                                   <dt className="ste:break-all ste:font-mono ste:font-medium">
                                     {change.field}
+                                    {change.evidence?.length
+                                      ? " · 来源楼层 " + change.evidence.join("、")
+                                      : null}
                                   </dt>
                                   {operation.op === "create" ? null : (
                                     <DiffRow label="修改前" value={change.old} />

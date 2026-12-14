@@ -22,14 +22,17 @@ export type MemoryProposalOperation =
       readonly type: "create";
       readonly tableId: MemoryTableId;
       readonly tempId: string;
+      readonly floorEvidence?: Readonly<Record<string, readonly number[]>>;
       readonly patch: Readonly<Record<MemoryFieldId, unknown>>;
       readonly externalId?: string;
     }
   | {
       readonly type: "update";
+      readonly partialFields?: readonly string[];
       readonly tableId: MemoryTableId;
       readonly recordId: MemoryRecordId;
       readonly expectedRevisionId: MemoryRevisionId;
+      readonly floorEvidence?: Readonly<Record<string, readonly number[]>>;
       readonly patch: Readonly<Record<MemoryFieldId, unknown>>;
       readonly externalId?: string;
     }

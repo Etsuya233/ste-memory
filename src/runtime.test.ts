@@ -2247,6 +2247,104 @@ describe("强制同步与快照内进度", () => {
   });
 });
 
+function floorReadEvent(from: number, to: number) {
+  return toolCallEvent("read_floors", { from, to });
+}
+function toolCallEvent(name: string, args: Record<string, unknown>) {
+  return {
+    choices: [
+      {
+        index: 0,
+        delta: {
+          tool_calls: [
+            {
+              index: 0,
+              id: name,
+              type: "function",
+              function: { name, arguments: JSON.stringify(args) },
+            },
+          ],
+        },
+        finish_reason: "tool_calls",
+      },
+    ],
+  };
+}
+
+it("剧情记忆按工具读取原文，一批两条纪要分别关联来源楼层", async () => {
+  const db = createTestDatabase();
+  const { context } = fakeStContext({
+    chat: [
+      { name: "甲", is_user: true, mes: "将信交给守夜人" },
+      { name: "乙", mes: "守夜人点燃灯塔" },
+    ],
+    chatCompletionSettings: { chat_completion_source: "openai" },
+    getChatCompletionModel: () => "test-model",
+  });
+  const runtime = await startTestRuntime(() => context, {
+    createDb: () => db,
+    log: fakeLog(),
+    ...createRuntimeTestPorts(() => context),
+  });
+  const id = (await runtime.backup.exportCurrentSpace()).space.id;
+  await runtime.presetApply.applyPreset(id, STORY_MEMORY_PRESET, {
+    chatIdentity: "char:3:story",
+    refreshMacros: () => runtime.macro.kick(),
+  });
+  const requests: string[] = [];
+  const events = [
+    floorReadEvent(0, 1),
+    toolCallEvent("mutate", {
+      op: "create",
+      table: "chronicle",
+      patch: { summary: "送信", details: "甲将信交给守夜人。" },
+      evidence: [0],
+    }),
+    toolCallEvent("mutate", {
+      op: "create",
+      table: "chronicle",
+      patch: { summary: "点灯", details: "守夜人点燃灯塔。" },
+      evidence: [1],
+    }),
+    toolCallEvent("submit_proposal", {}),
+    { choices: [{ index: 0, delta: { content: "已记录" }, finish_reason: "stop" }] },
+  ];
+  const request = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    if (String(url) === "/csrf-token") {
+      return Response.json({ token: "test-token" });
+    }
+    if (String(url) !== "/api/backends/chat-completions/generate") {
+      throw new Error("unexpected request");
+    }
+    requests.push(String(init?.body));
+    return new Response("data: " + JSON.stringify(events.shift()) + "\n\ndata: [DONE]\n\n", {
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  });
+  try {
+    const task = await runtime.tasks.submit({ memorySpaceId: id, from: 0, to: 1, blockSize: 2 });
+    await vi.waitFor(
+      async () => expect((await db.memoryFillTasks.get(task.runId))?.status).toBe("succeeded"),
+      { timeout: 5000 },
+    );
+    expect(requests[0]).not.toContain("守夜人点燃灯塔");
+    expect(requests[1]).toContain("守夜人点燃灯塔");
+    const data = await runtime.backup.exportCurrentSpace();
+    const table = data.tables.find((t) => t.key === "chronicle")!;
+    const summary = data.fields.find((f) => f.tableId === table.id && f.key === "summary")!;
+    const rows = data.records.filter((r) => r.tableId === table.id);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      const floor = row.payload[summary.id] === "送信" ? 0 : 1;
+      expect(
+        Object.values(row.fieldEvidence).map((refs) => refs.map((ref) => ref.source_id)),
+      ).toEqual([[floor], [floor]]);
+    }
+  } finally {
+    request.mockRestore();
+  }
+});
+
 describe("关键清理与填表同步交错", () => {
   it.each(["clear-records", "apply-preset"] as const)(
     "%s 核验失败保留助手历史，继续强制同步后才清理",
@@ -2376,9 +2474,15 @@ describe("关键清理与填表同步交错", () => {
         throw new Error("unexpected test request: " + String(url));
       }
       generationCount++;
-      const event = {
-        choices: [{ index: 0, delta: { content: "本批无需新增记忆" }, finish_reason: "stop" }],
-      };
+      const floor = Math.floor((generationCount - 1) / 2);
+      const event =
+        generationCount % 2
+          ? floorReadEvent(floor, floor)
+          : {
+              choices: [
+                { index: 0, delta: { content: "本批无需新增记忆" }, finish_reason: "stop" },
+              ],
+            };
       return new Response("data: " + JSON.stringify(event) + "\n\ndata: [DONE]\n\n", {
         headers: { "Content-Type": "text/event-stream" },
       });
@@ -2395,7 +2499,7 @@ describe("关键清理与填表同步交错", () => {
       const syncing = runtime.forceSyncMemory();
       firstSaveReleased.resolve();
       await verifyStarted.promise;
-      expect(generationCount).toBe(1);
+      expect(generationCount).toBe(2);
       expect((await db.memoryFillTasks.get(task.runId))!.status).toBe("running");
       expect(await runtime.tasks.ledgerStatuses(original.space.id, 0, 1)).toEqual([
         { floor: 0, status: "processed" },
@@ -2409,7 +2513,7 @@ describe("关键清理与填表同步交错", () => {
         },
         { timeout: 5000 },
       );
-      expect(generationCount).toBe(2);
+      expect(generationCount).toBe(4);
       expect(await runtime.tasks.ledgerStatuses(original.space.id, 0, 1)).toEqual([
         { floor: 0, status: "processed" },
         { floor: 1, status: "processed" },
@@ -2707,12 +2811,14 @@ it.each(retryScenarios)("自动任务失败后手动重试（%s）", async (scen
       if (scenario === "未知错误后原地重试") {
         return Response.json({ error: { message: "unknown error" } }, { status: 400 });
       }
-      // 模型执行期间用户改写楼层，提交校验失败后测试历史重试。
-      context.chat = [{ mes: "已编辑的第一问", is_user: true }, ...context.chat!.slice(1)];
+      // 首轮不读取目标楼层，触发批次校验失败后测试历史重试。
     }
-    const event = {
-      choices: [{ index: 0, delta: { content: "无需变更" }, finish_reason: "stop" }],
-    };
+    const event =
+      requests % 2 === 0
+        ? floorReadEvent(requests - 2, requests - 1)
+        : {
+            choices: [{ index: 0, delta: { content: "无需变更" }, finish_reason: "stop" }],
+          };
     return new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`, {
       headers: { "Content-Type": "text/event-stream" },
     });
@@ -2742,10 +2848,11 @@ it.each(retryScenarios)("自动任务失败后手动重试（%s）", async (scen
       await vi.waitFor(async () =>
         expect((await db.memoryFillTasks.get(runId))?.status).toBe("succeeded"),
       );
-      expect(requests).toBe(2);
+      expect(requests).toBe(3);
       expect(runtime.fillTrace.get(spaceId, runId)?.batches[0]?.turns).toMatchObject([
         { turn: 1, attempt: 1, error: expect.any(String) },
-        { turn: 1, attempt: 2, segments: [{ kind: "text", text: "无需变更" }] },
+        { turn: 1, attempt: 2, segments: [{ kind: "tool", name: "read_floors" }] },
+        { turn: 2, attempt: 1, segments: [{ kind: "text", text: "无需变更" }] },
       ]);
       expect(await runtime.tasks.pendingTasks(spaceId)).toEqual([]);
       return;
@@ -2777,7 +2884,7 @@ it.each(retryScenarios)("自动任务失败后手动重试（%s）", async (scen
       await vi.waitFor(async () =>
         expect((await db.memoryFillTasks.get(retried.runId))?.status).toBe("succeeded"),
       );
-      expect(requests).toBe(2);
+      expect(requests).toBe(3);
       return;
     }
     context.chat = [...context.chat!, { mes: "第二问", is_user: true }, { mes: "第二答" }];
@@ -2806,14 +2913,14 @@ it.each(retryScenarios)("自动任务失败后手动重试（%s）", async (scen
     expect(await runtime.tasks.pendingTasks(spaceId)).toMatchObject([
       { runId: waiting.runId, status: "queued" },
     ]);
-    expect(requests).toBe(3);
+    expect(requests).toBe(5);
     expect(runtime.autoFill.canStartTask(waiting)).toBe(false);
 
     await reply();
     await vi.waitFor(async () => {
       expect((await db.memoryFillTasks.get(waiting.runId))?.status).toBe("succeeded");
     });
-    expect(requests).toBe(4);
+    expect(requests).toBe(7);
   } finally {
     runtime.autoFill.stop();
     fetch.mockRestore();

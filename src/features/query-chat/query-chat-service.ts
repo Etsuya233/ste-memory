@@ -9,6 +9,9 @@
  * 发送消息只准备提案；确认提交会再次检查对话归属、预览内容和记录修订。
  * 模型失败以聊天错误展示；锁、会话加载和保存失败继续向调用方传播。
  */
+import type { FillTaskSource } from "../fill-tasks/fill-task.ts";
+import type { CleaningRule } from "../cleaning/cleaning-rules.ts";
+import { createFloorReader } from "../agent/floor-reader.ts";
 import type { SemanticQueryExecutor } from "../semantic-query/semantic-query-session.ts";
 import {
   MemoryCommitPersistenceError,
@@ -46,6 +49,8 @@ export const QUERY_CHAT_TIMEOUT_MS = 5 * 60 * 1000;
 export const QUERY_CHAT_SPACE_SWITCHED_NOTICE = "对话已切换，变更未提交";
 
 export interface QueryChatServiceOptions {
+  readonly source?: FillTaskSource;
+  readonly readCleaningRule?: () => CleaningRule | undefined;
   readonly store: QueryChatStore;
   /** 普通查询和语义 SQL 共用已有查询执行器。 */
   readonly semanticQuery?: SemanticQueryExecutor;
@@ -78,7 +83,7 @@ export class QueryChatService {
   /** 接收消息后先保存输入，再运行模型；结束时统一保存本轮历史、提案和预览。 */
   async run(input: QueryChatRunInput): Promise<void> {
     return this.store.withExclusiveSession(input.sessionId, async (session, signal) => {
-      this.#assertContext(session);
+      const origin = this.#assertContext(session);
       if (!input.text.trim()) {
         throw new Error("消息不能为空");
       }
@@ -104,6 +109,12 @@ export class QueryChatService {
           state: run.proposal,
           history: session.transcript,
           semanticQuery: this.#options.semanticQuery,
+          floors: this.#options.source
+            ? createFloorReader(this.#options.source, this.#options.readCleaningRule?.(), () => {
+                signal.throwIfAborted();
+                this.#assertContext(session, origin.generation);
+              })
+            : undefined,
           confirmationRequired: true,
           readOnly,
           composedMessages: [

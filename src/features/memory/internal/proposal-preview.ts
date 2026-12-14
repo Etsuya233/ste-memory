@@ -26,6 +26,7 @@ export interface MemoryMessageRange {
 /** 预览中的单字段变更（old/new 为提交前后值，null 表示无/清空）。 */
 export interface MemoryProposalPreviewChange {
   readonly field: string;
+  readonly evidence?: readonly number[];
   readonly old: MemoryFieldValue | null;
   readonly new: MemoryFieldValue | null;
 }
@@ -147,6 +148,7 @@ async function previewOperation(
     const values = keyedPayload(operation.patch, fieldKeyById);
     const changes = Object.entries(operation.patch).map(([fieldId, value]) => ({
       field: fieldKeyById.get(fieldId as MemoryFieldId) ?? fieldId,
+      ...(operation.floorEvidence?.[fieldId] ? { evidence: operation.floorEvidence[fieldId] } : {}),
       old: null,
       new: value as MemoryFieldValue | null,
     }));
@@ -184,6 +186,7 @@ async function previewOperation(
   const merged = { ...previous?.payload, ...operation.patch };
   const changes = Object.entries(operation.patch).map(([fieldId, value]) => ({
     field: fieldKeyById.get(fieldId as MemoryFieldId) ?? fieldId,
+    ...(operation.floorEvidence?.[fieldId] ? { evidence: operation.floorEvidence[fieldId] } : {}),
     old: (previous?.payload[fieldId as MemoryFieldId] ?? null) as MemoryFieldValue | null,
     new: value as MemoryFieldValue | null,
   }));

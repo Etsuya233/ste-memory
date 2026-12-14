@@ -12,7 +12,7 @@
  * {{systemDefaultPrompt}} / {{tablesDigest}} 的展开内容来自 Memory 组合器——
  * 摘要格式是工具可用性契约，不在插件侧复制实现（ADR 0006）。
  * {{char_card}} / {{user_card}} / {{msg}} 来自任务提交时快照的 ST 上下文
- * （角色卡描述 / 当前 Persona 描述 / 本块需要总结的消息内容）。
+ * （角色卡描述 / 当前 Persona 描述 / 本块的楼层读取指令或初始化文本）。
  */
 import type {
   ComposedAgentMessage,
@@ -43,7 +43,7 @@ export const AGENT_PRESET_PLACEHOLDER_HINTS: Record<AgentPresetPlaceholderName, 
   char_card:
     "展开为当前角色卡描述（群聊 = 群成员角色卡逐条拼接；卡内 {{char}}/{{user}} 等占位符也展开）",
   user_card: "展开为当前 Persona 描述（ST 用户设定；卡内 {{char}}/{{user}} 等占位符也展开）",
-  msg: "展开为本块需要总结的消息内容（填表任务；引用后不再自动追加块提示词）",
+  msg: "展开为本批的楼层范围和 read_floors 指令，初始化时展开为输入文本。引用后不再自动追加。",
   tablesDigest: "展开为记忆空间表/字段摘要",
   systemDefaultPrompt: "展开为系统默认提示词全文（指令 + 摘要）",
   worldbook: "展开为与任务剧情匹配的世界书条目（ST 扫描，无匹配为空）",
@@ -59,7 +59,7 @@ export interface AgentPromptNames {
  * 占位符展开快照（任务提交时一次快照，块级 {{msg}} 除外）：
  * names = 对话双方名字；charCard / userCard = 角色卡 / Persona 描述文本；
  * worldbookText = 世界书扫描文本（空 = 无世界书/无匹配/降级）；
- * msgText = 本块消息文本（{{msg}} 展开输入，非填表任务 = 空）。
+ * msgText = 本块读取指令或初始化文本（{{msg}} 展开输入，非填表任务 = 空）。
  */
 export interface AgentPromptSnapshot {
   readonly names: AgentPromptNames;

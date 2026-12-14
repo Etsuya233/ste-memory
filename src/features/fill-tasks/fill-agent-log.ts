@@ -8,6 +8,7 @@
  * 轮为空数组）——输出侧与工具结果在同一条事件里成对，无需请求快照，
  * 无需批内去重。
  */
+import { FillAgentTiming, type FillTurnTiming } from "./fill-agent-timing.ts";
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LogAppendInput } from "../logging/log.ts";
@@ -66,6 +67,8 @@ export interface FillAgentTurnLogInput {
   readonly to: number;
   /** 批内轮号（1 基，turn_end 到达顺序） */
   readonly round: number;
+  readonly timing?: FillTurnTiming;
+  readonly toolDurations?: ReadonlyMap<string, number>;
   /** 该轮最终助手消息（thinking/text/stopReason/usage/toolCalls/errorMessage）。 */
   readonly message: AssistantMessage;
   /** 该轮工具执行结果（toolResults，按 toolCallId 与工具调用配对）。 */
@@ -88,6 +91,7 @@ export function fillAgentTurnLog(input: FillAgentTurnLogInput): LogAppendInput {
         ...(task.kind === "floor" ? { block: { from: input.from, to: input.to } } : {}),
         kind: "turn",
         round: input.round,
+        timing: input.timing,
         thinking: thinkingOf(input.message),
         output: textOf(input.message),
         stopReason: input.message.stopReason,
@@ -96,7 +100,7 @@ export function fillAgentTurnLog(input: FillAgentTurnLogInput): LogAppendInput {
           output: input.message.usage.output,
           totalTokens: input.message.usage.totalTokens,
         },
-        tools: turnToolsOf(input.message, input.toolResults),
+        tools: turnToolsOf(input.message, input.toolResults, input.toolDurations),
         ...(input.message.errorMessage === undefined
           ? {}
           : { errorMessage: input.message.errorMessage }),
@@ -126,6 +130,7 @@ interface TurnTool {
   readonly name: string;
   readonly args: Record<string, unknown>;
   readonly result?: string;
+  readonly durationMs?: number;
   readonly isError?: boolean;
 }
 
@@ -133,6 +138,7 @@ interface TurnTool {
 function turnToolsOf(
   message: AssistantMessage,
   toolResults: readonly ToolResultMessage[],
+  durations?: ReadonlyMap<string, number>,
 ): readonly TurnTool[] {
   const calls = message.content.filter(
     (
@@ -150,6 +156,7 @@ function turnToolsOf(
       id: call.id,
       name: call.name,
       args: call.arguments,
+      durationMs: durations?.get(call.id),
       ...(result === undefined
         ? {}
         : { result: toolResultTextOf(result), isError: result.isError }),
@@ -165,6 +172,7 @@ function toolResultTextOf(result: ToolResultMessage): string {
 }
 
 export interface FillAgentTurnCollectorOptions {
+  readonly now?: () => number;
   readonly task: FillTask;
   readonly batch: number;
   readonly from: number;
@@ -174,7 +182,8 @@ export interface FillAgentTurnCollectorOptions {
 }
 
 export interface FillAgentTurnCollector {
-  /** Agent 事件监听（runFillAgent onEvent 通道）；只消费 turn_end。 */
+  readonly startRequest: () => void;
+  /** 监听流式与工具事件，turn_end 时冻结本轮计时。 */
   readonly listener: (event: AgentEvent) => void;
   /** 等已入队轮次行写完：批结束行落库前调用，保证行序 = 批内时间序。 */
   flush(): Promise<void>;
@@ -184,14 +193,17 @@ export function createFillAgentTurnCollector(
   options: FillAgentTurnCollectorOptions,
 ): FillAgentTurnCollector {
   let round = 0;
+  const timer = new FillAgentTiming(options.now);
   // 写入队列：listener 是同步回调、appendLog 异步——串行链保证行序 = 轮次序。
   let queue: Promise<void> = Promise.resolve();
   const listener: FillAgentTurnCollector["listener"] = (event) => {
+    timer.observe(event);
     if (event.type !== "turn_end") {
       return;
     }
     round += 1;
     const currentRound = round;
+    const measured = timer.finish();
     // turn_end 的 message 必为本轮助手消息（循环事件契约：工具执行后与终止轮都发）。
     const message = event.message as AssistantMessage;
     queue = queue.then(() =>
@@ -202,6 +214,7 @@ export function createFillAgentTurnCollector(
           from: options.from,
           to: options.to,
           round: currentRound,
+          ...measured,
           message,
           toolResults: event.toolResults,
         }),
@@ -209,5 +222,5 @@ export function createFillAgentTurnCollector(
     );
   };
   const flush: FillAgentTurnCollector["flush"] = () => queue;
-  return { listener, flush };
+  return { listener, flush, startRequest: () => timer.startRequest() };
 }

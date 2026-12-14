@@ -152,6 +152,143 @@ describe("createFillAgentTurnCollector（ADR 0016「上下文 + 轮次」形态�
     ]);
   });
 
+  it("按流事件计时，多工具重叠只计一次，工具消息不重置请求间隔", async () => {
+    const rows: LogAppendInput[] = [];
+    let time = 0;
+    const { listener, startRequest, flush } = createFillAgentTurnCollector({
+      task: floorTask(),
+      batch: 1,
+      from: 0,
+      to: 1,
+      now: () => time,
+      appendLog: async (row) => {
+        rows.push(row);
+      },
+    });
+    const message = assistantMessage(
+      [toolCallMessage("a", "query_records", {}), toolCallMessage("b", "query_records", {})],
+      "toolUse",
+    );
+    startRequest();
+    time = 10;
+    listener({ type: "message_start", message });
+    listener({
+      type: "message_update",
+      message,
+      assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "", partial: message },
+    });
+    time = 40;
+    listener({
+      type: "message_update",
+      message,
+      assistantMessageEvent: { type: "toolcall_start", contentIndex: 0, partial: message },
+    });
+    time = 90;
+    listener({ type: "message_end", message });
+    time = 92;
+    listener({
+      type: "tool_execution_start",
+      toolName: "query_records",
+      toolCallId: "a",
+      args: {},
+    });
+    time = 95;
+    listener({
+      type: "tool_execution_start",
+      toolName: "query_records",
+      toolCallId: "b",
+      args: {},
+    });
+    time = 100;
+    listener({
+      type: "tool_execution_end",
+      toolName: "query_records",
+      toolCallId: "a",
+      result: {},
+      isError: false,
+    });
+    time = 105;
+    listener({
+      type: "tool_execution_end",
+      toolName: "query_records",
+      toolCallId: "b",
+      result: {},
+      isError: false,
+    });
+    listener({
+      type: "message_end",
+      message: {
+        role: "toolResult",
+        toolName: "query_records",
+        toolCallId: "b",
+        isError: false,
+        content: [],
+        timestamp: 105,
+      },
+    });
+    listener(turnEndEvent(message));
+    time = 110;
+    startRequest();
+    const error = assistantMessage([], "error", "503");
+    time = 135;
+    listener({ type: "message_end", message: error });
+    listener(turnEndEvent(error));
+    await flush();
+    expect(JSON.parse(rows[0]!.text)).toMatchObject({
+      timing: {
+        requestGapMs: null,
+        firstTokenMs: 40,
+        generationMs: 50,
+        requestMs: 90,
+        toolsMs: 13,
+      },
+      tools: [{ durationMs: 8 }, { durationMs: 10 }],
+    });
+    expect(JSON.parse(rows[1]!.text).timing).toEqual({
+      requestGapMs: 20,
+      firstTokenMs: null,
+      generationMs: null,
+      requestMs: 25,
+      toolsMs: 0,
+    });
+  });
+
+  it.each(["text_delta", "thinking_delta", "toolcall_delta"] as const)(
+    "以首个非空 %s 计首字延迟，后续输出不覆盖",
+    async (type) => {
+      let time = 0;
+      const rows: LogAppendInput[] = [];
+      const c = createFillAgentTurnCollector({
+        task: floorTask(),
+        batch: 1,
+        from: 0,
+        to: 1,
+        now: () => time,
+        appendLog: async (row) => {
+          rows.push(row);
+        },
+      });
+      const message = assistantMessage([textMessage("回答")], "stop");
+      c.startRequest();
+      for (time of [5, 8]) {
+        c.listener({
+          type: "message_update",
+          message,
+          assistantMessageEvent: { type, contentIndex: 0, delta: "字", partial: message },
+        });
+      }
+      time = 20;
+      c.listener({ type: "message_end", message });
+      c.listener(turnEndEvent(message));
+      await c.flush();
+      expect(JSON.parse(rows[0]!.text).timing).toMatchObject({
+        firstTokenMs: 5,
+        generationMs: 15,
+        requestMs: 20,
+      });
+    },
+  );
+
   it("轮次行按事件到达顺序递增（写入队列保序）", async () => {
     const rows: LogAppendInput[] = [];
     const collected = collector(rows);

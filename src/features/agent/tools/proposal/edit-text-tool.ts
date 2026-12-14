@@ -17,6 +17,7 @@ const target = {
 const parameters = Type.Object(
   {
     ...target,
+    evidence: Type.Optional(Type.Array(Type.Integer({ minimum: 0 }), { minItems: 1 })),
     op: Type.Union([Type.Literal("append"), Type.Literal("replace")]),
     text: Type.Optional(Type.String({ minLength: 1 })),
     oldText: Type.Optional(Type.String({ minLength: 1 })),
@@ -73,7 +74,9 @@ export function createEditTextTool(
     executionMode: "sequential",
     async execute(id, params) {
       const table = findTableInDigest(deps.digest, params.table);
-      if (!table) throw new ProposalToolError(`表 key「${params.table}」不存在或未启用`);
+      if (!table) {
+        throw new ProposalToolError(`表 key「${params.table}」不存在或未启用`);
+      }
       const field = findFieldInDigest(table, params.field);
       if (!field || (field.type !== "short_text" && field.type !== "long_text")) {
         throw new ProposalToolError(
@@ -87,7 +90,9 @@ export function createEditTextTool(
         paging: { page: 1, pageSize: 1 },
       });
       const record = page.records[0];
-      if (!record) throw new ProposalToolError(`记录 ${params.recordId} 不存在`);
+      if (!record) {
+        throw new ProposalToolError(`记录 ${params.recordId} 不存在`);
+      }
       if (record.revisionId !== params.expectedRevisionId) {
         throw new ProposalToolError("记录修订已变化，请重新查询最新 revisionId 后编辑");
       }
@@ -95,8 +100,9 @@ export function createEditTextTool(
         (operation) =>
           operation.tableKey === params.table && operation.recordId === params.recordId,
       );
-      if (pending?.op === "delete")
+      if (pending?.op === "delete") {
         throw new ProposalToolError("该记录已在提案中删除，不能编辑文本");
+      }
       const current =
         pending && Object.hasOwn(pending.patch, params.field)
           ? pending.patch[params.field]
@@ -104,7 +110,9 @@ export function createEditTextTool(
       const previous = current == null ? "" : (current as string);
       let value: string;
       if (params.op === "append") {
-        if (!params.text) throw new ProposalToolError("append 需要非空 text");
+        if (!params.text) {
+          throw new ProposalToolError("append 需要非空 text");
+        }
         value = previous.length > 0 ? `${previous}\n${params.text}` : params.text;
       } else {
         if (!params.oldText || params.newText === undefined) {
@@ -124,6 +132,7 @@ export function createEditTextTool(
         recordId: params.recordId,
         expectedRevisionId: params.expectedRevisionId,
         patch: { [params.field]: value },
+        ...(params.evidence ? { evidence: params.evidence } : {}),
       });
       const details = {
         ...written,

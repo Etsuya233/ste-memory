@@ -1,13 +1,7 @@
 /**
  * 处理块适配（ticket 13）：把来源消息块翻译成 Agent 的输入形态。
  *
- * 稿件块输入组装：楼层消息 → 证据 + 块提示词文本（
- * 两个应用互不依赖，只共享 Memory 领域词汇）：
- * - 块证据：reference 模式指向来源存储（source_type + source_id），内容不重复落库；
- *   已注册过证据的来源复用既有证据行（同源唯一），只为本块首次处理的来源新造证据；
- * - 块提示词：把块消息整理为本轮用户消息，模型只管看内容对表操作；
- * - 任务输入默认 = 原始消息内容；内容清洗（ticket 22 / ADR 0011）由
- *   FillTaskService 在调用本模块前套用（本模块只做纯变换）。
+ * 楼层任务通过 read_floors 获取清洗后的正文。这里只生成引用证据、初始化提示词和世界书扫描输入。
  */
 import type { MemoryEvidence, MemoryEvidenceId, MemorySpaceId } from "../memory/index.ts";
 import { EVIDENCE_FLOOR_SOURCE_TYPE } from "../../constants.ts";

@@ -1,4 +1,4 @@
-import type { MemoryRevisionSource, MemorySpaceId } from "../domain/index.ts";
+import type { MemoryEvidence, MemoryRevisionSource, MemorySpaceId } from "../domain/index.ts";
 import type { MemoryProposalSubmission } from "./proposal-preview.ts";
 import {
   commitMemoryRecordMutationBatch,
@@ -20,7 +20,22 @@ export async function commitMemoryProposalBatch(
   memorySpaceId: MemorySpaceId,
   submission: MemoryProposalSubmission,
   revisionSource: MemoryRevisionSource,
+  references: ReadonlyMap<number, MemoryEvidence> = new Map(),
 ): Promise<MemoryRecordMutationResult> {
+  const resolve = (fields?: Readonly<Record<string, readonly number[]>>) =>
+    fields &&
+    Object.fromEntries(
+      Object.entries(fields).map(([field, floors]) => [
+        field,
+        floors.map((floor) => {
+          const ref = references.get(floor);
+          if (!ref) {
+            throw new Error("找不到楼层证据 " + floor);
+          }
+          return ref;
+        }),
+      ]),
+    );
   const operations: MemoryRecordMutationOperation[] = [
     ...submission.batch.create.map((operation) => ({
       type: "create" as const,
@@ -28,9 +43,12 @@ export async function commitMemoryProposalBatch(
       tempId: operation.tempId,
       patch: operation.patch,
       source: AGENT_RECORD_SOURCE,
+      fieldEvidence: resolve(operation.floorEvidence),
     })),
     ...submission.batch.update.map((operation) => ({
       type: "update" as const,
+      evidencePatch: resolve(operation.floorEvidence) ?? {},
+      partialFields: operation.partialFields,
       tableId: operation.tableId,
       recordId: operation.recordId,
       expectedRevisionId: operation.expectedRevisionId,

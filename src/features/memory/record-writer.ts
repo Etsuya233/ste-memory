@@ -1,3 +1,4 @@
+import { EVIDENCE_FLOOR_SOURCE_TYPE } from "../../constants.ts";
 import {
   derivedDisplayTemplate,
   DomainError,
@@ -242,16 +243,43 @@ export class MemoryRecordService {
   }
 
   /** 提案与手动修改共用提交规则；调用方可将此操作与台账更新放入同一事务。 */
-  commitProposal(
+  async commitProposal(
     memorySpaceId: MemorySpaceId,
     proposal: MemoryProposalSubmission,
     revisionSource: MemoryRevisionSource,
   ): Promise<MemoryRecordMutationResult> {
+    const floors = new Set(
+      [...proposal.batch.create, ...proposal.batch.update].flatMap((op) =>
+        Object.values(op.floorEvidence ?? {}).flat(),
+      ),
+    );
+    const references = new Map<number, MemoryEvidence>();
+    for (const item of proposal.evidence) {
+      if (item.source_type === EVIDENCE_FLOOR_SOURCE_TYPE && typeof item.source_id === "number") {
+        references.set(item.source_id, item);
+      }
+    }
+    const missing = [...floors].filter((floor) => !references.has(floor));
+    const evidence = [...proposal.evidence];
+    if (missing.length) {
+      const resolved = await this.resolveFieldEvidence(memorySpaceId, {
+        floors: missing.map((source_id) => ({
+          source_type: EVIDENCE_FLOOR_SOURCE_TYPE,
+          source_id,
+          storage_mode: "reference" as const,
+        })),
+      });
+      evidence.push(...resolved.createdEvidence);
+      for (const entry of resolved.fieldEvidence.floors!) {
+        references.set(entry.source_id as number, entry);
+      }
+    }
     return commitMemoryProposalBatch(
       this.mutationContext(),
       memorySpaceId,
-      proposal,
+      { ...proposal, evidence },
       revisionSource,
+      references,
     );
   }
 

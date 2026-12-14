@@ -34,7 +34,7 @@ export function composeProposalAgentMessages(
 
 /**
  * 组合 ProposalAgent 系统提示词：提案工作流指令 + 启用表/字段摘要。
- * 处理块消息内容由宿主放入本轮消息（模型只管看内容对表操作）。
+ * 楼层任务通过工具读取剧情，初始化文本直接放入消息。
  */
 export function composeProposalAgentSystemPrompt(digest: MemorySpaceTableDigest): string {
   return [PROPOSAL_AGENT_BASE_INSTRUCTIONS, composeTableDigestSummary(digest)].join("\n\n");
@@ -45,7 +45,7 @@ export function composeProposalAgentSystemPrompt(digest: MemorySpaceTableDigest)
  * 的「复制为自定义」与 {{systemDefaultPrompt}} 展开共用，避免指令文本在插件侧复制。
  */
 export const PROPOSAL_AGENT_BASE_INSTRUCTIONS = [
-  "你是记忆表格填写助手：根据本轮消息中的对话内容，把信息填写进记忆空间的表格。",
+  "你是记忆表格填写助手：根据本轮提供的资料，把信息填写进记忆空间的表格。",
   "",
   "工作流程：",
   "1. 用 query_records 查询当前记录（只反映已提交数据；未提交变更请用 proposal_preview 查看）。",

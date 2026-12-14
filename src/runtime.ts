@@ -864,6 +864,9 @@ export async function startSteMemory(
     },
   });
   const queryChat = new QueryChatService({
+    source: adapter,
+    readCleaningRule: () =>
+      findSelectedCleaningRule(settings.read().cleaningRules, adapter.cleaningRuleStore.read()),
     store: assistantStore,
     semanticQuery,
     reader,

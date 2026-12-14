@@ -1,3 +1,4 @@
+import { createFloorReader } from "../agent/floor-reader.ts";
 import { defaultIdFactory } from "../../common/id.ts";
 import { TaskActivity } from "../task-activity.ts";
 /**
@@ -39,7 +40,7 @@ import {
   composeBlockMessagesText,
   composeBlockPrompt,
 } from "./fill-task-block.ts";
-import { applyCleaningRule, type CleaningRule } from "../cleaning/cleaning-rules.ts";
+import type { CleaningRule } from "../cleaning/cleaning-rules.ts";
 import { EVIDENCE_INIT_SOURCE_TYPE } from "../../constants.ts";
 import {
   createFillAgentTurnCollector,
@@ -813,9 +814,10 @@ export class FillTaskService {
             control.controller.signal.throwIfAborted();
             if (
               task.kind === "floor" &&
-              JSON.stringify(messages) !== JSON.stringify(this.#source.messagesInRange(from, to))
+              JSON.stringify(messages.map((m) => m.floor)) !==
+                JSON.stringify(this.#source.messagesInRange(from, to).map((m) => m.floor))
             ) {
-              throw new Error("填表输入消息已变化，本批修改已撤销，请重新填表");
+              throw new Error("填表目标楼层已缺失或增加，本批修改已撤销，请重新填表");
             }
           };
           await this.#processBlock(
@@ -987,17 +989,20 @@ export class FillTaskService {
       if (rawMessages.length === 0) {
         throw new Error(`消息块 [${from}, ${to}] 内没有可处理的消息`);
       }
-      // 清洗只作用于来源层标记为 AI 输出的消息；用户消息、系统消息与初始化文本保持原文。
-      const messages =
-        cleaningRule === undefined
-          ? rawMessages
-          : rawMessages.map((message) =>
-              message.options?.needCleaning === true
-                ? {
-                    ...message,
-                    content: applyCleaningRule(message.content, cleaningRule),
-                  }
-                : message,
+      const messages = rawMessages;
+      const floors =
+        task.kind === "init"
+          ? undefined
+          : createFloorReader(
+              this.#source,
+              cleaningRule,
+              () => {
+                signal.throwIfAborted();
+                if (task.chatId !== null && this.#source.chatId() !== task.chatId) {
+                  throw new Error("对话已切换");
+                }
+              },
+              { from, to, messages },
             );
       // 证据：楼层任务 = 同源唯一 reference（楼层）；初始化任务 = 单条 snapshot
       // （source_type init、source_id runId、内容 = initText 原文——清洗只作用于
@@ -1022,10 +1027,12 @@ export class FillTaskService {
               messages,
             );
       // 编排（ADR 0024 组装迁移）：digest 块内构建一次，同时喂消息展开与工具装配；
-      // 活动预设 → composePresetMessages 纯函数展开（{{msg}} 输入 = 本块消息文本）；
+      // 活动预设 → composePresetMessages 纯函数展开（{{msg}} 输入 = 本块读取指令或初始化文本）；
       // 缺省 → 核心默认提示词文本函数（composeProposalAgentMessages，与预设展开
       // 同形状——单条 system 消息）。
-      const msgText = composeBlockMessagesText(from, to, messages);
+      const msgText = floors
+        ? `请用 read_floors 读取第 ${from} 到 ${to} 楼（含首尾，共 ${messages.length} 条），全部读完后更新记忆表格。可回查更早楼层。无需变更时也必须读完。`
+        : composeBlockMessagesText(from, to, messages);
       const digest = await buildMemorySpaceTableDigest(session.reader, task.memorySpaceId);
       const composed: readonly ComposedAgentMessage[] =
         promptContext === undefined
@@ -1034,7 +1041,7 @@ export class FillTaskService {
               ...promptContext.snapshot,
               msgText,
             })(digest);
-      // 预设引用 {{msg}} = 用户接管消息编排：块内容只出现在占位符展开处，本轮
+      // 预设引用 {{msg}} 时按预设位置放置楼层读取指令或初始化文本，本轮
       // 消息为空；未引用保持旧行为：块提示词作为本轮用户消息。
       const runMessages: AgentMessage[] =
         promptContext !== undefined && containsMsgReference(promptContext.preset)
@@ -1042,7 +1049,9 @@ export class FillTaskService {
           : [
               {
                 role: "user",
-                content: [{ type: "text", text: composeBlockPrompt(from, to, messages) }],
+                content: [
+                  { type: "text", text: floors ? msgText : composeBlockPrompt(from, to, messages) },
+                ],
                 timestamp: Date.now(),
               },
             ];
@@ -1064,8 +1073,16 @@ export class FillTaskService {
         `填表任务 ${task.runId} 批次 ${batch} Agent 上下文日志写入失败`,
       );
       // 组装模块 run（每个块一次完整 Agent 循环；result 形状对齐 ProposalAgentRunResult）。
+      const timedConnection = (connection: LlmPort): LlmPort => ({
+        model: connection.model,
+        getApiKey: connection.getApiKey,
+        streamFn: (...args) => {
+          collector.startRequest();
+          return connection.streamFn(...args);
+        },
+      });
       const result = await runFillAgent({
-        llm: control.llm,
+        llm: timedConnection(control.llm),
         reader: session.reader,
         ports: session.ports,
         taskWriter: session.recordWriter,
@@ -1076,6 +1093,7 @@ export class FillTaskService {
         messages: runMessages,
         messageRange: { from, to },
         evidence,
+        floors,
         timeoutMs: this.#readAgentTimeoutMs(),
         onEvent: (event) => {
           collector.listener(event);
@@ -1103,7 +1121,7 @@ export class FillTaskService {
                 await checkRetry();
                 control.llm = connection;
               }
-              return connection;
+              return connection ? timedConnection(connection) : undefined;
             } finally {
               retrySignal.removeEventListener("abort", cancel);
               control.resume = undefined;

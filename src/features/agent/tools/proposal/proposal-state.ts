@@ -9,6 +9,8 @@ export interface ProposalStateOperation {
   readonly tempId?: string;
   readonly recordId?: string;
   readonly expectedRevisionId?: string;
+  readonly partialFields?: readonly string[];
+  readonly sources?: Readonly<Record<string, readonly number[]>>;
   readonly patch: Readonly<Record<string, MemoryFieldValue>>;
 }
 
@@ -110,11 +112,9 @@ export class ProposalState {
     if (index >= 0) {
       const existing = this.#operations[index]!;
       const operation = {
-        ...input,
-        patch:
-          existing.op === "update" && input.op === "update"
-            ? { ...existing.patch, ...input.patch }
-            : input.patch,
+        ...(existing.op === "update" && input.op === "update"
+          ? mergeUpdates(existing, input)
+          : input),
         mutationId: existing.mutationId,
       };
       this.#operations[index] = operation;
@@ -156,6 +156,39 @@ export class ProposalState {
       throw new Error("提案已提交并冻结，不能再修改；请直接结束对话");
     }
   }
+}
+
+// 覆盖字段时替换来源，局部编辑保留前一次提案中的依据。
+function mergeUpdates(
+  existing: ProposalStateOperation,
+  input: ProposalStateOperationInput,
+): ProposalStateOperationInput {
+  const sources = { ...existing.sources };
+  const partial = new Set(existing.partialFields);
+  for (const key of Object.keys(input.patch)) {
+    if (input.partialFields?.includes(key)) {
+      if (!Object.hasOwn(existing.patch, key)) {
+        partial.add(key);
+      }
+      const refs = [...(sources[key] ?? []), ...(input.sources?.[key] ?? [])];
+      if (refs.length) {
+        sources[key] = [...new Set(refs)];
+      }
+    } else {
+      partial.delete(key);
+      if (input.sources?.[key]) {
+        sources[key] = input.sources[key];
+      } else {
+        delete sources[key];
+      }
+    }
+  }
+  return {
+    ...input,
+    patch: { ...existing.patch, ...input.patch },
+    ...(partial.size ? { partialFields: [...partial] } : {}),
+    ...(Object.keys(sources).length ? { sources } : {}),
+  };
 }
 
 /** 同表同标识判定：create 按 tempId（批次内全局唯一），update/delete 按 recordId。 */

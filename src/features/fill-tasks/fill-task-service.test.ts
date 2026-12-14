@@ -116,11 +116,24 @@ function textOf(message: { readonly role: string; readonly content: unknown }): 
 }
 
 /** 填表 Agent 脚本：每块 mutate(create characters 云烬) → preview → submit → 自然结束。 */
+function readBlock(context: Context) {
+  const range = /读取第 (\d+) 到 (\d+) 楼/.exec(JSON.stringify(context.messages));
+  return range
+    ? [toolCallMessage("read", "read_floors", { from: Number(range[1]), to: Number(range[2]) })]
+    : [];
+}
+function readThenStop(context: Context) {
+  const calls = readBlock(context);
+  return calls.length && !lastToolResult(context)
+    ? assistantMessage(calls, "toolUse")
+    : assistantMessage([textMessage("无需变更")], "stop");
+}
 function scriptedFillAgent() {
   return scriptedStreamFn((context) => {
     if (!lastToolResult(context)) {
       return assistantMessage(
         [
+          ...readBlock(context),
           toolCallMessage("call-1", MUTATE_TOOL_NAME, {
             op: "create",
             table: "characters",
@@ -136,7 +149,7 @@ function scriptedFillAgent() {
 }
 
 function emptyProposalAgent() {
-  return scriptedStreamFn(() => assistantMessage([textMessage("无需变更")], "stop"));
+  return scriptedStreamFn(readThenStop);
 }
 
 function failingAgent(errorMessage: string) {
@@ -155,6 +168,7 @@ function unconfirmedBatch(batch = 1) {
       if (current === batch) {
         return assistantMessage(
           [
+            ...readBlock(context),
             toolCallMessage("unfinished", MUTATE_TOOL_NAME, {
               op: "create",
               table: "characters",
@@ -585,7 +599,102 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     ]);
   });
 
-  it("任务输入 = 原始消息内容：提示词原样包含格式化标记，不套清洗规则", async () => {
+  it("回查历史不推进进度，拒绝未读证据，追加经历保留旧依据，查询返回字段楼层", async () => {
+    const streamFn = scriptedStreamFn((context) => {
+      const last = lastToolResult(context);
+      if (!last) {
+        return assistantMessage(
+          [
+            toolCallMessage("read", "read_floors", { from: 2, to: 3 }),
+            toolCallMessage("bad", "mutate", {
+              op: "create",
+              table: "characters",
+              patch: { name: "不应写入" },
+              evidence: [1],
+            }),
+          ],
+          "toolUse",
+        );
+      }
+      if (last.toolCallId === "bad") {
+        expect(last.isError).toBe(true);
+        expect(textOf(last)).toContain("read_floors");
+        return assistantMessage(
+          [
+            toolCallMessage("history", "read_floors", { from: 0, to: 0 }),
+            toolCallMessage("create", "mutate", {
+              op: "create",
+              table: "characters",
+              patch: { name: "云烬", background: "相识" },
+              evidence: [0, 2],
+            }),
+          ],
+          "toolUse",
+        );
+      }
+      if (last.toolCallId === "create") {
+        const { recordId, revisionId } = JSON.parse(textOf(last));
+        return assistantMessage(
+          [
+            toolCallMessage("edit", "edit_text", {
+              op: "append",
+              table: "characters",
+              recordId,
+              expectedRevisionId: revisionId,
+              field: "background",
+              text: "重逢",
+              evidence: [2, 3],
+            }),
+            toolCallMessage("query", "query_records", { table: "characters" }),
+          ],
+          "toolUse",
+        );
+      }
+      if (last.toolCallId === "query") {
+        expect(JSON.parse(textOf(last)).records).toMatchObject([
+          { evidence: { name: [0, 2], background: [0, 2, 3] } },
+        ]);
+        return assistantMessage([toolCallMessage("finish", "submit_proposal", {})], "toolUse");
+      }
+      return assistantMessage([textMessage("完成")], "stop");
+    });
+    const h = await createHarness({ streamFn });
+    const task = await h.service.submit({ memorySpaceId: h.spaceId, from: 2, to: 3 });
+    expect(await waitForTerminal(h, task.runId)).toMatchObject({
+      status: "succeeded",
+      errorMessage: null,
+    });
+    expect(await h.ledger.processedCount(h.spaceId, 0, 1)).toBe(0);
+    expect(await h.ledger.processedCount(h.spaceId, 2, 3)).toBe(2);
+    const snapshot = (await h.services.memoryStore.snapshot(h.spaceId))!;
+    expect(snapshot.evidence.map((ref) => ref.source_id).sort()).toEqual([0, 2, 3]);
+    expect(snapshot.records).toHaveLength(1);
+  });
+  it("漏读时拒绝完成并回滚已暂存的变更和进度", async () => {
+    const streamFn = scriptedStreamFn((context) =>
+      lastToolResult(context)
+        ? assistantMessage([textMessage("结束")], "stop")
+        : assistantMessage(
+            [
+              toolCallMessage("r", "read_floors", { from: 0, to: 0 }),
+              toolCallMessage("m", "mutate", {
+                op: "create",
+                table: "characters",
+                patch: { name: "甲" },
+                evidence: [0],
+              }),
+              toolCallMessage("s", "submit_proposal", {}),
+            ],
+            "toolUse",
+          ),
+    );
+    const h = await createHarness({ streamFn });
+    const task = await h.service.submit({ memorySpaceId: h.spaceId, from: 0, to: 1 });
+    expect((await waitForTerminal(h, task.runId)).errorMessage).toContain("补读遗漏楼层：1");
+    expect((await h.services.memoryStore.snapshot(h.spaceId))!.records).toHaveLength(0);
+    expect(await h.ledger.processedCount(h.spaceId, 0, 1)).toBe(0);
+  });
+  it("首轮只给范围，读取工具返回未清洗的原文", async () => {
     const streamFn = emptyProposalAgent();
     const harness = await createHarness({ streamFn });
     const { service, spaceId } = harness;
@@ -593,14 +702,16 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     const view = await service.submit({ memorySpaceId: spaceId, from: 0, to: 1 });
     await waitForTerminal(harness, view.runId);
 
-    // 第一轮（块 0-1）的提示词包含楼层 1 的原文标记
+    // 第一轮不包含原文
     const firstTurn = streamFn.contexts[0]!;
     const content = firstTurn.messages[0]!.content as readonly { type: string; text?: string }[];
     const text = content
       .filter((block) => block.type === "text")
       .map((block) => block.text ?? "")
       .join("");
-    expect(text).toContain("[1] 鲍勃：[reg] 原始内容 **带标记**");
+    expect(text).toContain("read_floors");
+    expect(text).not.toContain("原始内容");
+    expect(textOf(lastToolResult(streamFn.contexts[1]!)!)).toContain("[reg] 原始内容 **带标记**");
   });
 
   it("块失败：当前批台账标记出错、任务 failed 并停止，失败原因可读", async () => {
@@ -681,6 +792,7 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
       }
       return assistantMessage(
         [
+          ...readBlock(context),
           toolCallMessage("call-1", MUTATE_TOOL_NAME, {
             op: "create",
             table: "characters",
@@ -1042,7 +1154,7 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     let seenSystemPrompt: string | undefined;
     const stream = scriptedStreamFn((context) => {
       seenSystemPrompt = context.systemPrompt;
-      return assistantMessage([textMessage("确认无需变更")], "stop");
+      return readThenStop(context);
     });
     const harness = await createHarness({
       streamFn: stream,
@@ -1070,7 +1182,7 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     let seenSystemPrompt: string | undefined;
     const stream = scriptedStreamFn((context) => {
       seenSystemPrompt = context.systemPrompt;
-      return assistantMessage([textMessage("确认无需变更")], "stop");
+      return readThenStop(context);
     });
     const harness = await createHarness({
       streamFn: stream,
@@ -1094,8 +1206,10 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
   it("createPromptContext：{{msg}} 引用时本轮消息为空，块内容只经占位符展开", async () => {
     let seenMessages: readonly { readonly role: string; readonly text: string }[] = [];
     const stream = scriptedStreamFn((context) => {
-      seenMessages = context.messages.map((m) => ({ role: m.role, text: textOf(m) }));
-      return assistantMessage([textMessage("确认无需变更")], "stop");
+      if (!lastToolResult(context)) {
+        seenMessages = context.messages.map((m) => ({ role: m.role, text: textOf(m) }));
+      }
+      return readThenStop(context);
     });
     const harness = await createHarness({
       streamFn: stream,
@@ -1114,8 +1228,8 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     // 没有追加的块提示词（{{msg}} 接管）
     expect(seenMessages.map((m) => m.role)).toEqual(["user"]);
     expect(seenMessages[0]!.text).toContain("请总结：");
-    expect(seenMessages[0]!.text).toContain("[0] 爱丽丝：消息 1");
-    expect(seenMessages[0]!.text).toContain("[1] 鲍勃：[reg] 原始内容 **带标记**");
+    expect(seenMessages[0]!.text).toContain("read_floors 读取第 0 到 1 楼");
+    expect(seenMessages[0]!.text).not.toContain("原始内容");
     expect(seenMessages[0]!.text).not.toContain("请依据这些消息更新记忆表格");
     // system 消息内容进入 system prompt（对话消息不含 system 角色）
     expect(seenMessages.some((m) => m.role === "system")).toBe(false);
@@ -1124,8 +1238,10 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
   it("createPromptContext：编排 user/assistant 消息作为对话前缀，块提示词追加在最后", async () => {
     let seenMessages: readonly { readonly role: string; readonly text: string }[] = [];
     const stream = scriptedStreamFn((context) => {
-      seenMessages = context.messages.map((m) => ({ role: m.role, text: textOf(m) }));
-      return assistantMessage([textMessage("确认无需变更")], "stop");
+      if (!lastToolResult(context)) {
+        seenMessages = context.messages.map((m) => ({ role: m.role, text: textOf(m) }));
+      }
+      return readThenStop(context);
     });
     const harness = await createHarness({
       streamFn: stream,
@@ -1143,14 +1259,14 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     expect(seenMessages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
     expect(seenMessages[0]!.text).toBe("开场设定问题");
     expect(seenMessages[1]!.text).toBe("开场回答");
-    expect(seenMessages[2]!.text).toContain("以下是需要处理的对话消息（消息 0 到 0，共 1 条）：");
+    expect(seenMessages[2]!.text).toContain("read_floors 读取第 0 到 0 楼");
   });
 
   it("createPromptContext 缺省：使用核心默认提示词（system prompt 为默认指令）", async () => {
     let seenSystemPrompt: string | undefined;
     const stream = scriptedStreamFn((context) => {
       seenSystemPrompt = context.systemPrompt;
-      return assistantMessage([textMessage("确认无需变更")], "stop");
+      return readThenStop(context);
     });
     const harness = await createHarness({ streamFn: stream });
     const view = await harness.service.submit({ memorySpaceId: harness.spaceId, from: 0, to: 0 });
@@ -1162,8 +1278,10 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
   it("assistant 结尾预设直接进入 run（守卫已删）：{{msg}} 接管 + 无 user 消息不报错", async () => {
     let seenMessages: readonly { readonly role: string; readonly text: string }[] = [];
     const stream = scriptedStreamFn((context) => {
-      seenMessages = context.messages.map((m) => ({ role: m.role, text: textOf(m) }));
-      return assistantMessage([textMessage("确认无需变更")], "stop");
+      if (!lastToolResult(context)) {
+        seenMessages = context.messages.map((m) => ({ role: m.role, text: textOf(m) }));
+      }
+      return readThenStop(context);
     });
     const harness = await createHarness({
       streamFn: stream,
@@ -1180,7 +1298,7 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     // 任务成功：assistant 结尾的编排消息直接进入 run（不再抛「最后一条必须 user」）
     expect(terminal.status).toBe("succeeded");
     expect(seenMessages.map((m) => m.role)).toEqual(["assistant"]);
-    expect(seenMessages[0]!.text).toContain("[0] 爱丽丝：消息 1");
+    expect(seenMessages[0]!.text).toContain("read_floors 读取第 0 到 1 楼");
     expect(seenMessages[0]!.text).not.toContain("请依据这些消息更新记忆表格");
   });
 });
@@ -1188,19 +1306,11 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
 /** 捕获每块喂给 Agent 的块提示词全文。 */
 function capturePrompts(onPrompt: (text: string) => void) {
   return scriptedStreamFn((context) => {
-    for (const message of context.messages) {
-      if (message.role !== "user") {
-        continue;
-      }
-      for (const part of message.content) {
-        if (typeof part === "string") {
-          onPrompt(part);
-        } else if (part.type === "text") {
-          onPrompt(part.text);
-        }
-      }
+    const result = lastToolResult(context);
+    if (result) {
+      onPrompt(textOf(result));
     }
-    return assistantMessage([textMessage("确认无需变更")], "stop");
+    return readThenStop(context);
   });
 }
 
@@ -1782,7 +1892,7 @@ describe("FillTaskService 填表生命周期行流（issue 02 / ADR 0016）", ()
     expect(harness.persistence.getStatus("character:story").kind).toBe("failed");
   });
 
-  it("提交前输入原文变化回滚，当前批标记失败", async () => {
+  it("提交前原文变化仍按已读楼层提交", async () => {
     let changed = false;
     const source: FillTaskSource = {
       chatId: () => "story",
@@ -1803,9 +1913,10 @@ describe("FillTaskService 填表生命周期行流（issue 02 / ADR 0016）", ()
     const harness = await createHarness({ source, streamFn });
     await harness.ledger.markProcessed(harness.spaceId, [0]);
     const view = await harness.service.submit({ memorySpaceId: harness.spaceId, from: 0, to: 1 });
-    expect((await waitForTerminal(harness, view.runId)).errorMessage).toContain("输入消息已变化");
-    expect((await harness.services.memoryStore.snapshot(harness.spaceId))!.records.length).toBe(0);
-    expect(await harness.ledger.processedCount(harness.spaceId, 0, 1)).toBe(0);
+    expect((await waitForTerminal(harness, view.runId)).status).toBe("succeeded");
+    expect(changed).toBe(true);
+    expect((await harness.services.memoryStore.snapshot(harness.spaceId))!.records.length).toBe(1);
+    expect(await harness.ledger.processedCount(harness.spaceId, 0, 1)).toBe(2);
   });
 
   it("任务内创建返回真实ID，成功批次发布快照，后续批次可读，当前批修改保持隔离", async () => {
@@ -1817,7 +1928,10 @@ describe("FillTaskService 填表生命周期行流（issue 02 / ADR 0016）", ()
       if (!last) {
         block++;
         return assistantMessage(
-          [toolCallMessage("query", QUERY_RECORDS_TOOL_NAME, { table: "characters" })],
+          [
+            ...readBlock(context),
+            toolCallMessage("query", QUERY_RECORDS_TOOL_NAME, { table: "characters" }),
+          ],
           "toolUse",
         );
       }
@@ -1903,6 +2017,7 @@ describe("FillTaskService 填表 Agent 决策行（ADR 0016「上下文 + 轮次
       if (!lastToolResult(context)) {
         const message = assistantMessage(
           [
+            ...readBlock(context),
             thinkingMessage("先查一遍角色表"),
             textMessage("先确认现有角色"),
             toolCallMessage("call-1", QUERY_RECORDS_TOOL_NAME, { table: "characters" }),
@@ -1954,8 +2069,8 @@ describe("FillTaskService 填表 Agent 决策行（ADR 0016「上下文 + 轮次
 
     // 上下文行：systemPrompt 快照 + 预设消息与批消息分列（预设 user/assistant，批消息单独）
     for (const [payload, batch, block, inputText] of [
-      [contexts[0]!, 1, { from: 0, to: 1 }, "消息 1"],
-      [contexts[1]!, 2, { from: 2, to: 3 }, "消息 3"],
+      [contexts[0]!, 1, { from: 0, to: 1 }, "第 0 到 1 楼"],
+      [contexts[1]!, 2, { from: 2, to: 3 }, "第 2 到 3 楼"],
     ] as const) {
       expect(payload).toMatchObject({ batch, block, kind: "context" });
       expect(payload.systemPrompt).toBe("你是爱丽丝的填表助手");
@@ -1985,8 +2100,9 @@ describe("FillTaskService 填表 Agent 决策行（ADR 0016「上下文 + 轮次
       readonly result?: unknown;
       readonly isError?: boolean;
     }[];
-    expect(tools).toHaveLength(1);
-    expect(tools[0]).toMatchObject({
+    expect(tools).toHaveLength(2);
+    expect(tools[0]).toMatchObject({ name: "read_floors", isError: false });
+    expect(tools[1]).toMatchObject({
       id: "call-1",
       name: QUERY_RECORDS_TOOL_NAME,
       args: { table: "characters" },
@@ -2007,7 +2123,10 @@ describe("FillTaskService 填表 Agent 决策行（ADR 0016「上下文 + 轮次
       }
       if (!lastToolResult(context)) {
         return assistantMessage(
-          [toolCallMessage("call-1", QUERY_RECORDS_TOOL_NAME, { table: "characters" })],
+          [
+            ...readBlock(context),
+            toolCallMessage("call-1", QUERY_RECORDS_TOOL_NAME, { table: "characters" }),
+          ],
           "toolUse",
         );
       }
@@ -2197,6 +2316,7 @@ describe("FillTaskService（初始化填表，spec init-fill）", () => {
       if (!lastToolResult(context)) {
         return assistantMessage(
           [
+            ...readBlock(context),
             toolCallMessage("call-1", MUTATE_TOOL_NAME, {
               op: "create",
               table: "characters",
@@ -2237,8 +2357,10 @@ describe("FillTaskService（初始化填表，spec init-fill）", () => {
   it("{{msg}} 引用：初始化文本经占位符展开（合成消息格式），本轮无自动追加", async () => {
     let seenMessages: readonly { readonly role: string; readonly text: string }[] = [];
     const stream = scriptedStreamFn((context) => {
-      seenMessages = context.messages.map((m) => ({ role: m.role, text: textOf(m) }));
-      return assistantMessage([textMessage("确认无需变更")], "stop");
+      if (!lastToolResult(context)) {
+        seenMessages = context.messages.map((m) => ({ role: m.role, text: textOf(m) }));
+      }
+      return readThenStop(context);
     });
     const harness = await createHarness({
       streamFn: stream,
@@ -2267,8 +2389,10 @@ describe("FillTaskService（初始化填表，spec init-fill）", () => {
   it("{{msg}} 未引用：块提示词自动追加（含初始化文本），与楼层任务旧行为一致", async () => {
     let seenMessages: readonly { readonly role: string; readonly text: string }[] = [];
     const stream = scriptedStreamFn((context) => {
-      seenMessages = context.messages.map((m) => ({ role: m.role, text: textOf(m) }));
-      return assistantMessage([textMessage("确认无需变更")], "stop");
+      if (!lastToolResult(context)) {
+        seenMessages = context.messages.map((m) => ({ role: m.role, text: textOf(m) }));
+      }
+      return readThenStop(context);
     });
     const harness = await createHarness({
       streamFn: stream,
@@ -2516,6 +2640,7 @@ describe("填表 API 请求重试", () => {
       if (calls === 1) {
         return assistantMessage(
           [
+            ...readBlock(context),
             toolCallMessage("create", MUTATE_TOOL_NAME, {
               op: "create",
               table: "characters",
@@ -2560,11 +2685,11 @@ describe("填表 API 请求重试", () => {
 
   it.each(["手动", "初始化"])("%s 填表默认重试，失败轮保留日志且仅创建一次批事务", async (kind) => {
     let calls = 0;
-    const streamFn = scriptedStreamFn(() => {
+    const streamFn = scriptedStreamFn((context) => {
       calls++;
       return calls === 1
         ? assistantMessage([textMessage("半截输出")], "error", "500 Internal Server Error")
-        : assistantMessage([textMessage("完成")], "stop");
+        : readThenStop(context);
     });
     const harness = await createHarness({ streamFn });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -2585,11 +2710,11 @@ describe("填表 API 请求重试", () => {
       await vi.waitFor(async () =>
         expect((await harness.tasks.find(task.runId))?.status).toBe("succeeded"),
       );
-      expect(calls).toBe(2);
+      expect(calls).toBe(kind === "初始化" ? 2 : 3);
       const logs = await harness.logs.byKey(task.runId, 100);
       expect(
         logs.filter((log) => log.type === "fill-agent" && JSON.parse(log.text).kind === "turn"),
-      ).toHaveLength(2);
+      ).toHaveLength(calls);
       expect(
         logs.filter((log) => log.type === "fill-agent" && JSON.parse(log.text).kind === "context"),
       ).toHaveLength(1);
@@ -2675,7 +2800,7 @@ describe("填表 API 请求重试", () => {
       (await harness.services.memoryStore.client.exportSpace(spaceId, "write")).records,
     ).toHaveLength(1);
     expect(trace.get(spaceId, runId)?.batches[0]?.turns).toHaveLength(2);
-    expect(trace.get(spaceId, runId)?.batches[0]?.turns[0]?.segments[0]).toMatchObject({
+    expect(trace.get(spaceId, runId)?.batches[0]?.turns[0]?.segments[1]).toMatchObject({
       kind: "tool",
       name: MUTATE_TOOL_NAME,
       isError: false,
@@ -2695,7 +2820,7 @@ describe("填表 API 请求重试", () => {
     expect(attempts.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect((await waitForTerminal(harness, runId)).status).toBe("succeeded");
     expect(streamFn.calls.count).toBe(2);
-    expect(replacement.calls.count).toBe(2);
+    expect(replacement.calls.count).toBe(3);
     expect(replacement.contexts[0]?.messages).toEqual(streamFn.contexts[1]?.messages);
     expect((await harness.services.memoryStore.snapshot(spaceId))!.records).toHaveLength(1);
     expect(await harness.ledger.processedCount(spaceId, 0, 3)).toBe(4);
@@ -2722,15 +2847,15 @@ describe("填表 API 请求重试", () => {
     await expect(service.retryCurrentRequest(spaceId, runId)).rejects.toThrow(FillTaskStateError);
   });
 
-  it("自动重试预算为零仍可手动重试，等待期间输入变化时回滚，不发送过期请求", async () => {
-    let content = "原文";
+  it("自动重试预算为零仍可手动重试，等待期间目标楼层消失时回滚，不发送过期请求", async () => {
+    let removed = false;
     const streamFn = failingAgent("502 Bad Gateway");
     const harness = await createHarness({
       streamFn,
       source: {
         chatId: () => "story",
         chatMessageCount: () => 1,
-        messagesInRange: () => [{ floor: 0, name: "甲", content }],
+        messagesInRange: () => (removed ? [] : [{ floor: 0, name: "甲", content: "原文" }]),
       },
     });
     const { service, spaceId } = harness;
@@ -2741,19 +2866,19 @@ describe("填表 API 请求重试", () => {
       automatic: { retries: 0, delaySeconds: 1, canContinue: () => true },
     });
     await vi.waitFor(() => expect(service.retryStates.get(runId)?.mode).toBe("manual"));
-    content = "重写";
+    removed = true;
     await service.retryCurrentRequest(spaceId, runId);
-    expect((await waitForTerminal(harness, runId)).errorMessage).toContain("输入消息已变化");
+    expect((await waitForTerminal(harness, runId)).errorMessage).toContain("目标楼层已缺失");
     expect(streamFn.calls.count).toBe(1);
   });
 
   it("每批独立重试且不重放成功批次", async () => {
     let calls = 0;
-    const streamFn = scriptedStreamFn(() => {
+    const streamFn = scriptedStreamFn((context) => {
       calls += 1;
-      return calls === 2 || calls === 4
+      return calls === 3 || calls === 6
         ? assistantMessage([textMessage("失败")], "error", "500 Internal Server Error")
-        : assistantMessage([textMessage("无需变更")], "stop");
+        : readThenStop(context);
     });
     const harness = await createHarness({ streamFn });
     const task = await harness.service.submit({
@@ -2764,7 +2889,7 @@ describe("填表 API 请求重试", () => {
       automatic: { retries: 1, delaySeconds: 1, canContinue: () => true },
     });
     expect((await waitForTerminal(harness, task.runId, 10000)).status).toBe("succeeded");
-    expect(calls).toBe(5);
+    expect(calls).toBe(8);
     expect(await harness.ledger.processedCount(harness.spaceId, 0, 5)).toBe(6);
     expect(harness.service.retryStates.size).toBe(0);
   });
@@ -2813,7 +2938,7 @@ describe("统一填表队列", () => {
       interruptionReason: "chat-changed",
       blocksQueue: true,
     });
-    expect(streamFn.calls.count).toBe(1);
+    expect(streamFn.calls.count).toBe(2);
     expect(await h.ledger.processedCount(h.spaceId, 0, 3)).toBe(2);
     expect(onSave).toHaveBeenCalledTimes(1);
   });
@@ -2838,14 +2963,14 @@ describe("统一填表队列", () => {
     expect(streamFn.calls.count).toBe(1);
     streamFn.gate.open();
     expect((await waitForTerminal(h, init.runId)).status).toBe("succeeded");
-    expect(streamFn.calls.count).toBe(3);
+    expect(streamFn.calls.count).toBe(5);
     expect((await h.tasks.find(manual.runId))!.status).toBe("succeeded");
   });
 
   it("等待手动重试时新增任务仍可入队，取消后按序继续", async () => {
     let fail = true;
-    const streamFn = scriptedStreamFn(() =>
-      assistantMessage([textMessage("响应")], fail ? "error" : "stop", fail ? "失败" : undefined),
+    const streamFn = scriptedStreamFn((context) =>
+      fail ? assistantMessage([textMessage("响应")], "error", "失败") : readThenStop(context),
     );
     const h = await createHarness({ streamFn });
     const first = await h.service.submit({ memorySpaceId: h.spaceId, from: 0, to: 1 });
