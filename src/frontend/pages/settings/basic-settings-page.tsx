@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { isEntryPlacement } from "../../../features/settings/plugin-settings.ts";
+import { SwitchField } from "../../components/form-fields.tsx";
 import { PageSection } from "../../components/page-section.tsx";
 import { Input } from "../../primitives/input.tsx";
 import { NativeSelect, NativeSelectOption } from "../../primitives/native-select.tsx";
@@ -14,7 +15,10 @@ export function BasicSettingsPage({ services, ...props }: SettingsSubpageProps) 
   const [timeout, setTimeoutValue] = useState(savedTimeout);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
-  async function save(operation: () => Promise<SettingsSaveResult>, field: "入口位置" | "超时") {
+  async function save(
+    operation: () => Promise<SettingsSaveResult>,
+    field: "入口位置" | "超时" | "修订历史设置",
+  ) {
     setBusy(true);
     setNotice(null);
     try {
@@ -83,6 +87,26 @@ export function BasicSettingsPage({ services, ...props }: SettingsSubpageProps) 
             更改后立即保存，取消编辑不会还原入口位置。
           </FieldDescription>
         </Field>
+      </PageSection>
+      <PageSection title="记忆修订历史">
+        <SwitchField
+          label="保留记忆修订历史"
+          description="更改后立即对所有对话生效。关闭后，修改或删除记录时不再保留旧内容。已有修订和空间历史版本不受影响。"
+          checked={settings.retainRecordHistory}
+          disabled={busy}
+          onCheckedChange={(retainRecordHistory) =>
+            void save(
+              () =>
+                persistSettingsEdit(
+                  services,
+                  () =>
+                    services.settings.save({ ...services.settings.read(), retainRecordHistory }),
+                  (current) => current.retainRecordHistory === retainRecordHistory,
+                ),
+              "修订历史设置",
+            )
+          }
+        />
       </PageSection>
       <PageSection title="表格填写">
         <Field>

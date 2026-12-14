@@ -38,6 +38,7 @@ export interface MaintenanceServices {
   currentContext: () => MaintenanceContext | null;
   exportBackup: () => Promise<boolean>;
   previewImport: (text: string) => Promise<MaintenanceImportPreview>;
+  clearRecordHistory: (target: RecordsContext) => Promise<MaintenanceOutcome>;
   clearRecords: (target: MaintenanceContext) => Promise<MaintenanceOutcome>;
 }
 
@@ -69,12 +70,14 @@ export function MaintenancePage({
   const [errorLogKey, setErrorLogKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<MaintenanceOutcome | null>(null);
   const [confirmImport, setConfirmImport] = useState(false);
+  const [historyTarget, setHistoryTarget] = useState<RecordsContext | null>(null);
   const [clearTarget, setClearTarget] = useState<RecordsContext | null>(null);
   const generation = useRef(0);
   useEffect(() => {
     generation.current++;
     setPreview(null);
     setConfirmImport(false);
+    setHistoryTarget(null);
     setClearTarget(null);
     setError(null);
     setErrorLogKey(null);
@@ -164,6 +167,7 @@ export function MaintenancePage({
       }
       setPreview(null);
       setFileName("");
+      setHistoryTarget(null);
       setClearTarget(null);
       setConfirmImport(false);
       setNotice(outcome);
@@ -287,6 +291,23 @@ export function MaintenancePage({
             )}
           </div>
         </PageSection>
+        <PageSection title="记忆修订历史">
+          <p className="ste:mb-3 ste:text-xs ste:text-muted-foreground">
+            仅删除当前空间内各条记忆的旧内容。保留当前记录、证据、填表进度和已保存的空间历史版本。
+          </p>
+          <Button
+            variant="outline"
+            disabled={busy || !context?.spaceId}
+            onClick={() => {
+              if (context?.spaceId) {
+                setHistoryTarget({ ...context, spaceId: context.spaceId });
+              }
+            }}
+          >
+            <Trash2 />
+            清空修订历史
+          </Button>
+        </PageSection>
         <PageSection title="清理记录">
           <p className="ste:mb-3 ste:text-xs ste:text-muted-foreground">
             保留表结构，删除记录、修订、证据和填表进度。操作无法撤销。
@@ -314,6 +335,19 @@ export function MaintenancePage({
         confirmLabel="执行导入"
         destructive
         onConfirm={() => mutate(preview!.apply)}
+      />
+      <ConfirmAction
+        open={historyTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setHistoryTarget(null);
+          }
+        }}
+        title={`清空「${historyTarget?.title ?? ""}」的修订历史？`}
+        description="清空后无法从记录详情恢复旧内容。此操作无法撤销，不影响其他对话，也不会关闭修订历史开关。"
+        confirmLabel="确认清空修订历史"
+        destructive
+        onConfirm={() => mutate(() => services.clearRecordHistory(historyTarget!))}
       />
       <ConfirmAction
         open={clearTarget !== null}

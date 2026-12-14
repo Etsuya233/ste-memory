@@ -78,6 +78,7 @@ export interface SqliteMemoryClient
     kind: K,
     entity: SqliteEntities[K],
   ): Promise<void>;
+  clearRecordHistory(spaceId: string): Promise<number>;
   deleteEntity(spaceId: string, kind: SqliteEntityKind, id: string): Promise<void>;
   exec(input: SqliteExecution): Promise<Record<string, unknown>[]>;
   begin(spaceId: string): Promise<void>;

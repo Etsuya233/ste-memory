@@ -1140,6 +1140,15 @@ export class SqliteMemoryEngine implements SqliteMemoryClient {
       }
     });
   }
+  async clearRecordHistory(spaceId: string): Promise<number> {
+    let count = 0;
+    await this.mutation(spaceId, (db) => {
+      db.exec("DELETE FROM __entities WHERE kind='history'");
+      count = Number(db.changes());
+    });
+    return count;
+  }
+
   async deleteEntity(spaceId: string, kind: SqliteEntityKind, id: string): Promise<void> {
     await this.mutation(spaceId, (db) => {
       if (kind === "record") {

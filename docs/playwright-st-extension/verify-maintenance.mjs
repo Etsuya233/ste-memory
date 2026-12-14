@@ -64,7 +64,24 @@ try {
     "settings retries the pending snapshot",
     (await page.getByRole("button", { name: "重试保存", exact: true }).count()) === 0,
   );
+  await button("基础设置").click();
+  const retain = page.getByRole("switch", { name: "保留记忆修订历史" });
+  check("revision history defaults on", await retain.isChecked());
+  await retain.click();
+  await page.getByText("修订历史设置已保存。").waitFor();
+  await button("返回").click();
+  await button("基础设置").click();
+  check("revision history stays off", !(await retain.isChecked()));
+  await button("返回").click();
   await button("备份与空间维护").click();
+  const beforeCleanup = await records();
+  await button("清空修订历史").click();
+  await button("取消").click();
+  await button("清空修订历史").click();
+  await button("确认清空修订历史").click();
+  await page.getByText("当前空间没有修订历史。").waitFor();
+  assert.deepEqual(await records(), beforeCleanup);
+  check("history cleanup preserves records and fits mobile", await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   check(
     "maintenance has no full-library or optional-history controls",
     (await label("导出范围").count()) === 0 &&

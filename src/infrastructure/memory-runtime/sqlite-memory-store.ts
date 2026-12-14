@@ -21,6 +21,7 @@ export interface SqliteRepositories {
 
 export interface SqliteMemoryStorePorts {
   readonly saveSnapshot: (snapshot: MemorySpaceBackup) => Promise<void>;
+  readonly retainRecordHistory?: () => boolean;
   readonly assertCanEdit: (spaceId: string) => void;
   readonly reportRefreshError: (error: unknown) => void;
 }
@@ -31,6 +32,7 @@ let snapshotSequence = 0;
 /** SQLite持有在线内容与事务；这里不管理任何本地空间缓存或辅助数据。 */
 export class SqliteMemoryStore {
   readonly client: SqliteMemoryClient;
+  readonly retainRecordHistory: () => boolean;
   readonly #managed = new Map<string, { snapshot: MemorySpaceBackup; version: string }>();
   readonly #writers = new Map<string, symbol>();
   readonly #idle = new Map<string, { promise: Promise<void>; resolve: () => void }>();
@@ -41,6 +43,7 @@ export class SqliteMemoryStore {
   private readonly reportRefreshError: (error: unknown) => void;
   constructor(client: SqliteMemoryClient, ports: SqliteMemoryStorePorts) {
     this.client = client;
+    this.retainRecordHistory = ports.retainRecordHistory ?? (() => true);
     this.saveSnapshot = ports.saveSnapshot;
     this.assertCanEdit = ports.assertCanEdit;
     this.reportRefreshError = ports.reportRefreshError;

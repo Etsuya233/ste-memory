@@ -21,6 +21,7 @@ describe("mergeSettings（旧数据/损坏数据补齐默认值，向前兼容�
   it("部分键缺失：只补缺失的键，已存在的键保留", () => {
     const merged = mergeSettings({ enabled: false });
     expect(merged.enabled).toBe(false);
+    expect(merged.retainRecordHistory).toBe(true);
     expect(merged.macroName).toBe(DEFAULT_SETTINGS.macroName);
   });
 
@@ -157,6 +158,7 @@ describe("mergeSettings（旧数据/损坏数据补齐默认值，向前兼容�
 
   it("完整合法数据：原样保留", () => {
     const settings: PluginSettings = {
+      retainRecordHistory: false,
       macroSchemaVersion: 1,
       macros: [],
       vectorQueuePaused: true,

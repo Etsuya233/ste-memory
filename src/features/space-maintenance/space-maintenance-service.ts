@@ -1,8 +1,9 @@
 import type { MemorySpaceId } from "../memory/index.ts";
 
-/** 清除记录入口：取消任务并检查聊天身份，再交给生命周期激活、核验候选与清理辅助数据。 */
+/** 清空修订使用普通写事务，清除全部记录才需要取消任务并替换空间。 */
 export interface SpaceMaintenancePorts {
-  /** Memory 端口：删除该空间全部记录派生数据（记录/历史/证据），保留表格结构。 */
+  readonly clearRecordHistory: (id: MemorySpaceId) => Promise<number>;
+  /** 删除该空间全部记录派生数据（记录/历史/证据），保留表格结构。 */
   readonly clearRecords: (id: MemorySpaceId) => Promise<boolean>;
   /** 取消该空间进行中的填表任务（interrupted 语义，安全点停止、未提交提案丢弃）。 */
   readonly cancelActiveTask: (id: MemorySpaceId) => Promise<void>;
@@ -25,6 +26,10 @@ export class SpaceMaintenanceService {
 
   constructor(ports: SpaceMaintenancePorts) {
     this.#ports = ports;
+  }
+
+  clearRecordHistory(id: MemorySpaceId): Promise<number> {
+    return this.#ports.clearRecordHistory(id);
   }
 
   /**

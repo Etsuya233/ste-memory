@@ -33,6 +33,7 @@ function harness() {
   const restore = vi.fn(async () => {});
   const stop = vi.fn(async () => {});
   const changed = vi.fn(async () => {});
+  const clearRecordHistory = vi.fn(async () => 3);
   const clear = vi.fn(async () => true);
   const clearAssistantHistory = vi.fn(async () => {});
   const normalize = vi.fn(async (value: unknown) => value);
@@ -61,7 +62,7 @@ function harness() {
     },
     backup: { exportCurrentSpace: async () => unit },
     presetApply: { stopSpaceWrites: stop },
-    spaceMaintenance: { clearRecords: clear },
+    spaceMaintenance: { clearRecords: clear, clearRecordHistory },
     macro: { kick: async () => {} },
     normalizeImportedSpace: normalize,
     queryChat: { store: { clearSpaceHistory: clearAssistantHistory } },
@@ -75,6 +76,7 @@ function harness() {
     stop,
     changed,
     clear,
+    clearRecordHistory,
     clearAssistantHistory,
     normalize,
     append,
@@ -87,6 +89,18 @@ function harness() {
   };
 }
 describe("maintenance import boundaries", () => {
+  it("rejects stale history cleanup and reports a committed cleanup on refresh failure", async () => {
+    const h = harness();
+    const target = { ...h.services.currentContext()!, spaceId: "space" as MemorySpaceId };
+    h.changed.mockRejectedValueOnce(new Error("refresh"));
+    await expect(h.services.clearRecordHistory(target)).resolves.toMatchObject({
+      kind: "applied-with-sync-issue",
+    });
+    h.switchChat();
+    await expect(h.services.clearRecordHistory(target)).rejects.toThrow("对话已切换");
+    expect(h.clearRecordHistory).toHaveBeenCalledTimes(1);
+    expect(h.clear).not.toHaveBeenCalled();
+  });
   it("损坏空间可在明确目标聊天导入恢复，错误日志关联操作并保留异常链", async () => {
     const h = harness();
     h.failLoad();

@@ -125,12 +125,14 @@ export class SqliteRecordRepository implements MemoryRecordRepository, MemoryEvi
     mutations: readonly MemoryRecordMutation[],
     evidence: readonly MemoryEvidence[],
   ): Promise<void> {
-    const { client, erase } = this.context;
+    const { client, erase, memory, token } = this.context;
+    // 填表事务仍需中间历史来合并修订并回收临时证据。
+    const archive = token !== undefined || memory.retainRecordHistory();
     for (const item of evidence) {
       await client.putEntity(id, "evidence", item);
     }
     for (const mutation of mutations) {
-      if (mutation.kind === "replace") {
+      if (archive && mutation.kind === "replace") {
         await client.putEntity(id, "history", mutation.history);
       }
       if (mutation.current) {

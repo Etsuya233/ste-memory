@@ -9,7 +9,12 @@ import { SqliteFloorLedger } from "../../infrastructure/memory-runtime/sqlite-fl
  * - 空间不存在返回 false。
  */
 import { describe, expect, it, vi } from "vitest";
-import type { MemorySpaceId } from "../memory/index.ts";
+import {
+  MemoryRecordService,
+  type MemoryRevisionId,
+  type MemoryRecordHistoryId,
+  type MemorySpaceId,
+} from "../memory/index.ts";
 // fake-indexeddb 必须先于 dexie 模块求值（test-support 第一行 import "fake-indexeddb/auto"）
 import {
   createServices,
@@ -83,6 +88,8 @@ async function setup() {
 
   const cancelActiveTask = vi.fn(async () => {});
   const maintenance = new SpaceMaintenanceService({
+    clearRecordHistory: (id) =>
+      services.memoryStore.write(id, () => services.memoryStore.client.clearRecordHistory(id)),
     clearRecords: async (id) => {
       const cleared = await services.spaces.clearRecords(id);
       if (cleared) {
@@ -98,6 +105,7 @@ async function setup() {
     ...services,
     space,
     characters,
+    name,
     logs,
     taskRepository,
     ledgerRepository,
@@ -110,6 +118,7 @@ describe("SpaceMaintenanceService（清除空间记录）", () => {
   it("checks the host identity after awaiting cancellation and before deleting records", async () => {
     const clearRecords = vi.fn(async () => true);
     const service = new SpaceMaintenanceService({
+      clearRecordHistory: vi.fn(),
       clearRecords,
       cancelActiveTask: async () => {},
     });
@@ -120,6 +129,68 @@ describe("SpaceMaintenanceService（清除空间记录）", () => {
     ).rejects.toThrow("chat changed");
     expect(clearRecords).not.toHaveBeenCalled();
   });
+  it("关闭归档仍校验修订、合并填表中间版本，并保留原有历史", async () => {
+    const { memoryStore, records, space, characters, name } = await setup();
+    const id = space.id;
+    const before = (await memoryStore.snapshot(id))!;
+    const original = before.records[0]!;
+    const retain = vi.spyOn(memoryStore, "retainRecordHistory").mockReturnValue(false);
+    const edit = (writer: MemoryRecordService, revision: MemoryRevisionId, text: string) =>
+      writer.update(id, characters.id, original.id, {
+        revisionSource: writer === records ? "user" : "agent",
+        expectedRevisionId: revision,
+        patch: { [name.id]: text },
+      });
+    const manual = (await edit(records, original.revisionId, "手动修改"))!;
+    expect(manual.revisionId).not.toBe(original.revisionId);
+    await expect(edit(records, original.revisionId, "过期")).rejects.toMatchObject({
+      type: "memory_record_revision_conflict",
+    });
+    const baseline = (await memoryStore.snapshot(id))!;
+    expect(baseline.history).toEqual(before.history);
+    const token = await memoryStore.begin(id);
+    const repos = memoryStore.repositories("write", token);
+    let seq = 0;
+    const writer = new MemoryRecordService(
+      repos.tables,
+      repos.fields,
+      repos.records,
+      () => original.id,
+      () => ("h" + ++seq) as MemoryRecordHistoryId,
+      () => ("r" + ++seq) as MemoryRevisionId,
+      () => NOW,
+    );
+    const first = (await edit(writer, manual.revisionId, "中间"))!;
+    await edit(writer, first.revisionId, "最终");
+    await memoryStore.consolidateTask(baseline, token, "final" as MemoryRevisionId, NOW);
+    const committed = await memoryStore.commitTask(id, token);
+    expect(committed.history).toEqual(before.history);
+    expect(committed.records[0]).toMatchObject({
+      revisionId: "final",
+      payload: { [name.id]: "最终" },
+    });
+    retain.mockReturnValue(true);
+    const next = (await edit(records, committed.records[0]!.revisionId, "重新开启"))!;
+    const previous = (await memoryStore.snapshot(id))!.history;
+    expect(previous).toHaveLength(before.history.length + 1);
+    retain.mockReturnValue(false);
+    await records.delete(id, characters.id, next.id, next.revisionId, "user");
+    expect((await memoryStore.snapshot(id))!.history).toEqual(previous);
+  });
+
+  it("仅清空修订，不打断填表事务，重复清空返回零", async () => {
+    const { memoryStore, maintenance, space, ledgerRepository } = await setup();
+    await ledgerRepository.markProcessed(space.id, [0, 1]);
+    const before = (await memoryStore.snapshot(space.id))!;
+    expect(before.history.length).toBeGreaterThan(0);
+    const token = await memoryStore.begin(space.id);
+    await expect(maintenance.clearRecordHistory(space.id)).rejects.toThrow("正在填写或保存");
+    await memoryStore.rollbackTask(space.id, token);
+    expect(await maintenance.clearRecordHistory(space.id)).toBe(before.history.length);
+    expect(await memoryStore.snapshot(space.id)).toEqual({ ...before, history: [] });
+    expect(await maintenance.clearRecordHistory(space.id)).toBe(0);
+  });
+
   it("清除空间记录：记录/历史/证据消失，表格结构保留，任务与台账清空，空间保留", async () => {
     const { db, memoryStore, spaces, maintenance, space, logs, taskRepository, ledgerRepository } =
       await setup();

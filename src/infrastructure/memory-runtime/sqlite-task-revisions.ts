@@ -28,8 +28,10 @@ export async function consolidateTaskRevisions(
       for (const record of revision.records) {
         await memory.client.putEntity(id, "record", record);
       }
-      for (const history of revision.history) {
-        await memory.client.putEntity(id, "history", history);
+      if (memory.retainRecordHistory()) {
+        for (const history of revision.history) {
+          await memory.client.putEntity(id, "history", history);
+        }
       }
       for (const evidenceId of evidenceIds) {
         await memory.client.deleteEntity(id, "evidence", evidenceId);

@@ -321,6 +321,10 @@ export function createToolsFixture(options: {
           },
         };
       },
+      clearRecordHistory: async (context) => {
+        options.assertContext(context);
+        return { kind: "done", message: "当前空间没有修订历史。" };
+      },
       clearRecords: async (context) => {
         if (!context.spaceId) {
           throw new Error("当前空间未加载，无法清除记录");

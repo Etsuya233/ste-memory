@@ -300,6 +300,7 @@ export async function startSteMemory(
   const sqlite = await (options.createSqlite ?? createSqliteMemoryClient)();
   const memoryStore = new SqliteMemoryStore(sqlite, {
     saveSnapshot,
+    retainRecordHistory: () => settings.read().retainRecordHistory,
     assertCanEdit: (id) => lifecycle.assertCanEdit(id),
     reportRefreshError: (error) => log.error("空间订阅刷新失败", error),
   });
@@ -888,6 +889,7 @@ export async function startSteMemory(
   // 空间维护：清除空间记录（保留表格结构与初始化来源）；按预设重建统一走
   // 表格预设的应用流程（TablePresetApplyService）。
   const spaceMaintenance = new SpaceMaintenanceService({
+    clearRecordHistory: (id) => memoryStore.write(id, () => sqlite.clearRecordHistory(id)),
     clearRecords: (id) => lifecycle.clearRecords(id),
     cancelActiveTask: (id) => tasks.cancelAll(id),
   });

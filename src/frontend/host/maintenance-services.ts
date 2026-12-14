@@ -244,6 +244,29 @@ export function createMaintenanceServices(
         throw await diagnostic.failed(cause);
       }
     },
+    clearRecordHistory: async (target) => {
+      assertTarget(target);
+      let applied = false;
+      try {
+        const count = await runtime.spaceMaintenance.clearRecordHistory(target.spaceId);
+        applied = true;
+        await onChanged();
+        return {
+          kind: "done",
+          message: count
+            ? `已清空「${target.title}」的 ${count} 条修订历史。`
+            : "当前空间没有修订历史。",
+        };
+      } catch (cause) {
+        if (!applied && !(cause instanceof MemoryCommitPersistenceError)) {
+          throw cause;
+        }
+        return {
+          kind: "applied-with-sync-issue",
+          message: `修订历史清空已提交，后续保存或刷新未完成：${cause instanceof Error ? cause.message : String(cause)}`,
+        };
+      }
+    },
     clearRecords: async (target) => {
       assertTarget(target);
       if (!target.spaceId) {
