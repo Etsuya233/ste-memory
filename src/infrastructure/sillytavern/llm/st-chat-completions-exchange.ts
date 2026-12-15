@@ -182,8 +182,19 @@ export function createStChatCompletionsExchange(model: StBackendsModel, includeR
       responseError ??= stringValue(error?.message) ?? stringValue(chunk.error);
     }
     const choice = Array.isArray(chunk?.choices) ? asObject(chunk.choices[0]) : undefined;
-    finishReasonSeen ||= !!stringValue(choice?.finish_reason);
     const delta = asObject(choice?.delta);
+    // TauriTavern 将流错误包装成正文再发送 [DONE]。只按宿主帧 ID 识别，避免误判模型引用的报错。
+    if (stringValue(chunk?.id)?.startsWith("tauritavern-error-chunk-")) {
+      const detail = stringValue(delta?.content)?.trim() || "TauriTavern API 请求失败";
+      // 仅为明确的断流补充 Pi 自动重试所需的网络错误标识。
+      const interrupted =
+        /^(?:响应读取中断|回應讀取中斷|The response was interrupted while it was being read)/m.test(
+          detail,
+        );
+      responseError ??= interrupted ? `Network error: ${detail}` : detail;
+      return undefined;
+    }
+    finishReasonSeen ||= !!stringValue(choice?.finish_reason);
     if (!delta) {
       return frame;
     }

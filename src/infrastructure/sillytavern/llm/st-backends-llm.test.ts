@@ -146,7 +146,7 @@ function textChunk(text: string, finish: string | null = null): unknown {
 }
 
 describe("StBackendsLlmAdapter.streamFn（SSE → pi 事件流）", () => {
-  it.each(["500", "断流", "网络", "408", "501"])(
+  it.each(["500", "断流", "网络", "408", "501", "TauriTavern"])(
     "填表 Agent 重试 %s，半截响应独立保留且不进入下一次请求",
     async (failure) => {
       let calls = 0;
@@ -157,6 +157,21 @@ describe("StBackendsLlmAdapter.streamFn（SSE → pi 事件流）", () => {
           calls++;
           bodies.push(JSON.parse(init?.body as string));
           if (calls === 1) {
+            if (failure === "TauriTavern") {
+              return sseResponse([
+                sseEvent(textChunk("半截响应")),
+                sseEvent({
+                  id: "tauritavern-error-chunk-123",
+                  choices: [
+                    {
+                      delta: { content: "[API 错误]\n响应读取中断：网络连接可能不稳定。" },
+                      finish_reason: null,
+                    },
+                  ],
+                }),
+                "data: [DONE]\n\n",
+              ]);
+            }
             if (failure === "断流") {
               return sseResponse([sseEvent(textChunk("半截响应"))]);
             }
@@ -180,7 +195,7 @@ describe("StBackendsLlmAdapter.streamFn（SSE → pi 事件流）", () => {
       expect(calls).toBe(2);
       expect(bodies[1]).toEqual(bodies[0]);
       expect(events.filter((event) => event.type === "turn_end")).toHaveLength(2);
-      if (failure === "断流") {
+      if (failure === "断流" || failure === "TauriTavern") {
         expect(events.some((event) => event.type === "message_update")).toBe(true);
         expect(
           result.messages.filter((message) => message.role === "assistant")[0]?.content,
@@ -338,6 +353,40 @@ describe("StBackendsLlmAdapter.streamFn（SSE → pi 事件流）", () => {
 
   it("[DONE] 无 finish_reason 时按 stop 完成（兼容上游）", async () => {
     const adapter = makeAdapter({}, mockFetch(() => sseResponse(["data: [DONE]\n\n"])).fn);
+    const { message } = await runStream(adapter, { messages: [] });
+    expect(message.stopReason).toBe("stop");
+  });
+
+  it("TauriTavern 错误帧保留原始原因，不作为回答输出", async () => {
+    const error = "[API Error]\nInvalid API key";
+    const adapter = makeAdapter(
+      {},
+      mockFetch(() =>
+        sseResponse([
+          sseEvent({
+            id: "tauritavern-error-chunk-123",
+            choices: [{ delta: { content: error }, finish_reason: null }],
+          }),
+          "data: [DONE]\n\n",
+        ]),
+      ).fn,
+    );
+    const { message, events } = await runStream(adapter, { messages: [] });
+    expect(message.stopReason).toBe("error");
+    expect(message.errorMessage).toContain(error);
+    expect(events.some((event) => event.type === "text_delta")).toBe(false);
+  });
+
+  it("普通回答引用 TauriTavern 错误正文时仍可正常完成", async () => {
+    const adapter = makeAdapter(
+      {},
+      mockFetch(() =>
+        sseResponse([
+          sseEvent(textChunk("[API 错误]\n响应读取中断：网络连接可能不稳定。")),
+          "data: [DONE]\n\n",
+        ]),
+      ).fn,
+    );
     const { message } = await runStream(adapter, { messages: [] });
     expect(message.stopReason).toBe("stop");
   });
