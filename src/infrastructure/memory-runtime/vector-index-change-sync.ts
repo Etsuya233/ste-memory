@@ -50,7 +50,7 @@ export class VectorIndexChangeSync {
       }
       return;
     }
-    this.vector.resumeConnection();
+    await this.vector.resumeConnection();
     if (id) {
       this.committed(id);
     }

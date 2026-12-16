@@ -57,6 +57,7 @@ export interface VectorTask {
   readonly retryOf?: string;
   readonly retryAt?: number;
   readonly transientAttempts?: number;
+  readonly authenticationBlocked?: boolean;
   readonly requiresConfirmation?: boolean;
   readonly recoverable?: boolean;
   readonly dismissed?: boolean;

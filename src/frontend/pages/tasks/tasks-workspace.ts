@@ -74,6 +74,7 @@ export interface TasksSnapshot {
   coverage: CoverageViewModel | null;
   fillDraft: FillRangeDraft | null;
   vectors: readonly VectorTask[];
+  vectorsLoaded: boolean;
   taskTab: "fill" | "vector";
   vectorTableId: MemoryTableId | null;
   vectorHistory: readonly VectorTask[];
@@ -102,6 +103,7 @@ const empty = (): TasksSnapshot => ({
   coverage: null,
   fillDraft: null,
   vectors: [],
+  vectorsLoaded: false,
   taskTab: "fill",
   vectorTableId: null,
   vectorHistory: [],
@@ -141,6 +143,7 @@ export class TasksWorkspace {
   private drafts = new Map<string, string>();
   private fillDrafts = new Map<string, FillRangeDraft>();
   private pendingOperations = new Set<string>();
+  private contextVersion = 0;
   private generation = 0;
   private pollVersion = 0;
   private reading: Promise<void> | null = null;
@@ -194,6 +197,7 @@ export class TasksWorkspace {
       });
       return;
     }
+    this.contextVersion++;
     this.generation++;
     this.state = {
       ...empty(),
@@ -319,6 +323,7 @@ export class TasksWorkspace {
             this.services.assertContext(context);
             this.publish({
               ...projectVectorQueue(items, context.spaceId),
+              vectorsLoaded: true,
               vectorFeedback: this.state.busy
                 ? this.state.vectorFeedback
                 : followRetries(this.state.vectorFeedback, items),
@@ -576,13 +581,16 @@ export class TasksWorkspace {
       }
     }, "已清空本机向量任务历史");
   resumeVectorQueue = () =>
-    this.perform(async () => {
-      this.services.vector.resumeConnection();
-    }, "正在重新检查队列");
+    this.perform(() => this.services.vector.resumeConnection(), "正在重新检查队列");
   vectorAction = (ids: readonly string[], action: "cancel" | "retry") => {
     let notice: string | null = null;
     return this.perform(
       async (context) => {
+        if (action === "cancel") {
+          const count = await this.services.vector.cancelMany(ids);
+          notice = count ? "已取消 " + count + " 个执行请求" : "任务已结束，无需取消";
+          return;
+        }
         const matches = new Map(this.state.vectors.map((row) => [row.id, row]));
         const selected = [...new Set(ids)].map((id) => {
           const row = matches.get(id);
@@ -590,21 +598,13 @@ export class TasksWorkspace {
             throw new Error("任务列表已变化，请重新选择");
           }
           if (
-            action === "retry" &&
-            (row.memorySpaceId !== context.spaceId ||
-              (row.status !== "failed" && !row.requiresConfirmation))
+            row.memorySpaceId !== context.spaceId ||
+            (row.status !== "failed" && !row.requiresConfirmation)
           ) {
             throw new Error("请在对应对话中重试仍需处理的任务");
           }
           return row;
         });
-        if (action === "cancel") {
-          const count = await this.services.vector.cancelMany(
-            selected.flatMap((row) => (row.successorId ? [row.successorId, row.id] : [row.id])),
-          );
-          notice = count ? "已取消 " + count + " 个执行请求" : "任务已结束，无需取消";
-          return;
-        }
         const progress: VectorFeedback[] = selected.map((row) => ({
           id: row.id,
           label:
@@ -616,12 +616,21 @@ export class TasksWorkspace {
           status: "checking",
           message: "正在检查",
         }));
-        this.publish({ vectorFeedback: progress });
+        const version = this.contextVersion;
+        const pending = this.state.vectorFeedback.filter(
+          (item) => item.status === "queued" || item.status === "running",
+        );
+        this.publish({ vectorFeedback: [...progress, ...pending] });
+        let resumeConnection = true;
         for (const entry of progress) {
           this.services.assertContext(context);
           let next: VectorFeedback;
           try {
-            next = retryFeedback(entry, await this.services.vector.retry(entry.id));
+            const result = await this.services.vector.retry(entry.id, { resumeConnection });
+            if (result.taskId) {
+              resumeConnection = false;
+            }
+            next = retryFeedback(entry, result);
           } catch (error) {
             next = {
               ...entry,
@@ -629,11 +638,14 @@ export class TasksWorkspace {
               message: error instanceof Error ? error.message : String(error),
             };
           }
-          if (!this.state.context || scopeKey(this.state.context) !== scopeKey(context)) {
+          if (version !== this.contextVersion) {
+            notice = "对话已切换，请在队列或历史中查看已提交的任务";
             return;
           }
           this.publish({
-            vectorFeedback: this.state.vectorFeedback.map((item) => (item === entry ? next : item)),
+            vectorFeedback: this.state.vectorFeedback
+              .filter((item) => item === entry || item.id !== next.id)
+              .map((item) => (item === entry ? next : item)),
           });
         }
       },

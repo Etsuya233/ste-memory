@@ -5,6 +5,27 @@ export function vectorTargetKey(task: VectorTask): string {
   return JSON.stringify([task.memorySpaceId, task.tableId, task.recordId, task.groupId]);
 }
 
+/** 取消和进度跟踪只跟随同次请求的自动重试，手动重试是一次新操作。 */
+export function automaticRetryLookup(tasks: readonly VectorTask[]) {
+  const successors = new Map(
+    tasks
+      .filter((task) => task.transientAttempts && task.retryOf)
+      .map((task) => [task.retryOf, task]),
+  );
+  return (task: VectorTask) => {
+    let next = successors.get(task.id);
+    while (
+      next &&
+      next.fingerprint === task.fingerprint &&
+      (next.transientAttempts ?? 0) > (task.transientAttempts ?? 0)
+    ) {
+      task = next;
+      next = successors.get(task.id);
+    }
+    return task;
+  };
+}
+
 function priority(task: VectorTask): number {
   if (task.requiresConfirmation) {
     return 3;

@@ -95,7 +95,7 @@ function Overview({
           }
           bodyClassName="ste:p-0 ste:divide-y ste:divide-border"
         >
-          {tasks.length === 0 && (
+          {!state.loadError && tasks.length === 0 && (
             <p className="ste:px-4 ste:py-3 ste:text-muted-foreground">当前对话暂无待处理任务。</p>
           )}
           {Array.from(groupedTasks(tasks, "tableId"), ([id, items]) => (
@@ -222,7 +222,7 @@ function QueueStatus({ state, workspace, connected, view, onView, onVectorEmbedd
         )}
         {pending > 0 && <p>{pending} 项重算已中断，等待确认是否重发。</p>}
         {elsewhere > 0 && <p>{elsewhere} 项需打开对应对话后继续。</p>}
-        {!state.vectors.length && <p>本机队列已清空</p>}
+        {!state.loadError && !state.vectors.length && <p>本机队列已清空</p>}
       </div>
       {block && (
         <StatusNotice variant="destructive">
@@ -339,7 +339,10 @@ function Feedback({
   );
 }
 
-type Confirmation = { kind: "cancel" | "retry"; ids: readonly string[] } | { kind: "clear" };
+type Confirmation =
+  | { kind: "cancel"; ids: readonly string[]; count: number; spaces: number }
+  | { kind: "retry"; ids: readonly string[] }
+  | { kind: "clear" };
 
 export function VectorQueue(props: QueueProps) {
   const { view, state, workspace, onView, onVectorRecord, active } = props;
@@ -371,6 +374,17 @@ export function VectorQueue(props: QueueProps) {
       void retry(ids);
     }
   }
+  function requestCancel(ids: readonly string[]) {
+    // 确认期间队列仍会刷新，范围和强制后继以点击时的选择为准。
+    const selected = new Set(ids);
+    const rows = state.vectors.filter((task) => selected.has(task.id));
+    setConfirmation({
+      kind: "cancel",
+      ids: rows.flatMap((row) => (row.successorId ? [row.successorId, row.id] : [row.id])),
+      count: rows.length,
+      spaces: groupedTasks(rows, "memorySpaceId").size,
+    });
+  }
   async function confirm() {
     if (!confirmation) {
       return;
@@ -386,14 +400,9 @@ export function VectorQueue(props: QueueProps) {
   }
   const clear = confirmation?.kind === "clear";
   const resending = confirmation?.kind === "retry";
-  const count = confirmation && !clear ? confirmation.ids.length : 0;
-  const cancelling = new Set(confirmation?.kind === "cancel" ? confirmation.ids : []);
-  const spaces = cancelling.size
-    ? groupedTasks(
-        state.vectors.filter((task) => cancelling.has(task.id)),
-        "memorySpaceId",
-      ).size
-    : 0;
+  if (!state.vectorsLoaded) {
+    return state.loadError ? null : <StatusNotice>正在读取索引队列…</StatusNotice>;
+  }
   return (
     <div className="ste:@container ste:space-y-4">
       <QueueStatus {...props} />
@@ -407,7 +416,7 @@ export function VectorQueue(props: QueueProps) {
           view={view}
           onShowAll={() => onView({})}
           workspace={workspace}
-          onCancel={(ids) => setConfirmation({ kind: "cancel", ids })}
+          onCancel={requestCancel}
           onRetry={requestRetry}
           onClear={() => setConfirmation({ kind: "clear" })}
           onVectorRecord={onVectorRecord}
@@ -424,11 +433,13 @@ export function VectorQueue(props: QueueProps) {
         }}
         title={clear ? "清空本机全部任务历史？" : resending ? "确认重新发送？" : "确认取消任务？"}
         description={
-          clear
-            ? "清除本机所有对话已结束的向量任务历史，保留待处理任务和已生成的向量。"
-            : resending
-              ? `将重新检查当前对话的 ${count} 项任务。已发送的请求可能已计费，重发可能产生额外费用。`
-              : `将取消选中的 ${count} 个向量任务，涉及 ${spaces} 个对话。已生成的向量会保留，已发送的请求仍可能计费。`
+          !confirmation
+            ? ""
+            : clear
+              ? "清除本机所有对话已结束的向量任务历史，保留待处理任务和已生成的向量。"
+              : resending
+                ? `将重新检查当前对话的 ${confirmation.ids.length} 项任务。已发送的请求可能已计费，重发可能产生额外费用。`
+                : `将取消选中的 ${confirmation.count} 个向量任务，涉及 ${confirmation.spaces} 个对话。已生成的向量会保留，已发送的请求仍可能计费。`
         }
         cancelLabel={clear || resending ? "返回" : "继续运行"}
         confirmLabel={clear ? "清空历史" : resending ? "确认重试" : "确认取消任务"}

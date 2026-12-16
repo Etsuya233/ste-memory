@@ -140,7 +140,7 @@ function TasksMain({
   const scroll = usePageScroll(
     workspace,
     vectorActive ? viewKey(view) : `tasks:${scope}`,
-    active && (vectorActive || !!state.coverage) && !selected,
+    active && (vectorActive ? state.vectorsLoaded : !!state.coverage) && !selected,
   );
   function showVectorView(next: VectorView | null) {
     if (next) {

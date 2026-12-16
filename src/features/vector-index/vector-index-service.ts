@@ -1,6 +1,6 @@
 import { defaultIdFactory } from "../../common/id.ts";
 import { TaskActivity } from "../task-activity.ts";
-import { compareQueued } from "./vector-queue.ts";
+import { automaticRetryLookup, compareQueued } from "./vector-queue.ts";
 import {
   effectiveVectorIndexGroups,
   createReadTimeDisplayTextResolver,
@@ -76,7 +76,7 @@ export class VectorIndexService {
   private wakeRequested = false;
   private started = false;
   private readonly controllers = new Map<string, AbortController>();
-  private readonly blocked = new Map<string, string>();
+  private readonly blocked = new Map<string, { message: string; authTaskId?: string }>();
   private capacityBlocked: string | null = null;
   private backgroundError: string | null = null;
   private backoff: {
@@ -115,6 +115,9 @@ export class VectorIndexService {
     }
     this.started = true;
     for (const task of await this.repository.listTasks()) {
+      if (task.authenticationBlocked && task.error) {
+        this.blocked.set(task.version, { message: task.error, authTaskId: task.id });
+      }
       if (task.status === "running") {
         await this.repository.saveTask({
           ...task,
@@ -774,14 +777,25 @@ export class VectorIndexService {
 
   async cancelMany(ids: readonly string[]): Promise<number> {
     const count = await this.changeTasks(async () => {
+      const selected = new Map<string, VectorTask>();
       const rows = await Promise.all([...new Set(ids)].map((id) => this.repository.getTask(id)));
-      const tasks = rows.filter(
-        (row): row is VectorTask =>
-          !!row &&
-          (active.has(row.status) ||
-            (!row.dismissed &&
-              (row.status === "failed" || (row.status === "interrupted" && !!row.recoverable)))),
-      );
+      for (let row of rows) {
+        if (!row) {
+          continue;
+        }
+        if (row.status === "failed" && row.dismissed) {
+          const latestAttempt = automaticRetryLookup(await this.repository.listTasks(row));
+          row = latestAttempt(row);
+        }
+        if (
+          active.has(row.status) ||
+          (!row.dismissed &&
+            (row.status === "failed" || (row.status === "interrupted" && row.recoverable)))
+        ) {
+          selected.set(row.id, row);
+        }
+      }
+      const tasks = [...selected.values()];
       // 先取消强制后继，避免运行项中止后它立刻被调度。
       tasks.sort((a, b) => Number(!!b.predecessorId) - Number(!!a.predecessorId));
       for (const task of tasks) {
@@ -807,7 +821,7 @@ export class VectorIndexService {
     return count;
   }
 
-  async retry(id: string): Promise<VectorSubmissionResult> {
+  async retry(id: string, { resumeConnection = true } = {}): Promise<VectorSubmissionResult> {
     return this.changeTasks(async () => {
       const task = await this.repository.getTask(id);
       if (!task) {
@@ -834,8 +848,9 @@ export class VectorIndexService {
         force: task.force,
         retryOf: task,
       });
-      if (result.taskId) {
-        this.resumeConnection();
+      if (result.taskId && resumeConnection) {
+        await this.clearBlocks();
+        this.wakeQueue();
       }
       if (
         result.taskId ||
@@ -941,7 +956,9 @@ export class VectorIndexService {
       const seconds = Math.ceil((this.backoff.until - Date.now()) / 1000);
       return `${seconds} 秒后自动重试 · ${this.backoff.reason}`;
     }
-    return this.capacityBlocked ?? this.blocked.get(profile.version) ?? this.backgroundError;
+    return (
+      this.capacityBlocked ?? this.blocked.get(profile.version)?.message ?? this.backgroundError
+    );
   }
 
   private clearBackoff() {
@@ -963,10 +980,22 @@ export class VectorIndexService {
     this.backoff = { id: task.id, until, reason: task.waitReason ?? "向量连接暂时不可用", timer };
   }
 
-  resumeConnection(): void {
+  private async clearBlocks() {
+    for (const { authTaskId } of this.blocked.values()) {
+      if (authTaskId) {
+        const task = await this.repository.getTask(authTaskId);
+        if (task) {
+          await this.repository.saveTask({ ...task, authenticationBlocked: false });
+        }
+      }
+    }
     this.blocked.clear();
     this.capacityBlocked = null;
     this.backgroundError = null;
+  }
+
+  async resumeConnection(): Promise<void> {
+    await this.changeTasks(() => this.clearBlocks());
     this.wakeQueue();
   }
 
@@ -1234,11 +1263,16 @@ export class VectorIndexService {
         this.scheduleBackoff(retry, until);
         return;
       }
+      const authenticationBlocked =
+        requestError?.global && requestError.category === "authentication";
       if (requestError?.global) {
         if (requestError.category === "capacity") {
           this.capacityBlocked = message;
         } else {
-          this.blocked.set(current.version, message);
+          this.blocked.set(current.version, {
+            message,
+            authTaskId: authenticationBlocked ? current.id : undefined,
+          });
         }
       }
       if (
@@ -1251,6 +1285,7 @@ export class VectorIndexService {
         ...current,
         status: "failed",
         dismissed: !!successor,
+        authenticationBlocked,
         waitReason: null,
         error: message,
         endedAt: now(),
@@ -1297,7 +1332,7 @@ export class VectorIndexService {
         if (!profile || this.capacityBlocked || this.blocked.has(profile.version)) {
           const reason = !profile
             ? "等待向量连接"
-            : (this.capacityBlocked ?? this.blocked.get(profile.version)!);
+            : (this.capacityBlocked ?? this.blocked.get(profile.version)!.message);
           await this.changeTasks(async () => {
             for (const task of queued) {
               if (task.waitReason === reason) {

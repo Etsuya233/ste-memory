@@ -371,24 +371,35 @@ describe("向量任务生命周期与调度", () => {
     }
   });
 
-  it("取消倒计时中的任务会停止自动重发", async () => {
-    vi.useFakeTimers();
-    try {
-      const ctx = fixture();
-      const service = ctx.service();
-      await service.submit(ctx.add(current, "limited").scope, { source: "manual" });
-      await vi.advanceTimersByTimeAsync(0);
-      ctx.requests[0]!.reject(new VectorEmbeddingRequestError("timeout", "connection", true, true));
-      await vi.advanceTimersByTimeAsync(0);
-      const queued = [...ctx.tasks.values()].find((t) => t.status === "queued")!;
-      await service.cancel(queued.id);
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(ctx.requests).toHaveLength(1);
-      expect(service.queueBlock()).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+  it.each(["排队项", "刷新前的原请求"])(
+    "取消%s会停止自动重发，继续执行其他任务",
+    async (source) => {
+      vi.useFakeTimers();
+      try {
+        const ctx = fixture();
+        const service = ctx.service();
+        const limited = ctx.add(current, "limited");
+        const { taskId } = await service.submit(limited.scope, { source: "manual" });
+        await vi.advanceTimersByTimeAsync(0);
+        ctx.requests[0]!.reject(
+          new VectorEmbeddingRequestError("HTTP 429", "connection", true, true),
+        );
+        await vi.advanceTimersByTimeAsync(0);
+        const queued = [...ctx.tasks.values()].find((t) => t.status === "queued")!;
+        await service.submit(ctx.add(current, "other").scope, { source: "manual" });
+        expect(await service.cancel(source === "排队项" ? queued.id : taskId!)).toBe(true);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(ctx.tasks.get(queued.id)?.status).toBe("cancelled");
+        expect(ctx.requests.map((r) => r.input)).toEqual(["内容：limited", "内容：other"]);
+        expect(service.queueBlock()).toBeNull();
+        const manual = await service.submit(limited.scope, { source: "manual" });
+        expect(await service.cancel(taskId!)).toBe(false);
+        expect(ctx.tasks.get(manual.taskId!)?.status).toBe("queued");
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("倒计时结束时不跨对话发出旧请求，清除后再打开也不会重建", async () => {
     vi.useFakeTimers();
@@ -762,5 +773,46 @@ describe("向量任务生命周期与调度", () => {
     expect(ctx.requests).toHaveLength(1);
     expect([...ctx.tasks.values()].filter((task) => task.status === "queued")).toHaveLength(1);
     expect((await service.getStatus(second.scope)).connection).toBe("blocked");
+    const restarted = ctx.service();
+    await restarted.start();
+    await restarted.reconcile(second.scope);
+    await flush();
+    expect(ctx.requests).toHaveLength(1);
+    expect(restarted.queueBlock()).toBe("认证失败");
+    await restarted.resumeConnection();
+    await flush();
+    expect(ctx.requests[1]?.input).toBe("内容：second");
+    ctx.requests[1]!.resolve([1, 2]);
+    await flush();
+    const restored = ctx.service();
+    await restored.start();
+    expect(restored.queueBlock()).toBeNull();
+  });
+  it("同一批重试只恢复一次连接，鉴权失败后其余任务仍可入队", async () => {
+    const ctx = fixture();
+    const service = ctx.service();
+    const ids: string[] = [];
+    for (const name of ["one", "two", "three"]) {
+      const { taskId } = await service.submit(ctx.add(current, name).scope, { source: "manual" });
+      await flush();
+      ctx.requests.at(-1)!.reject(new Error("单项失败"));
+      await flush();
+      ids.push(taskId!);
+    }
+    const embed = vi
+      .spyOn(ctx.embedding, "embed")
+      .mockRejectedValue(new VectorEmbeddingRequestError("HTTP 401", "authentication", true));
+    for (const id of ids) {
+      expect((await service.retry(id, { resumeConnection: id === ids[0] })).created).toBe(1);
+      await flush();
+    }
+    expect(embed).toHaveBeenCalledTimes(1);
+    expect((await service.listTasks()).queued).toBe(2);
+    embed.mockResolvedValue([1, 2]);
+    const failed = [...ctx.tasks.values()].find((t) => t.error === "HTTP 401")!;
+    await service.retry(failed.id);
+    await flush();
+    expect(ctx.vectors.size).toBe(3);
+    expect(service.queueBlock()).toBeNull();
   });
 });

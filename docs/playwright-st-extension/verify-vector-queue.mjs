@@ -116,6 +116,31 @@ try {
     await page.getByText("暂无任务历史", { exact: true }).waitFor();
     await button("失败 6").waitFor();
     await button("等待中 65").waitFor();
+    await button("失败 6").click();
+    for (const id of ["failed-1", "failed-2"]) {
+      await row(id).getByRole("button", { name: "重试", exact: true }).click();
+      await row(id).waitFor({ state: "hidden" });
+    }
+    await page.evaluate(async () => {
+      const app = window.frontendPreview;
+      const tasks = app.tasksSnapshot().vectorTasks;
+      tasks.find((task) => task.retryOf === "failed-1").status = "succeeded";
+      await app.setVectorTasks(tasks);
+    });
+    await page.getByText("已就绪 1 项", { exact: true }).click();
+    await page.getByText(/记录 1 · 全部字段 · 索引已就绪/).waitFor();
+    await page.getByText("已排队 1 项", { exact: true }).waitFor();
+    await button("等待中 66").click();
+    await row("queued-1").getByRole("checkbox").click();
+    await button("取消选中（1）").click();
+    await page.evaluate(async () => {
+      const app = window.frontendPreview;
+      const tasks = app.tasksSnapshot().vectorTasks;
+      tasks.find((task) => task.id === "queued-1").status = "succeeded";
+      await app.setVectorTasks(tasks);
+    });
+    await page.locator('[aria-label="等待中 65"]').waitFor({ state: "attached" });
+    assert.match(await page.getByRole("alertdialog").innerText(), /1 个向量任务，涉及 1 个对话/);
     console.log(
       "PASS",
       width,

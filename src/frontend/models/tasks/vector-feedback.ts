@@ -1,3 +1,4 @@
+import { automaticRetryLookup } from "../../../features/vector-index/vector-queue.ts";
 import type {
   VectorSkipReason,
   VectorSubmissionResult,
@@ -50,25 +51,16 @@ export function followRetries(
     return feedback;
   }
   const byId = new Map(items.map((task) => [task.id, task]));
-  const automaticRetries = new Map(
-    items
-      .filter((task) => task.transientAttempts && task.retryOf)
-      .map((task) => [task.retryOf, task]),
-  );
+  const latestAttempt = automaticRetryLookup(items);
   return feedback.map((entry): VectorFeedback => {
     if (entry.status !== "queued" && entry.status !== "running") {
       return entry;
     }
-    let task = byId.get(entry.id);
-    // 自动退避会创建下一次执行。忽略不属于本次重试的其它手动操作。
-    const visited = new Set<string>();
-    while (task && automaticRetries.has(task.id) && !visited.has(task.id)) {
-      visited.add(task.id);
-      task = automaticRetries.get(task.id);
-    }
-    if (!task) {
+    const original = byId.get(entry.id);
+    if (!original) {
       return { ...entry, status: "skipped", message: "任务已移除，请查看索引覆盖" };
     }
+    const task = latestAttempt(original);
     entry = { ...entry, id: task.id };
     switch (task.status) {
       case "queued":

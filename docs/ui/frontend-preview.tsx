@@ -1134,7 +1134,7 @@ const taskServices: TasksServices = {
     return structuredClone(task);
   },
   vector: {
-    resumeConnection: () => {},
+    resumeConnection: async () => {},
     queueBlock: () => null,
     listTasks: async (filters = {}) => {
       const matches = vectorTasks.filter(

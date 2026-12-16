@@ -54,7 +54,126 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+async function retrySetup() {
+  const { workspace, services } = setup();
+  const items = ["one", "two"].map(
+    (id) =>
+      ({
+        id,
+        memorySpaceId: a.spaceId,
+        recordId: id,
+        status: "failed",
+        createdAt: "2026-11-01",
+      }) as VectorTask,
+  );
+  vi.mocked(services.vector.listTasks).mockResolvedValue({
+    items,
+    total: 2,
+    queued: 0,
+    blocked: 0,
+    running: 0,
+  });
+  workspace.openVector();
+  await workspace.refresh();
+  const retry = vi.mocked(services.vector.retry).mockImplementation(async (id) => ({
+    created: 1,
+    reused: 0,
+    promoted: 0,
+    skipped: 0,
+    taskId: id + "-new",
+  }));
+  return { workspace, items, retry };
+}
 describe("TasksWorkspace", () => {
+  it("区分首次读取失败和空队列，轮询失败时保留上次读取的任务", async () => {
+    const { workspace, services } = setup();
+    const list = vi.mocked(services.vector.listTasks);
+    list.mockRejectedValueOnce(new Error("读取失败"));
+    workspace.openVector();
+    const loading = workspace.refresh();
+    expect(workspace.getSnapshot().vectorsLoaded).toBe(false);
+    await loading;
+    expect(workspace.getSnapshot()).toMatchObject({ vectorsLoaded: false, loadError: "读取失败" });
+    await workspace.refresh();
+    expect(workspace.getSnapshot()).toMatchObject({
+      vectorsLoaded: true,
+      loadError: null,
+      vectors: [],
+    });
+    const task = {
+      id: "wait",
+      memorySpaceId: a.spaceId,
+      recordId: "r",
+      status: "queued",
+      createdAt: "2026-11-01",
+    } as VectorTask;
+    list.mockResolvedValueOnce({ items: [task], total: 1, queued: 1, running: 0, blocked: 0 });
+    await workspace.refresh();
+    list.mockRejectedValueOnce(new Error("读取失败"));
+    await workspace.refresh();
+    expect(workspace.getSnapshot()).toMatchObject({
+      vectorsLoaded: true,
+      vectors: [{ id: "wait" }],
+      loadError: "读取失败",
+    });
+  });
+  it("连续点击不同失败项，保留前一次仍在执行的反馈直到完成", async () => {
+    const { workspace, items } = await retrySetup();
+    await workspace.vectorAction(["one"], "retry");
+    const first = { ...items[0]!, id: "one-new", status: "running" as const };
+    items[0] = first;
+    await workspace.refresh();
+    await workspace.vectorAction(["two"], "retry");
+    items[0] = { ...first, status: "succeeded" };
+    items[1] = { ...items[1]!, id: "two-new", status: "queued" };
+    await workspace.refresh();
+    expect(workspace.getSnapshot().vectorFeedback).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "one-new", status: "succeeded" }),
+        expect.objectContaining({ id: "two-new", status: "queued" }),
+      ]),
+    );
+  });
+  it("同一次批量重试只在首次入队时恢复连接", async () => {
+    const { workspace, retry } = await retrySetup();
+    await workspace.vectorAction(["one", "two"], "retry");
+    expect(retry.mock.calls).toEqual([
+      ["one", { resumeConnection: true }],
+      ["two", { resumeConnection: false }],
+    ]);
+  });
+  it("单项检查失败或对话标题刷新时继续提交后续项", async () => {
+    const { workspace, retry } = await retrySetup();
+    retry.mockRejectedValueOnce(new Error("单项失败"));
+    const pending = workspace.vectorAction(["one", "two"], "retry");
+    workspace.setContext({ ...a, title: "A2" });
+    await pending;
+    expect(workspace.getSnapshot().vectorFeedback).toMatchObject([
+      { status: "failed" },
+      { status: "queued" },
+    ]);
+    expect(retry).toHaveBeenLastCalledWith("two", { resumeConnection: true });
+  });
+  it("批量重试切到 B 又回到 A，不再提交旧批次剩余项，可以发起新操作", async () => {
+    const { workspace, retry } = await retrySetup();
+    const pending = workspace.vectorAction(["one", "two"], "retry");
+    workspace.setContext(b);
+    workspace.setContext(a);
+    await pending;
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(workspace.getSnapshot().busy).toBe(false);
+    workspace.openVector();
+    await workspace.refresh();
+    await workspace.vectorAction(["two"], "retry");
+    expect(retry).toHaveBeenCalledTimes(2);
+  });
+  it("轮询已经换成新执行时仍按用户确认的原 ID 取消", async () => {
+    const { workspace, services } = setup();
+    workspace.openVector();
+    await workspace.refresh();
+    await workspace.vectorAction(["original"], "cancel");
+    expect(services.vector.cancelMany).toHaveBeenCalledWith(["original"]);
+  });
   it("向量队列展示本机所有对话，允许跨对话取消，重试只限当前对话", async () => {
     const { workspace, services } = setup();
     await workspace.refresh();
