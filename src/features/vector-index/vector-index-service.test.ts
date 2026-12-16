@@ -157,6 +157,15 @@ describe("VectorIndexService", () => {
     const summary = await ctx.service.previewDraftSummary(tableScope, config);
     expect(summary.ready).toBe(1);
     expect(summary.pending).toBe(0);
+    const changed = {
+      ...config,
+      groups: config.groups.map((group) => ({ ...group, id: group.id + "-new" })),
+    };
+    expect(await ctx.service.previewDraftSummary(tableScope, changed)).toMatchObject({ ready: 1 });
+    expect(await ctx.service.previewDraftSummary(tableScope, changed, "stored")).toMatchObject({
+      ready: 0,
+      pending: 1,
+    });
   });
 
   it("任务身份由宿主注入的工厂生成", async () => {

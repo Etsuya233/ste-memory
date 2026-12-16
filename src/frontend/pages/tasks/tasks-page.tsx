@@ -10,12 +10,11 @@ import { ChevronDown, ListTodo } from "lucide-react";
 import type { FillTaskView, FloorFillStatus } from "../../../features/fill-tasks/fill-task.ts";
 import { fillTaskActions } from "../../../features/fill-tasks/fill-task.ts";
 import type { SettingsService } from "../../../features/settings/settings-service.ts";
-import type { VectorTaskStatus } from "../../../features/vector-index/types.ts";
+import { VectorQueue, type VectorNavigation, type VectorView } from "./vector-queue.tsx";
 import { Button } from "../../primitives/button.tsx";
 import { Badge } from "../../primitives/badge.tsx";
-import { Checkbox } from "../../primitives/checkbox.tsx";
 import { Field, FieldGroup, FieldLabel } from "../../primitives/field.tsx";
-import { Item, ItemActions, ItemContent, ItemGroup, ItemMedia } from "../../primitives/item.tsx";
+import { Item, ItemActions, ItemGroup } from "../../primitives/item.tsx";
 import { Input } from "../../primitives/input.tsx";
 import { NativeSelect } from "../../primitives/native-select.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../primitives/tabs.tsx";
@@ -57,18 +56,9 @@ import type { AutoFillServices } from "./auto-fill-overrides.tsx";
 import { AutoFillOverrides } from "./auto-fill-overrides.tsx";
 import { resolveFillRange, type TasksSnapshot, type TasksWorkspace } from "./tasks-workspace.ts";
 
-const vectorLabels: Record<VectorTaskStatus, string> = {
-  queued: "等待中",
-  running: "运行中",
-  succeeded: "已完成",
-  failed: "失败",
-  obsolete: "已过期",
-  cancelled: "已取消",
-  interrupted: "已中断",
-};
 const autoFillModeLabels = { off: "关闭", remind: "仅提醒", auto: "自动填表" } as const;
 
-interface TasksPageProps {
+interface TasksPageProps extends VectorNavigation {
   workspace: TasksWorkspace;
   autoFill: AutoFillServices;
   settings: Pick<SettingsService, "read">;
@@ -116,6 +106,8 @@ function TasksMain({
   active = true,
   onAutoFill,
   onOpenLog,
+  onVectorEmbedding,
+  onVectorRecord,
   writeBlockReason,
 }: TasksPageProps & { onAutoFill: () => void }) {
   const state = useSyncExternalStore(workspace.subscribe, workspace.getSnapshot);
@@ -128,11 +120,9 @@ function TasksMain({
     scope: string;
     summary: FillSubmitSummary;
   } | null>(null);
-  const [pendingCancel, setPendingCancel] = useState<
-    | { scope: string; kind: "fill"; task: FillTaskView }
-    | { scope: string; kind: "vector"; ids: readonly string[] }
-    | null
-  >(null);
+  const [pendingCancel, setPendingCancel] = useState<{ scope: string; task: FillTaskView } | null>(
+    null,
+  );
   const [showAllHistory, setShowAllHistory] = useState(false);
   const [selection, setSelection] = useState<{ scope: string; runId: string } | null>(null);
   const selected =
@@ -140,11 +130,27 @@ function TasksMain({
       ? (state.pending.find((task) => task.runId === selection.runId) ??
         state.history.find((task) => task.runId === selection.runId))
       : undefined;
+  const [vectorView, setVectorView] = useState<VectorView | null>(null);
+  const vectorActive = state.taskTab === "vector";
+  const view: VectorView | null =
+    state.vectorTableId && state.context
+      ? { spaceId: state.context.spaceId, tableId: state.vectorTableId }
+      : vectorView;
+  const viewKey = (target: VectorView | null) => JSON.stringify(["vectors", scope, target]);
   const scroll = usePageScroll(
     workspace,
-    `tasks:${scope}`,
-    active && !!state.coverage && !selected,
+    vectorActive ? viewKey(view) : `tasks:${scope}`,
+    active && (vectorActive || !!state.coverage) && !selected,
   );
+  function showVectorView(next: VectorView | null) {
+    if (next) {
+      scroll.forget(viewKey(next));
+    }
+    if (state.vectorTableId || next?.tableId) {
+      workspace.openVector(next?.tableId);
+    }
+    setVectorView(next?.tableId ? null : next);
+  }
   const returnTo = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (!selected && returnTo.current) {
@@ -174,6 +180,7 @@ function TasksMain({
     setPendingCancel(null);
     setShowAllHistory(false);
     setSelection(null);
+    setVectorView(null);
   }, [scope]);
   const { requestLeave, confirmation } = usePageLeave({
     dirty: !!state.draft,
@@ -212,27 +219,13 @@ function TasksMain({
     .filter(Boolean)
     .join(" · ");
 
-  const cancelFill =
-    pendingCancel?.kind === "fill"
-      ? state.pending.find((task) => task.runId === pendingCancel.task.runId)
-      : undefined;
-  const cancelVectors =
-    pendingCancel?.kind === "vector"
-      ? state.vectors.filter(
-          (task) =>
-            pendingCancel.ids.includes(task.id) &&
-            (task.status === "queued" || task.status === "running"),
-        )
-      : [];
+  const cancelFill = state.pending.find((task) => task.runId === pendingCancel?.task.runId);
   const cancellationAvailable =
-    pendingCancel?.scope === scope &&
-    (pendingCancel.kind === "fill"
-      ? !!cancelFill && fillTaskActions(cancelFill).cancel.allowed
-      : cancelVectors.length > 0);
+    pendingCancel?.scope === scope && !!cancelFill && fillTaskActions(cancelFill).cancel.allowed;
 
   function fillAction(task: FillTaskView, action: "cancel" | "retry") {
     if (action === "cancel") {
-      setPendingCancel({ scope, kind: "fill", task });
+      setPendingCancel({ scope, task });
     } else {
       void workspace.fillAction(task.runId, action);
     }
@@ -246,13 +239,7 @@ function TasksMain({
     ) {
       throw new Error("对话或任务状态已变化，请重新选择任务");
     }
-    const result =
-      pendingCancel.kind === "fill"
-        ? await workspace.fillAction(pendingCancel.task.runId, "cancel")
-        : await workspace.vectorAction(
-            cancelVectors.map((task) => task.id),
-            "cancel",
-          );
+    const result = await workspace.fillAction(pendingCancel.task.runId, "cancel");
     if (!result.ok) {
       throw new Error(result.error);
     }
@@ -316,9 +303,9 @@ function TasksMain({
       }}
       title="确认取消任务？"
       description={
-        pendingCancel?.kind === "fill"
+        pendingCancel
           ? `${taskRangeText(pendingCancel.task)}：尚未完成的批次将停止，当前批次未提交的修改会回滚，已提交的批次会保留。`
-          : `将取消选中的 ${cancelVectors.length} 个向量任务，已生成的向量会保留。`
+          : ""
       }
       cancelLabel="继续运行"
       confirmLabel="确认取消任务"
@@ -351,6 +338,8 @@ function TasksMain({
         title="任务"
         subtitle={state.context?.title}
         icon={ListTodo}
+        onBack={vectorActive && view ? () => showVectorView(null) : undefined}
+        backLabel="返回队列概览"
         busy={state.busy}
         {...controls}
       />
@@ -366,10 +355,23 @@ function TasksMain({
             description="绑定记忆空间后，可以提交填表任务并查看向量索引进度。"
           />
         ) : (
-          <Tabs defaultValue="fill" className="ste:gap-4">
+          <Tabs
+            value={state.taskTab}
+            onValueChange={(value) => {
+              if (value === "fill" || value === "vector") {
+                setVectorView(null);
+                workspace.setTaskTab(value);
+              }
+            }}
+            className="ste:gap-4"
+          >
             <TabsList aria-label="任务类型">
-              <TabsTrigger value="fill">填表任务</TabsTrigger>
-              <TabsTrigger value="vector">向量任务</TabsTrigger>
+              <TabsTrigger value="fill" disabled={state.busy}>
+                填表任务
+              </TabsTrigger>
+              <TabsTrigger value="vector" disabled={state.busy}>
+                向量任务
+              </TabsTrigger>
             </TabsList>
             {state.loadError && (
               <PageError error={state.loadError} onRetry={() => void workspace.refresh()} />
@@ -587,10 +589,15 @@ function TasksMain({
               </div>
             </TabsContent>
             <TabsContent value="vector" className="ste:space-y-4">
-              <VectorList
+              <VectorQueue
                 state={state}
                 workspace={workspace}
-                onCancel={(ids) => setPendingCancel({ scope, kind: "vector", ids })}
+                active={active}
+                view={view}
+                onView={showVectorView}
+                connected={!!currentSettings.embeddingConnection}
+                onVectorEmbedding={onVectorEmbedding}
+                onVectorRecord={onVectorRecord}
               />
             </TabsContent>
           </Tabs>
@@ -1009,227 +1016,5 @@ function FillRow({
         </ItemActions>
       )}
     </Item>
-  );
-}
-
-function VectorList({
-  state,
-  workspace,
-  onCancel,
-}: {
-  state: TasksSnapshot;
-  workspace: TasksWorkspace;
-  onCancel: (ids: readonly string[]) => void;
-}) {
-  const selected = state.vectors.filter((task) => state.selected.includes(task.id));
-  const cancelIds = selected
-    .filter((task) => task.status === "queued" || task.status === "running")
-    .map((task) => task.id);
-  const retryIds = selected
-    .filter((task) => ["failed", "interrupted", "cancelled", "obsolete"].includes(task.status))
-    .map((task) => task.id);
-  const draining = state.vectorQueuePaused && state.vectorRunning > 0;
-  const queueStatus = draining ? "等待当前请求结束" : state.vectorQueuePaused ? "已暂停" : "";
-  return (
-    <div className="ste:space-y-4">
-      <PageSection
-        title={
-          <span className="ste:flex ste:flex-col ste:gap-1">
-            全局索引队列
-            <span role="status" className="ste:text-xs ste:font-normal ste:text-muted-foreground">
-              {queueStatus && queueStatus + " · "}运行中 {state.vectorRunning} · 排队{" "}
-              {state.vectorQueued}
-            </span>
-          </span>
-        }
-        action={
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={draining}
-            onClick={() => workspace.setVectorQueuePaused(!state.vectorQueuePaused)}
-          >
-            {draining ? "暂停中…" : state.vectorQueuePaused ? "继续" : "暂停"}
-          </Button>
-        }
-      >
-        {null}
-      </PageSection>
-      <PageSection
-        title="当前对话"
-        meta={
-          <span className="ste:text-xs ste:text-muted-foreground">共 {state.vectorTotal} 项</span>
-        }
-        bodyClassName="ste:p-0"
-      >
-        <div className="ste:flex ste:flex-col ste:gap-2 ste:border-b ste:border-border ste:px-4 ste:py-3">
-          <div className="ste:grid ste:grid-cols-2 ste:gap-2">
-            <NativeSelect
-              size="sm"
-              className="ste:min-w-0 ste:w-full"
-              aria-label="向量任务状态"
-              value={state.status}
-              disabled={state.busy}
-              onChange={(event) =>
-                workspace.setFilters(event.target.value as TasksSnapshot["status"], state.source)
-              }
-            >
-              <option value="">全部状态</option>
-              {Object.entries(vectorLabels).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </NativeSelect>
-            <NativeSelect
-              size="sm"
-              className="ste:min-w-0 ste:w-full"
-              aria-label="向量任务来源"
-              value={state.source}
-              disabled={state.busy}
-              onChange={(event) =>
-                workspace.setFilters(state.status, event.target.value as TasksSnapshot["source"])
-              }
-            >
-              <option value="">全部来源</option>
-              <option value="manual">手动</option>
-              <option value="automatic">自动</option>
-            </NativeSelect>
-          </div>
-          {selected.length > 0 && (
-            <div className="ste:flex ste:flex-wrap ste:items-center ste:gap-2">
-              <span className="ste:mr-auto ste:text-xs ste:text-muted-foreground">
-                已选 {selected.length} 项
-              </span>
-              <Button
-                variant="destructive"
-                size="sm"
-                disabled={state.busy || !cancelIds.length}
-                aria-label={`取消选中（${cancelIds.length}）`}
-                onClick={() => onCancel(cancelIds)}
-              >
-                取消（{cancelIds.length}）
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={state.busy || !retryIds.length}
-                aria-label={`重试选中（${retryIds.length}）`}
-                onClick={() => void workspace.vectorAction(retryIds, "retry")}
-              >
-                重试（{retryIds.length}）
-              </Button>
-            </div>
-          )}
-        </div>
-        {!state.vectors.length ? (
-          <div className="ste:p-4">
-            <PageEmpty
-              title={state.loading ? "正在读取任务…" : "暂无向量任务"}
-              description="在表格的向量索引设置中提交构建任务。"
-            />
-          </div>
-        ) : (
-          <ItemGroup className="ste:gap-0 ste:divide-y ste:divide-border">
-            {state.vectors.map((task) => (
-              <div role="listitem" key={task.id} data-vector-task={task.id}>
-                <Item className="ste:flex-nowrap ste:gap-2 ste:rounded-none ste:border-0 ste:px-4 ste:py-3">
-                  <ItemMedia>
-                    <Checkbox
-                      aria-label={`选择 ${task.recordDisplayText} ${task.groupName}`}
-                      checked={state.selected.includes(task.id)}
-                      disabled={state.busy}
-                      onCheckedChange={(checked) => workspace.select(task.id, checked === true)}
-                    />
-                  </ItemMedia>
-                  <ItemContent className="ste:min-w-0 ste:break-all">
-                    <div className="ste:flex ste:flex-wrap ste:items-center ste:gap-2">
-                      <span className="ste:break-words ste:text-sm ste:font-medium">
-                        {task.recordDisplayText}
-                      </span>
-                      <Badge
-                        variant={
-                          task.status === "failed"
-                            ? "destructive"
-                            : task.status === "running"
-                              ? "secondary"
-                              : "outline"
-                        }
-                      >
-                        {vectorLabels[task.status]}
-                      </Badge>
-                    </div>
-                    <p className="ste:flex ste:flex-wrap ste:gap-x-2 ste:text-xs ste:text-muted-foreground">
-                      <span>
-                        {task.groupName} · {task.source === "manual" ? "手动" : "自动"}
-                      </span>
-                      <span className="ste:whitespace-nowrap">
-                        {formatCompactTime(task.createdAt)}
-                      </span>
-                    </p>
-                    {task.waitReason && (
-                      <p className="ste:break-words ste:text-sm ste:text-muted-foreground">
-                        {task.waitReason}
-                      </p>
-                    )}
-                    {task.error && (
-                      <span role="alert" className="ste:text-xs ste:text-destructive">
-                        {task.error}
-                      </span>
-                    )}
-                  </ItemContent>
-                  <ItemActions className="ste:shrink-0">
-                    {task.status === "queued" || task.status === "running" ? (
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        disabled={state.busy}
-                        onClick={() => onCancel([task.id])}
-                      >
-                        取消任务
-                      </Button>
-                    ) : (
-                      task.status !== "succeeded" && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={state.busy}
-                          onClick={() => void workspace.vectorAction([task.id], "retry")}
-                        >
-                          重试
-                        </Button>
-                      )
-                    )}
-                  </ItemActions>
-                </Item>
-              </div>
-            ))}
-          </ItemGroup>
-        )}
-        {(state.vectorTotal > 30 || state.vectorPage > 0) && (
-          <div className="ste:flex ste:items-center ste:justify-between ste:gap-2 ste:border-t ste:border-border ste:p-3">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={state.busy || state.vectorPage === 0}
-              onClick={() => workspace.setFilters(state.status, state.source, state.vectorPage - 1)}
-            >
-              上一页
-            </Button>
-            <span className="ste:text-xs ste:text-muted-foreground">
-              第 {state.vectorPage + 1} 页 · 共 {state.vectorTotal} 项
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={state.busy || (state.vectorPage + 1) * 30 >= state.vectorTotal}
-              onClick={() => workspace.setFilters(state.status, state.source, state.vectorPage + 1)}
-            >
-              下一页
-            </Button>
-          </div>
-        )}
-      </PageSection>
-    </div>
   );
 }

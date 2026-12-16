@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type {
   MemoryField,
   MemoryFieldRepository,
@@ -163,6 +163,7 @@ function fixture() {
     vectors,
     suppressions,
     requests,
+    embedding,
     records,
     tables,
     fieldRepository,
@@ -181,6 +182,244 @@ async function flush() {
 }
 
 describe("向量任务生命周期与调度", () => {
+  it("跨空间取消中断项后，即使再次切回也不恢复请求", async () => {
+    const ctx = fixture();
+    const item = ctx.add(current, "interrupted");
+    const service = ctx.service();
+    const { taskId } = await service.submit(item.scope, { source: "automatic" });
+    await flush();
+    ctx.setCurrent(background);
+    await service.pauseSpace(current);
+    ctx.requests[0]!.resolve([1, 2]);
+    await flush();
+    expect(await service.cancelMany([taskId!])).toBe(1);
+    expect(await service.cancelMany([taskId!])).toBe(0);
+    expect(ctx.tasks.get(taskId!)).toMatchObject({ status: "interrupted", dismissed: true });
+    ctx.setCurrent(current);
+    await service.reconcile(item.scope);
+    await flush();
+    expect(ctx.requests).toHaveLength(1);
+    expect(ctx.vectors.size).toBe(0);
+  });
+
+  it("移除连接时保留等待、失败及中断项，重新配置前不发出请求", async () => {
+    const ctx = fixture();
+    const service = ctx.service();
+    const first = ctx.add(current, "one", "manual");
+    const second = ctx.add(current, "two", "manual");
+    const third = ctx.add(current, "three", "manual");
+    await service.submit(first.scope, { source: "manual" });
+    await flush();
+    ctx.requests[0]!.reject(new Error("失败"));
+    await flush();
+    await service.submit(second.scope, { source: "manual" });
+    await flush();
+    await service.submit(third.scope, { source: "manual" });
+    const profile = ctx.embedding.getProfile;
+    ctx.embedding.getProfile = () => null;
+    await service.pauseSpace(current);
+    ctx.requests[1]!.resolve([1, 2]);
+    await flush();
+    await service.reconcile({ memorySpaceId: current });
+    expect([...ctx.tasks.values()].filter((t) => !t.dismissed).map((t) => t.status)).toEqual([
+      "failed",
+      "interrupted",
+      "queued",
+    ]);
+    expect(ctx.requests).toHaveLength(2);
+    ctx.embedding.getProfile = profile;
+    await service.reconcile({ memorySpaceId: current });
+    await flush();
+    expect(ctx.requests).toHaveLength(3);
+    expect(service.queueBlock()).toBeNull();
+    expect((await service.listTasks({ statuses: ["queued"] })).items[0]!.waitReason).toBeNull();
+  });
+
+  it("失败重试返回可追踪的新任务，超过已有手动任务，成功后不复活原失败", async () => {
+    const ctx = fixture();
+    const retry = ctx.add(current, "retry", "manual");
+    const manual = ctx.add(current, "manual", "manual");
+    const service = ctx.service();
+    await service.submit(retry.scope, { source: "manual" });
+    await flush();
+    ctx.requests[0]!.reject(new Error("失败"));
+    await flush();
+    const original = [...ctx.tasks.values()][0]!;
+    ctx.setPaused(true);
+    await service.submit(manual.scope, { source: "manual" });
+    const result = await service.retry(original.id);
+    expect(result.created).toBe(1);
+    expect(ctx.tasks.get(original.id)).toMatchObject({ status: "failed", dismissed: true });
+    expect(ctx.tasks.get(result.taskId!)).toMatchObject({
+      retryOf: original.id,
+      status: "queued",
+      attempt: 2,
+    });
+    expect((await service.retry(original.id)).taskId).toBe(result.taskId);
+    expect(await service.cancel(original.id)).toBe(false);
+    ctx.setPaused(false);
+    service.wakeQueue();
+    await flush();
+    expect(ctx.requests[1]!.input).toBe("内容：retry");
+    ctx.requests[1]!.resolve([1, 2]);
+    await flush();
+    expect(ctx.tasks.get(result.taskId!)?.status).toBe("succeeded");
+    expect(await service.retry(original.id)).toMatchObject({ created: 0, reason: "ready" });
+  });
+
+  it("未配置连接时保留失败，分组移除后明确结束待处理项", async () => {
+    const ctx = fixture();
+    const item = ctx.add(current, "target");
+    const service = ctx.service();
+    await service.submit(item.scope, { source: "manual" });
+    await flush();
+    ctx.requests[0]!.reject(new Error("失败"));
+    await flush();
+    const failed = [...ctx.tasks.values()][0]!;
+    const profile = ctx.embedding.getProfile;
+    ctx.embedding.getProfile = () => null;
+    expect(await service.retry(failed.id)).toMatchObject({
+      reason: "unavailable",
+      skippedByReason: { unavailable: 1 },
+    });
+    expect(ctx.tasks.get(failed.id)?.dismissed).toBeFalsy();
+    ctx.embedding.getProfile = profile;
+    ctx.tables.delete(item.table.id);
+    expect(await service.retry(failed.id)).toMatchObject({ reason: "missing" });
+    expect(ctx.tasks.get(failed.id)?.dismissed).toBe(true);
+    expect(ctx.requests).toHaveLength(1);
+  });
+
+  it("切回聊天后恢复普通手动请求，已发送的强制重算等待明确确认", async () => {
+    const ctx = fixture();
+    const first = ctx.add(current, "ordinary", "manual");
+    const forced = ctx.add(current, "force", "manual");
+    const service = ctx.service();
+    for (const item of [first, forced]) {
+      await service.submit(item.scope, { source: "manual", force: item === forced });
+      await flush();
+      ctx.setCurrent(background);
+      await service.pauseSpace(current);
+      ctx.requests.at(-1)!.resolve([1, 2]);
+      await flush();
+      expect([...ctx.vectors.values()].some((v) => v.recordId === item.record.id)).toBe(false);
+      ctx.setCurrent(current);
+      await service.reconcile(item.scope);
+      await flush();
+      if (item === first) {
+        expect(ctx.requests).toHaveLength(2);
+        ctx.requests.at(-1)!.resolve([1, 2]);
+        await flush();
+      }
+    }
+    const confirmation = [...ctx.tasks.values()].find((task) => task.status === "queued")!;
+    expect(confirmation.requiresConfirmation).toBe(true);
+    expect(ctx.requests).toHaveLength(3);
+    await service.reconcile(forced.scope);
+    await flush();
+    expect(ctx.requests).toHaveLength(3);
+    expect((await service.retry(confirmation.id)).taskId).toBe(confirmation.id);
+    await flush();
+    expect(ctx.requests[3]!.input).toBe("内容：force");
+  });
+
+  it("非当前对话手动任务不影响本对话的等待原因，可跨对话取消并抑制自动重提", async () => {
+    const ctx = fixture();
+    const other = ctx.add(background, "other");
+    const service = ctx.service();
+    const id = (await service.submit(other.scope, { source: "manual" })).taskId!;
+    await service.submit(ctx.add(current, "current").scope, { source: "automatic" });
+    await flush();
+    expect((await service.listTasks()).items.find((task) => task.id === id)?.waitReason).toContain(
+      "对应对话",
+    );
+    expect(await service.cancelMany([id, id])).toBe(1);
+    ctx.setCurrent(background);
+    expect((await service.reconcile(other.scope)).created).toBe(0);
+    expect(ctx.tasks.get(id)?.status).toBe("cancelled");
+  });
+
+  it("临时故障尊重服务延迟，最多自动重发两次，失败历史只保留一个待处理目标", async () => {
+    vi.useFakeTimers();
+    try {
+      const ctx = fixture();
+      const service = ctx.service();
+      await service.submit(ctx.add(current, "limited").scope, { source: "manual" });
+      await vi.advanceTimersByTimeAsync(0);
+      for (const delay of [8000, 15000]) {
+        const count = ctx.requests.length;
+        ctx.requests
+          .at(-1)!
+          .reject(new VectorEmbeddingRequestError("HTTP 429", "connection", true, true, 8000));
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(service.queueBlock()).toContain("自动重试");
+        expect(ctx.requests).toHaveLength(count);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(ctx.requests).toHaveLength(count + 1);
+      }
+      ctx.requests
+        .at(-1)!
+        .reject(new VectorEmbeddingRequestError("HTTP 429", "connection", true, true));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(ctx.requests).toHaveLength(3);
+      expect(service.queueBlock()).toBe("HTTP 429");
+      expect(
+        [...ctx.tasks.values()].filter((t) => t.status === "failed" && !t.dismissed),
+      ).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("取消倒计时中的任务会停止自动重发", async () => {
+    vi.useFakeTimers();
+    try {
+      const ctx = fixture();
+      const service = ctx.service();
+      await service.submit(ctx.add(current, "limited").scope, { source: "manual" });
+      await vi.advanceTimersByTimeAsync(0);
+      ctx.requests[0]!.reject(new VectorEmbeddingRequestError("timeout", "connection", true, true));
+      await vi.advanceTimersByTimeAsync(0);
+      const queued = [...ctx.tasks.values()].find((t) => t.status === "queued")!;
+      await service.cancel(queued.id);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(ctx.requests).toHaveLength(1);
+      expect(service.queueBlock()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("倒计时结束时不跨对话发出旧请求，清除后再打开也不会重建", async () => {
+    vi.useFakeTimers();
+    try {
+      const ctx = fixture();
+      const item = ctx.add(current, "limited");
+      const service = ctx.service();
+      const { taskId } = await service.submit(item.scope, { source: "automatic" });
+      await vi.advanceTimersByTimeAsync(0);
+      ctx.requests[0]!.reject(
+        new VectorEmbeddingRequestError("HTTP 429", "connection", true, true),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect([...ctx.tasks.values()].find((task) => task.status === "queued")).toMatchObject({
+        retryOf: taskId,
+        attempt: 2,
+      });
+      ctx.setCurrent(background);
+      await service.pauseSpace(current);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(ctx.requests).toHaveLength(1);
+      ctx.setCurrent(current);
+      await service.clear(item.scope);
+      await service.reconcile(item.scope);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(ctx.requests).toHaveLength(1);
+      expect(ctx.tasks.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("全局暂停在重启和切换空间后保留队列，只恢复当前空间的任务", async () => {
     const ctx = fixture();
     const first = ctx.add(current, "running");
@@ -317,6 +556,22 @@ describe("向量任务生命周期与调度", () => {
     await flush();
     expect(ctx.vectors.size).toBe(0);
     expect(ctx.requests).toHaveLength(1);
+  });
+
+  it("在途请求失败后由强制后继接管，清除历史不会留下待处理失败", async () => {
+    const ctx = fixture();
+    const item = ctx.add(current, "force-after-failure", "manual");
+    const service = ctx.service();
+    await service.submit(item.scope, { source: "manual" });
+    await flush();
+    await service.submit(item.scope, { source: "manual", force: true });
+    ctx.requests[0]!.reject(new Error("单项失败"));
+    await flush();
+    expect([...ctx.tasks.values()].find((t) => t.status === "failed")?.dismissed).toBe(true);
+    expect(ctx.suppressions.size).toBe(0);
+    ctx.requests[1]!.resolve([1, 2]);
+    await flush();
+    expect(ctx.vectors.size).toBe(1);
   });
 
   it("失败的强制重算重试保留 force，旧缓存不会跳过请求", async () => {

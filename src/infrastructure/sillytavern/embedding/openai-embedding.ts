@@ -5,6 +5,15 @@ import {
   type VectorEmbeddingProfile,
 } from "../../../features/vector-index/index.ts";
 
+function retryAfterMs(response: Response): number | undefined {
+  const value = response.headers.get("Retry-After")?.trim();
+  if (!value) {
+    return undefined;
+  }
+  const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+  return Number.isFinite(delay) && delay > 0 ? delay : undefined;
+}
+
 /** OpenAI 兼容 embedding 接口；不经过 ST 的聊天生成代理。 */
 export class OpenAiEmbeddingPort implements VectorEmbeddingPort {
   private readonly readConnection: () => EmbeddingConnection | undefined;
@@ -70,11 +79,12 @@ export class OpenAiEmbeddingPort implements VectorEmbeddingPort {
         throw error;
       }
       if (timeout.aborted) {
-        throw new VectorEmbeddingRequestError("向量请求超时", "connection");
+        throw new VectorEmbeddingRequestError("向量请求超时", "connection", true, true);
       }
       throw new VectorEmbeddingRequestError(
         "无法连接向量端点，请检查地址、网络及服务对当前 ST 站点的跨域许可",
         "connection",
+        true,
         true,
       );
     }
@@ -86,7 +96,13 @@ export class OpenAiEmbeddingPort implements VectorEmbeddingPort {
           : response.status === 400 || response.status === 413 || response.status === 422
             ? "input"
             : "connection";
-      throw new VectorEmbeddingRequestError(message, category, category !== "input");
+      throw new VectorEmbeddingRequestError(
+        message,
+        category,
+        category !== "input",
+        [408, 429, 500, 502, 503, 504].includes(response.status),
+        retryAfterMs(response),
+      );
     }
     const body: unknown = await response.json();
     if (

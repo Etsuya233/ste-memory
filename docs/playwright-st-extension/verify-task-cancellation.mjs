@@ -94,6 +94,7 @@ try {
   );
 
   await page.getByRole("tab", { name: "向量任务", exact: true }).click();
+  await button("全部任务").click();
   await button("暂停").waitFor();
   assert.equal(await page.getByRole("button", { name: /取消选中|重试选中/ }).count(), 0);
   assert.equal(await button("下一页").count(), 0);
@@ -105,10 +106,12 @@ try {
   check("global pause stays visible under task filters", await button("继续").isVisible());
   await page.evaluate(() => window.frontendPreview.switchChat("a"));
   await page.getByRole("tab", { name: "向量任务", exact: true }).click();
+  await button("全部任务").click();
   await page.locator('[data-vector-task="space-a-vector-queued"]').waitFor();
   await button("继续").click();
   await page.evaluate(() => window.frontendPreview.switchChat("b"));
   await page.getByRole("tab", { name: "向量任务", exact: true }).click();
+  await button("全部任务").click();
   await button("暂停").waitFor();
   check(
     "queue control applies across spaces and preserves queued tasks",

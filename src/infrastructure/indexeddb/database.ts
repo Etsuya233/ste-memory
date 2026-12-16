@@ -1,5 +1,6 @@
 import type { HistoryProgress, HistoryVersion } from "../../features/memory-history/history.ts";
 import { Dexie, type Table } from "dexie";
+import { isVectorHistory, vectorTargetKey } from "../../features/vector-index/vector-queue.ts";
 import type { AssistantSession } from "../../features/query-chat/session-store.ts";
 import type { MemorySpaceBackupLedgerEntry } from "../../features/memory-snapshot/snapshot.ts";
 import type { FillTask } from "../../features/fill-tasks/fill-task.ts";
@@ -23,7 +24,7 @@ export class SteMemoryDatabase extends Dexie {
     MemorySpaceBackupLedgerEntry & { id: string; memorySpaceId: string },
     string
   >;
-  vectorTasks!: Table<VectorTask, string>;
+  vectorTasks!: Table<VectorTask & { archiveAt?: string }, string>;
   recordVectors!: Table<RecordVector, string>;
   vectorSuppressions!: Table<VectorSuppression, string>;
 
@@ -103,5 +104,34 @@ export class SteMemoryDatabase extends Dexie {
       recordVectors:
         "id, memorySpaceId, [memorySpaceId+tableId], [memorySpaceId+tableId+recordId], [memorySpaceId+tableId+groupId]",
     });
+    this.version(17)
+      .stores({
+        vectorTasks:
+          "id, memorySpaceId, [memorySpaceId+tableId], [memorySpaceId+tableId+recordId], [status+createdAt], [memorySpaceId+status], archiveAt",
+      })
+      .upgrade(async (transaction) => {
+        // 旧库里一次成功重试可能留下多条失败。仅保留每个目标最新的待处理项。
+        const tasks = transaction.table<VectorTask & { archiveAt?: string }, string>("vectorTasks");
+        const latest = new Map<string, VectorTask>();
+        await tasks.each((task) => {
+          const key = vectorTargetKey(task);
+          const previous = latest.get(key);
+          if (
+            !previous ||
+            task.createdAt > previous.createdAt ||
+            (task.createdAt === previous.createdAt && task.id > previous.id)
+          ) {
+            latest.set(key, task);
+          }
+        });
+        await tasks.toCollection().modify((task) => {
+          if (task.status === "failed" && latest.get(vectorTargetKey(task))?.id !== task.id) {
+            Object.assign(task, { dismissed: true });
+          }
+          if (isVectorHistory(task)) {
+            task.archiveAt = task.endedAt ?? task.createdAt;
+          }
+        });
+      });
   }
 }

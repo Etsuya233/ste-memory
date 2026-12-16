@@ -8,8 +8,81 @@ import type {
 } from "../../../features/memory/index.ts";
 import { createTestDatabase } from "../test-support.ts";
 import { DexieVectorIndexRepository } from "./vector-index-repository.ts";
+import type { VectorTask } from "../../../features/vector-index/types.ts";
+import { projectVectorQueue } from "../../../features/vector-index/vector-queue.ts";
 
 describe("DexieVectorIndexRepository", () => {
+  it("升级旧库时保留待处理失败，已解决的失败不会在清历史后复活", async () => {
+    const name = "ste-memory-v16-queue-history";
+    const legacy = new Dexie(name);
+    legacy.version(16).stores({
+      vectorTasks:
+        "id, memorySpaceId, [memorySpaceId+tableId], [memorySpaceId+tableId+recordId], [status+createdAt]",
+    });
+    const space = "A" as MemorySpaceId;
+    const base = {
+      memorySpaceId: space,
+      tableId: "t",
+      groupId: "g",
+      recordId: "r",
+      createdAt: "2026-11-01",
+      status: "failed",
+    };
+    await legacy.table("vectorTasks").bulkAdd([
+      { ...base, id: "failure" },
+      { ...base, id: "fixed", createdAt: "2026-11-02", status: "succeeded" },
+      { ...base, id: "pending", recordId: "p" },
+      { ...base, id: "queued", status: "queued", recordId: "q" },
+      { ...base, id: "other", status: "queued", memorySpaceId: "B" },
+    ]);
+    legacy.close();
+    const db = createTestDatabase(name);
+    const repo = new DexieVectorIndexRepository(db);
+    await repo.labelTasks(space, "当前聊天", new Map([["t", "人物"]]));
+    expect(await repo.listQueued(space)).toMatchObject([
+      { id: "queued", spaceName: "当前聊天", tableName: "人物" },
+    ]);
+    const before = projectVectorQueue(await repo.listTasks(), space);
+    expect(before.vectorHistory.map((t) => t.id)).toEqual(["fixed", "failure"]);
+    expect(await repo.clearHistory()).toBe(2);
+    const after = projectVectorQueue(await repo.listTasks(), space);
+    expect(after.vectors.map((t) => t.id)).toEqual(["queued", "pending", "other"]);
+    expect(after.vectorHistory).toHaveLength(0);
+  });
+  it("历史上限只按归档时间清理已结束项，排队和结束均不全量读取任务表", async () => {
+    const db = createTestDatabase();
+    const repo = new DexieVectorIndexRepository(db);
+    const task = {
+      id: "pending",
+      memorySpaceId: "A",
+      status: "failed",
+      createdAt: "2026-09-01",
+      endedAt: "2026-10-01",
+    } as VectorTask;
+    await db.vectorTasks.bulkAdd(
+      Array.from({ length: 1000 }, (_, i) => ({
+        ...task,
+        id: "old" + i,
+        status: "succeeded" as const,
+        archiveAt: task.endedAt!,
+      })),
+    );
+    const reads = vi.spyOn(db.vectorTasks, "toArray");
+    await repo.saveTask(task);
+    await repo.saveTask({ ...task, id: "resuming", status: "interrupted", recoverable: true });
+    await repo.saveTask({ ...task, id: "queued", status: "queued" });
+    await repo.saveTask({ ...task, id: "finished", status: "succeeded", endedAt: "2026-12-01" });
+    expect(await db.vectorTasks.count()).toBe(1003);
+    expect(await repo.getTask("finished")).toBeDefined();
+    expect(await repo.listQueued(task.memorySpaceId)).toHaveLength(1);
+    expect(reads).not.toHaveBeenCalled();
+    expect(await repo.clearHistory()).toBe(1000);
+    expect(await db.vectorTasks.toCollection().primaryKeys()).toEqual([
+      "pending",
+      "queued",
+      "resuming",
+    ]);
+  });
   it("通过复合索引读取同一记录的各组任务", async () => {
     const db = createTestDatabase();
     const repository = new DexieVectorIndexRepository(db);

@@ -33,15 +33,36 @@ export type VectorEmbeddingErrorCategory =
 export class VectorEmbeddingRequestError extends Error {
   readonly category: VectorEmbeddingErrorCategory;
   readonly global: boolean;
-  constructor(message: string, category: VectorEmbeddingErrorCategory, global = false) {
+  readonly transient: boolean;
+  readonly retryAfterMs?: number;
+  constructor(
+    message: string,
+    category: VectorEmbeddingErrorCategory,
+    global = false,
+    transient = false,
+    retryAfterMs?: number,
+  ) {
     super(message);
     this.name = "VectorEmbeddingRequestError";
     this.category = category;
     this.global = global;
+    this.transient = transient;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
 export interface VectorTask {
+  readonly tableName?: string;
+  readonly spaceName?: string;
+  readonly retryOf?: string;
+  readonly retryAt?: number;
+  readonly transientAttempts?: number;
+  readonly requiresConfirmation?: boolean;
+  readonly recoverable?: boolean;
+  readonly dismissed?: boolean;
+  readonly attempt?: number;
+  /** 仅用于队列展示，指向正在运行的任务之后的强制重算。 */
+  readonly successorId?: string;
   readonly id: string;
   readonly memorySpaceId: MemorySpaceId;
   readonly tableId: MemoryTableId;
@@ -106,7 +127,19 @@ export interface VectorTableSummary {
   readonly empty: number;
   readonly queued: number;
 }
+export type VectorSkipReason =
+  | "ready"
+  | "missing"
+  | "configuration"
+  | "empty"
+  | "unavailable"
+  | "disabled"
+  | "changed"
+  | "suppressed";
 export interface VectorSubmissionResult {
+  readonly taskId?: string;
+  readonly reason?: VectorSkipReason;
+  readonly skippedByReason?: Partial<Record<VectorSkipReason, number>>;
   readonly created: number;
   readonly reused: number;
   readonly promoted: number;
@@ -124,6 +157,7 @@ export interface VectorIndexRepository {
   saveTask(task: VectorTask): Promise<void>;
   getTask(id: string): Promise<VectorTask | undefined>;
   listTasks(scope?: Required<VectorScope>): Promise<VectorTask[]>;
+  listQueued?(spaceId: MemorySpaceId): Promise<VectorTask[]>;
   deleteTasks(scope: VectorScope): Promise<void>;
   saveVector(vector: RecordVector): Promise<void>;
   getVector(id: string): Promise<RecordVector | undefined>;

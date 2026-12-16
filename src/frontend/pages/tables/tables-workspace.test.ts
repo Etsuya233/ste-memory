@@ -73,6 +73,105 @@ describe("TablesWorkspace", () => {
     await h.workspace.selectTable(table.id);
     return h;
   }
+  const summary = {
+    records: 25,
+    vectors: 25,
+    ready: 13,
+    pending: 7,
+    empty: 1,
+    tooLong: 2,
+    invalid: 2,
+    unavailable: 0,
+  };
+  async function enabledIndex() {
+    const h = setup();
+    vi.mocked(h.services.tables.list).mockResolvedValue([
+      {
+        ...table,
+        vectorIndex: { enabled: true, source: "automatic", updateMode: "manual", groups: [] },
+      },
+    ]);
+    vi.mocked(h.services.vectorIndex.previewDraftSummary).mockResolvedValue(summary);
+    await h.workspace.setContext(a);
+    await h.workspace.selectTable(table.id);
+    return h;
+  }
+  it("reports the actual submission outcome, including skipped targets and a cache hit", async () => {
+    const { services, workspace } = await enabledIndex();
+    const submit = vi.mocked(services.vectorIndex.submit);
+    submit.mockResolvedValueOnce({
+      created: 2,
+      reused: 1,
+      promoted: 4,
+      skipped: 2,
+      skippedByReason: { empty: 1, unavailable: 1 },
+    });
+    await workspace.index("build");
+    expect(workspace.getSnapshot().indexNotice).toBe(
+      "新增 2 项，复用 1 项，提升为手动优先 4 项，跳过 2 项（无内容 1、未配置 Embedding 连接 1）。",
+    );
+    submit.mockResolvedValueOnce({
+      created: 0,
+      reused: 0,
+      promoted: 0,
+      skipped: 25,
+      skippedByReason: { ready: 25 },
+    });
+    await workspace.index("build");
+    expect(workspace.getSnapshot().indexNotice).toBe("全部 25 项索引已就绪，无需补建。");
+    submit.mockResolvedValueOnce({
+      created: 0,
+      reused: 0,
+      promoted: 0,
+      skipped: 0,
+      reason: "disabled",
+    });
+    await workspace.index("build");
+    expect(workspace.getSnapshot().indexNotice).toBe("插件已停用，没有新增任务。");
+    await workspace.selectTable(null);
+    expect(workspace.getSnapshot().indexNotice).toBeNull();
+  });
+  it("only forces a rebuild for a confirmed, still current request count", async () => {
+    const { services, workspace } = await enabledIndex();
+    const submit = vi.mocked(services.vectorIndex.submit);
+    await expect(workspace.index("rebuild", 25)).rejects.toThrow("预计请求数已变化");
+    expect(submit).not.toHaveBeenCalled();
+    submit.mockResolvedValueOnce({ created: 20, reused: 0, promoted: 0, skipped: 0 });
+    await workspace.index("rebuild", 20);
+    expect(submit).toHaveBeenCalledExactlyOnceWith(
+      { memorySpaceId: a.spaceId, tableId: table.id },
+      { source: "manual", force: true },
+    );
+  });
+  it("does not force a stale rebuild when the active chat changes and returns during confirmation", async () => {
+    const { services, workspace } = await enabledIndex();
+    const { promise, resolve } = Promise.withResolvers<typeof summary>();
+    vi.mocked(services.vectorIndex.previewDraftSummary).mockReturnValueOnce(promise);
+    const pending = workspace.index("rebuild", 20);
+    await workspace.setContext(b);
+    await workspace.setContext(a);
+    resolve(summary);
+    await expect(pending).rejects.toThrow("表格已切换");
+    expect(services.vectorIndex.submit).not.toHaveBeenCalled();
+    expect(workspace.getSnapshot()).toMatchObject({
+      saving: false,
+      error: null,
+      indexNotice: null,
+    });
+  });
+  it("blocks repeated submissions and ignores late notices in a different chat", async () => {
+    const { services, workspace } = await enabledIndex();
+    const { promise, resolve } =
+      Promise.withResolvers<Awaited<ReturnType<TablesServices["vectorIndex"]["submit"]>>>();
+    vi.mocked(services.vectorIndex.submit).mockReturnValueOnce(promise);
+    const pending = workspace.index("build");
+    await workspace.index("build");
+    expect(services.vectorIndex.submit).toHaveBeenCalledTimes(1);
+    await workspace.setContext(b);
+    resolve({ created: 2, reused: 0, promoted: 0, skipped: 0 });
+    await pending;
+    expect(workspace.getSnapshot().indexNotice).toBeNull();
+  });
   it("pages record choices and previews saved vector inputs without submitting work", async () => {
     const { services, workspace } = await previewSetup();
     await workspace.openVectorPreview();

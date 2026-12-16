@@ -3,6 +3,7 @@ import type { MemorySpaceId } from "../../../features/memory/index.ts";
 import type { RecordsContext } from "../records-workspace.ts";
 import { resolveFillRange, TasksWorkspace, type TasksServices } from "./tasks-workspace.ts";
 import type { FillTaskView } from "../../../features/fill-tasks/fill-task.ts";
+import type { VectorTask } from "../../../features/vector-index/types.ts";
 import { MemoryCommitPersistenceError } from "../../../features/memory/index.ts";
 import { DEFAULT_SETTINGS } from "../../../features/settings/plugin-settings.ts";
 const a: RecordsContext = { chatKey: "a", spaceId: "a" as MemorySpaceId, title: "A" };
@@ -25,10 +26,13 @@ function setup() {
       listTasks: vi
         .fn()
         .mockResolvedValue({ items: [], total: 0, running: 0, queued: 0, blocked: 0 }),
-      cancel: vi.fn(),
+      queueBlock: vi.fn().mockReturnValue(null),
+      resumeConnection: vi.fn(),
       cancelMany: vi.fn(),
       retry: vi.fn(),
     },
+    clearVectorHistory: vi.fn(),
+    vectorCoverage: vi.fn(),
     settings: {
       read: vi.fn(() => DEFAULT_SETTINGS),
       setVectorQueuePaused: vi.fn(),
@@ -51,6 +55,94 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe("TasksWorkspace", () => {
+  it("向量队列展示本机所有对话，允许跨对话取消，重试只限当前对话", async () => {
+    const { workspace, services } = setup();
+    await workspace.refresh();
+    expect(services.vector.listTasks).not.toHaveBeenCalled();
+    const rows = Array.from(
+      { length: 67 },
+      (_, index) =>
+        ({
+          id: "other-" + index,
+          memorySpaceId: b.spaceId,
+          recordId: "r" + index,
+          status: "queued",
+          createdAt: "2026-10-01",
+        }) as VectorTask,
+    );
+    const failed = { ...rows[0]!, memorySpaceId: a.spaceId, id: "mine", status: "failed" as const };
+    vi.mocked(services.vector.listTasks).mockResolvedValue({
+      items: [...rows, failed],
+      total: 68,
+      queued: 67,
+      running: 0,
+      blocked: 0,
+    });
+    workspace.openVector();
+    await workspace.refresh();
+    expect(workspace.getSnapshot().vectors).toHaveLength(68);
+    expect((await workspace.vectorAction(["other-0"], "retry")).ok).toBe(false);
+    expect(services.vector.retry).not.toHaveBeenCalled();
+    await workspace.vectorAction(["other-0", "other-60"], "cancel");
+    expect(services.vector.cancelMany).toHaveBeenCalledWith(["other-0", "other-60"]);
+    vi.mocked(services.vector.retry).mockResolvedValue({
+      created: 0,
+      reused: 0,
+      promoted: 0,
+      skipped: 1,
+      reason: "unavailable",
+    });
+    await workspace.vectorAction(["mine"], "retry");
+    expect(workspace.getSnapshot().vectorFeedback[0]?.message).toContain("未发送请求");
+    expect(workspace.getSnapshot().notice).toBeNull();
+  });
+  it("轮询跳过中间状态时仍能跟踪重试和自动退避的最终结果", async () => {
+    const { workspace, services } = setup();
+    const failed = {
+      id: "old",
+      memorySpaceId: a.spaceId,
+      recordId: "record",
+      status: "failed",
+      createdAt: "2026-11-01",
+    } as VectorTask;
+    const page = { total: 1, running: 0, queued: 0, blocked: 0, items: [failed] };
+    vi.mocked(services.vector.listTasks).mockResolvedValue(page);
+    workspace.openVector();
+    await workspace.refresh();
+    vi.mocked(services.vector.retry).mockResolvedValue({
+      taskId: "new",
+      created: 1,
+      reused: 0,
+      promoted: 0,
+      skipped: 0,
+    });
+    await workspace.vectorAction(["old"], "retry");
+    expect(workspace.getSnapshot().vectorFeedback[0]).toMatchObject({
+      id: "new",
+      status: "queued",
+    });
+    page.items = [
+      { ...failed, dismissed: true },
+      { ...failed, id: "new", createdAt: "2026-11-02", retryOf: "old", dismissed: true },
+      {
+        ...failed,
+        id: "auto",
+        createdAt: "2026-11-03",
+        status: "succeeded",
+        transientAttempts: 1,
+        retryOf: "new",
+      },
+    ];
+    await workspace.refresh();
+    expect(workspace.getSnapshot().vectorFeedback[0]).toMatchObject({
+      id: "auto",
+      status: "succeeded",
+    });
+    expect(workspace.getSnapshot().vectors).toHaveLength(0);
+    expect(workspace.getSnapshot().vectorHistory).toHaveLength(3);
+    workspace.setContext(b);
+    expect(workspace.getSnapshot().vectorFeedback).toEqual([]);
+  });
   it("在当前空间读取执行过程，原地重试不重新入队且阻止连点", async () => {
     const { workspace, services } = setup();
     workspace.getTrace("current");
@@ -315,9 +407,9 @@ describe("TasksWorkspace", () => {
   });
   it("waits for every read to settle after a failure before another refresh", async () => {
     const { services, workspace } = setup();
-    let finish!: (value: Awaited<ReturnType<TasksServices["vector"]["listTasks"]>>) => void;
+    let finish!: (value: Awaited<ReturnType<TasksServices["tasks"]["recentTasks"]>>) => void;
     vi.mocked(services.tasks.pendingTasks).mockRejectedValueOnce(new Error("read failed"));
-    vi.mocked(services.vector.listTasks).mockReturnValueOnce(
+    vi.mocked(services.tasks.recentTasks).mockReturnValueOnce(
       new Promise((resolve) => {
         finish = resolve;
       }),
@@ -326,10 +418,10 @@ describe("TasksWorkspace", () => {
     await Promise.resolve();
     workspace.refresh();
     await Promise.resolve();
-    expect(services.vector.listTasks).toHaveBeenCalledTimes(1);
-    finish({ items: [], total: 0, running: 0, queued: 0, blocked: 0 });
+    expect(services.tasks.recentTasks).toHaveBeenCalledTimes(1);
+    finish([]);
     await first;
-    expect(services.vector.listTasks).toHaveBeenCalledTimes(2);
+    expect(services.tasks.recentTasks).toHaveBeenCalledTimes(2);
     expect(workspace.getSnapshot().loadError).toBeNull();
   });
   it("retains conversation drafts and rejects submissions against changed host identity", async () => {
@@ -349,6 +441,7 @@ describe("TasksWorkspace", () => {
   });
   it("serializes refreshes and ignores old success across A to B to A", async () => {
     const { services, workspace } = setup();
+    workspace.openVector();
     let resolve!: (value: Awaited<ReturnType<TasksServices["vector"]["listTasks"]>>) => void;
     vi.mocked(services.vector.listTasks).mockReturnValueOnce(
       new Promise((done) => {
@@ -358,12 +451,13 @@ describe("TasksWorkspace", () => {
     const first = workspace.refresh();
     workspace.setContext(b);
     workspace.setContext(a);
+    workspace.openVector();
     const second = workspace.refresh();
     expect(services.vector.listTasks).toHaveBeenCalledTimes(1);
     resolve({ items: [], total: 99, queued: 0, running: 0, blocked: 0 });
     await Promise.all([first, second]);
     expect(services.vector.listTasks).toHaveBeenCalledTimes(2);
-    expect(workspace.getSnapshot().vectorTotal).toBe(0);
+    expect(workspace.getSnapshot().vectors.length).toBe(0);
   });
   it("does not publish errors or completion notices into another conversation", async () => {
     const { services, workspace } = setup();
@@ -432,6 +526,7 @@ describe("TasksWorkspace", () => {
     const doc = Object.assign(new EventTarget(), { hidden: false });
     vi.stubGlobal("document", doc);
     const { services, workspace } = setup();
+    workspace.openVector();
     const stop = workspace.startPolling();
     await workspace.refresh();
     const calls = vi.mocked(services.vector.listTasks).mock.calls.length;

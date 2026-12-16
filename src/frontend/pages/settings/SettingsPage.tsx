@@ -180,6 +180,7 @@ export function SettingsPage(
     logContext?: string;
     logBackLabel?: string;
     onLogBack?: () => void;
+    onEmbeddingBack?: () => void;
   },
 ) {
   const [section, setSection] = useState<SettingsSection>(props.initialSection ?? "overview");
@@ -280,7 +281,12 @@ export function SettingsPage(
     return <ConnectionsPage {...detailProps} />;
   }
   if (section === "embedding") {
-    return <EmbeddingSettingsPage {...detailProps} />;
+    return (
+      <EmbeddingSettingsPage
+        {...detailProps}
+        onBack={props.onEmbeddingBack ?? detailProps.onBack}
+      />
+    );
   }
   if (section === "rerank") {
     return <RerankSettingsPage {...detailProps} />;

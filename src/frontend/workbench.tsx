@@ -1,4 +1,5 @@
 import type { ChatSnapshotSaveStatus } from "../features/chat-mirror/chat-snapshot-persistence.ts";
+import type { MemoryRecordId, MemoryTableId } from "../features/memory/index.ts";
 import { SnapshotSaveNotice } from "./components/snapshot-save-notice.tsx";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { BookOpen, TableProperties, ListTodo, Settings, MessageCircle } from "lucide-react";
@@ -52,6 +53,35 @@ export function WorkbenchApp(props: WorkbenchProps) {
   const [logSummary, setLogSummary] = useState("");
   const [logReturn, setLogReturn] = useState<"settings" | "tasks">("settings");
   const { context } = useSyncExternalStore(props.workspace.subscribe, props.workspace.getSnapshot);
+  const recordRequest = useRef(0);
+  useEffect(() => {
+    return () => {
+      recordRequest.current++;
+    };
+  }, [page, props.active]);
+  async function openRecord(tableId: MemoryTableId, recordId: MemoryRecordId) {
+    if (!context) {
+      throw new Error("请先打开对话");
+    }
+    const request = ++recordRequest.current;
+    const epoch = props.search.service.getState().epoch;
+    const current = () =>
+      request === recordRequest.current && epoch === props.search.service.getState().epoch;
+    props.search.assertContext(context);
+    if (props.workspace.getSnapshot().editor?.dirty) {
+      throw new Error("请先在记录页保存或放弃当前草稿");
+    }
+    await props.workspace.selectTable(tableId);
+    if (!current()) {
+      return;
+    }
+    props.search.assertContext(context);
+    await props.workspace.openRecord(recordId);
+    if (current()) {
+      props.search.assertContext(context);
+      navigate(() => setPage("records"));
+    }
+  }
   const leaveGuard = useRef<NavigationGuard | null>(null);
   const registerLeaveGuard = useCallback((guard: NavigationGuard | null) => {
     leaveGuard.current = guard;
@@ -65,9 +95,12 @@ export function WorkbenchApp(props: WorkbenchProps) {
   }, []);
   useEffect(() => {
     if (props.taskNavigationRequest) {
-      navigate(() => setPage("tasks"));
+      navigate(() => {
+        props.tasks.setTaskTab("fill");
+        setPage("tasks");
+      });
     }
-  }, [props.taskNavigationRequest, navigate]);
+  }, [props.taskNavigationRequest, props.tasks, navigate]);
   useEffect(() => {
     const onUnload = (event: BeforeUnloadEvent) => {
       if (
@@ -134,6 +167,12 @@ export function WorkbenchApp(props: WorkbenchProps) {
           ) : page === "tables" ? (
             <TablesPage
               workspace={props.tables}
+              onOpenQueue={(tableId) =>
+                navigate(() => {
+                  props.tasks.openVector(tableId);
+                  setPage("tasks");
+                })
+              }
               controls={controls}
               registerLeaveGuard={registerLeaveGuard}
               writeBlockReason={props.writeBlockReason}
@@ -149,6 +188,13 @@ export function WorkbenchApp(props: WorkbenchProps) {
           ) : page === "tasks" ? (
             <TasksPage
               workspace={props.tasks}
+              onVectorRecord={openRecord}
+              onVectorEmbedding={() =>
+                navigate(() => {
+                  setSettingsSection("embedding");
+                  setPage("settings");
+                })
+              }
               autoFill={props.autoFill}
               settings={props.settings.settings}
               onOpenLog={(key, summary) =>
@@ -173,6 +219,7 @@ export function WorkbenchApp(props: WorkbenchProps) {
               controls={controls}
               registerLeaveGuard={registerLeaveGuard}
               initialSection={settingsSection}
+              onEmbeddingBack={settingsSection === "embedding" ? () => setPage("tasks") : undefined}
               initialLogKey={logKey}
               logTitle={logReturn === "tasks" ? "任务日志" : undefined}
               logContext={logSummary}
@@ -184,22 +231,7 @@ export function WorkbenchApp(props: WorkbenchProps) {
               context={context}
               tools={props.tools}
               search={props.search}
-              onSearchRecord={async (tableId, recordId) => {
-                if (!context) {
-                  throw new Error("请先打开对话");
-                }
-                const epoch = props.search.service.getState().epoch;
-                props.search.assertContext(context);
-                await props.workspace.selectTable(tableId);
-                props.search.assertContext(context);
-                if (epoch !== props.search.service.getState().epoch) {
-                  return;
-                }
-                await props.workspace.openRecord(recordId);
-                if (epoch === props.search.service.getState().epoch) {
-                  setPage("records");
-                }
-              }}
+              onSearchRecord={openRecord}
               onSearchIndex={() => navigate(() => setPage("tables"))}
               active={props.active ?? true}
             />

@@ -7,6 +7,8 @@ import type {
   VectorTask,
 } from "../../../features/vector-index/types.ts";
 import type { SteMemoryDatabase } from "../database.ts";
+import { isVectorHistory } from "../../../features/vector-index/vector-queue.ts";
+import type { MemorySpaceId } from "../../../features/memory/index.ts";
 
 function inScope(row: VectorScope, scope: VectorScope): boolean {
   return (
@@ -18,23 +20,60 @@ function inScope(row: VectorScope, scope: VectorScope): boolean {
 
 export class DexieVectorIndexRepository implements VectorIndexRepository {
   private readonly db: SteMemoryDatabase;
-  constructor(db: SteMemoryDatabase) {
+  private readonly spaceName: (spaceId: MemorySpaceId) => string | undefined;
+  constructor(
+    db: SteMemoryDatabase,
+    spaceName: (spaceId: MemorySpaceId) => string | undefined = () => undefined,
+  ) {
     this.db = db;
+    this.spaceName = spaceName;
   }
 
   async saveTask(task: VectorTask): Promise<void> {
-    await this.db.vectorTasks.put(task);
-    if (task.status === "queued" || task.status === "running") {
+    const rows = this.db.vectorTasks;
+    const archiveAt = isVectorHistory(task) ? (task.endedAt ?? task.createdAt) : undefined;
+    const row = {
+      ...task,
+      spaceName: this.spaceName(task.memorySpaceId) ?? task.spaceName,
+      archiveAt,
+    };
+    if (!archiveAt) {
+      await rows.put(row);
       return;
     }
-    const terminal = (await this.db.vectorTasks.toArray()).filter(
-      (row) => row.status !== "queued" && row.status !== "running",
-    );
-    if (terminal.length <= 1000) {
-      return;
-    }
-    terminal.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
-    await this.db.vectorTasks.bulkDelete(terminal.slice(1000).map((row) => row.id));
+    // 未解决失败、正在恢复的中断和活动任务不进入可裁剪索引。
+    await this.db.transaction("rw", rows, async () => {
+      await rows.put(row);
+      const excess = (await rows.orderBy("archiveAt").count()) - 1000;
+      if (excess > 0) {
+        await rows.bulkDelete(await rows.orderBy("archiveAt").limit(excess).primaryKeys());
+      }
+    });
+  }
+  async clearHistory(): Promise<number> {
+    return this.db.vectorTasks.where("archiveAt").above("").delete();
+  }
+  async listQueued(spaceId: MemorySpaceId): Promise<VectorTask[]> {
+    return this.db.vectorTasks
+      .where("[memorySpaceId+status]")
+      .equals([spaceId, "queued"])
+      .toArray();
+  }
+  async labelTasks(spaceId: MemorySpaceId, name: string, tables: ReadonlyMap<string, string>) {
+    await this.db.vectorTasks
+      .where("memorySpaceId")
+      .equals(spaceId)
+      .filter(
+        (row) =>
+          row.spaceName !== name ||
+          (tables.has(row.tableId) && tables.get(row.tableId) !== row.tableName),
+      )
+      .modify((row) => {
+        Object.assign(row, {
+          spaceName: name,
+          tableName: tables.get(row.tableId) ?? row.tableName,
+        });
+      });
   }
   async getTask(id: string): Promise<VectorTask | undefined> {
     return this.db.vectorTasks.get(id);

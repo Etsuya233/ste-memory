@@ -961,6 +961,8 @@ const fillTasks: FillTaskView[] = Object.values(contexts).flatMap((context): Fil
 const vectorTasks: VectorTask[] = Object.values(contexts).flatMap((context) =>
   (["queued", "failed"] as const).map((status, index) => ({
     id: `${context.spaceId}-vector-${status}`,
+    spaceName: context.title,
+    tableName: "人物",
     memorySpaceId: context.spaceId,
     tableId: `${context.spaceId}-table-0` as MemoryTable["id"],
     recordId: `${context.spaceId}-record-${index}` as MemoryRecord["id"],
@@ -986,6 +988,29 @@ const vectorTasks: VectorTask[] = Object.values(contexts).flatMap((context) =>
 const agentPresetOverrides = new Map<string, string>();
 const fillTrace = new FillTaskTraceStore();
 const taskServices: TasksServices = {
+  clearVectorHistory: async () => {
+    const length = vectorTasks.length;
+    for (let index = vectorTasks.length - 1; index >= 0; index--) {
+      const task = vectorTasks[index]!;
+      if (
+        task.dismissed ||
+        ["succeeded", "cancelled", "obsolete", "interrupted"].includes(task.status)
+      ) {
+        vectorTasks.splice(index, 1);
+      }
+    }
+    return length - vectorTasks.length;
+  },
+  vectorCoverage: async (spaceId, tableId) => {
+    const count = vectorTasks.filter(
+      (task) =>
+        task.memorySpaceId === spaceId &&
+        task.tableId === tableId &&
+        !task.dismissed &&
+        task.status !== "succeeded",
+    ).length;
+    return { vectors: 25, ready: Math.max(0, 25 - count), empty: 0 };
+  },
   settings: settingsService,
   trace: fillTrace,
   tasks: {
@@ -1109,6 +1134,8 @@ const taskServices: TasksServices = {
     return structuredClone(task);
   },
   vector: {
+    resumeConnection: () => {},
+    queueBlock: () => null,
     listTasks: async (filters = {}) => {
       const matches = vectorTasks.filter(
         (task) =>
@@ -1125,14 +1152,6 @@ const taskServices: TasksServices = {
         blocked: 0,
       };
     },
-    cancel: async (id) => {
-      const index = vectorTasks.findIndex((task) => task.id === id);
-      if (index < 0) {
-        throw new Error("向量任务不存在");
-      }
-      vectorTasks[index] = { ...vectorTasks[index]!, status: "cancelled" };
-      return true;
-    },
     cancelMany: async (ids) => {
       for (const id of ids) {
         const index = vectorTasks.findIndex((task) => task.id === id);
@@ -1148,8 +1167,19 @@ const taskServices: TasksServices = {
       if (index < 0) {
         throw new Error("向量任务不存在");
       }
-      vectorTasks[index] = { ...vectorTasks[index]!, status: "queued", error: null };
-      return { created: 1, reused: 0, promoted: 0, skipped: 0 };
+      const task = vectorTasks[index]!;
+      const taskId = id + "-retry";
+      vectorTasks[index] = { ...task, dismissed: true };
+      vectorTasks.push({
+        ...task,
+        id: taskId,
+        retryOf: id,
+        source: "manual",
+        status: "queued",
+        createdAt: new Date().toISOString(),
+        error: null,
+      });
+      return { created: 1, reused: 0, promoted: 0, skipped: 0, taskId };
     },
   },
   chatConfig: {
@@ -1396,10 +1426,18 @@ function Preview() {
       },
       settingsSnapshot: () => structuredClone(settingsValue),
       tasksSnapshot: () => structuredClone({ fillTasks, vectorTasks }),
+      setVectorTasks: async (items: VectorTask[]) => {
+        vectorTasks.splice(0, vectorTasks.length, ...structuredClone(items));
+        await tasksWorkspace.refresh();
+      },
       fillTrace,
       queueMoreFills: async (count: number) => {
         for (let index = 0; index < count; index++) {
-          await taskServices.tasks.submit({ memorySpaceId: contexts[current].spaceId, from: 0, to: 1 });
+          await taskServices.tasks.submit({
+            memorySpaceId: contexts[current].spaceId,
+            from: 0,
+            to: 1,
+          });
         }
         await tasksWorkspace.refresh();
       },

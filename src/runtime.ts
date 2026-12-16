@@ -163,6 +163,7 @@ export interface SteMemoryRuntime {
   readonly tasks: FillTaskService;
   readonly fillTrace: FillTaskTraceStore;
   readonly vector: VectorIndexService;
+  readonly clearVectorHistory: () => Promise<number>;
   readonly retrieval: VectorRetrievalService;
   readonly sqlConsole: SqlConsole;
   readonly autoFill: AutoFillService;
@@ -707,7 +708,29 @@ export async function startSteMemory(
   const embedding =
     options.embedding ?? new OpenAiEmbeddingPort(() => settings.read().embeddingConnection);
   const queryVectorCache = new QueryVectorCache();
-  const vectorRepository = new DexieVectorIndexRepository(db);
+  const vectorRepository = new DexieVectorIndexRepository(db, (id) => {
+    const current = manager.getStatus();
+    return current?.kind === "active" && current.space.id === id ? current.space.name : undefined;
+  });
+  function activateVectorQueue() {
+    const status = manager.getStatus();
+    vectorSync.activate(status?.kind === "active" ? status.space.id : undefined);
+    if (status?.kind !== "active") {
+      return;
+    }
+    // 旧任务没有名称快照，只有在原空间真正加载后才能安全补齐。
+    const space = status.space;
+    void tableRepository
+      .list(space.id)
+      .then((rows) =>
+        vectorRepository.labelTasks(
+          space.id,
+          space.name,
+          new Map(rows.map((table) => [table.id, table.name])),
+        ),
+      )
+      .catch((error) => log.warn("向量任务名称更新失败", error));
+  }
   const vector = new VectorIndexService(
     tableRepository,
     fieldRepository,
@@ -1219,10 +1242,7 @@ export async function startSteMemory(
       manager.reportLoadError(error);
       log.error("记忆空间初始化失败", error);
     }
-    const status = manager.getStatus();
-    if (status?.kind === "active") {
-      vectorSync.activate(status.space.id);
-    }
+    activateVectorQueue();
   }
   // 空间就绪后注册宏，表达式只在实际生成或显式测试时求值。
   autoFill.start();
@@ -1230,8 +1250,7 @@ export async function startSteMemory(
   await agentMacro.start();
   // 空间切换时刷新注册并使旧结果失效，Agent 提示词摘要沿用自身刷新机制。
   manager.onStatusChange(() => {
-    const status = manager.getStatus();
-    vectorSync.activate(status?.kind === "active" ? status.space.id : undefined);
+    activateVectorQueue();
     autoFill.kick();
     void refreshChatMacros().catch((error) => log.error("对话宏读取失败", error));
     void macro.kick().catch((error) => {
@@ -1403,6 +1422,7 @@ export async function startSteMemory(
     tasks,
     fillTrace,
     vector,
+    clearVectorHistory: () => vectorRepository.clearHistory(),
     retrieval,
     sqlConsole: {
       async execute(spaceId, sql, signal) {

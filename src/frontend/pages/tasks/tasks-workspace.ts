@@ -8,11 +8,14 @@ import type {
 } from "../../../features/fill-tasks/fill-task.ts";
 import type { VectorIndexService } from "../../../features/vector-index/vector-index-service.ts";
 import type { SettingsService } from "../../../features/settings/settings-service.ts";
-import type {
-  VectorTask,
-  VectorTaskStatus,
-  VectorTaskSource,
-} from "../../../features/vector-index/types.ts";
+import type { VectorTask } from "../../../features/vector-index/types.ts";
+import { projectVectorQueue } from "../../../features/vector-index/vector-queue.ts";
+import type { MemorySpaceId, MemoryTableId } from "../../../features/memory/index.ts";
+import {
+  followRetries,
+  retryFeedback,
+  type VectorFeedback,
+} from "../../models/tasks/vector-feedback.ts";
 import {
   buildCoverageViewModel,
   type CoverageViewModel,
@@ -42,7 +45,15 @@ export interface TasksServices {
   >;
   trace: Pick<FillTaskTraceStore, "get" | "subscribe" | "runIds">;
   retryFillTaskManually: AutoFillService["retryTaskManually"];
-  vector: Pick<VectorIndexService, "listTasks" | "cancel" | "cancelMany" | "retry">;
+  vector: Pick<
+    VectorIndexService,
+    "listTasks" | "cancelMany" | "retry" | "queueBlock" | "resumeConnection"
+  >;
+  clearVectorHistory: () => Promise<number>;
+  vectorCoverage: (
+    spaceId: MemorySpaceId,
+    tableId: MemoryTableId,
+  ) => Promise<{ ready: number; vectors: number; empty: number }>;
   settings: Pick<SettingsService, "read" | "setVectorQueuePaused">;
   chatConfig: TasksChatConfigServices;
   messageCount: () => number;
@@ -63,14 +74,12 @@ export interface TasksSnapshot {
   coverage: CoverageViewModel | null;
   fillDraft: FillRangeDraft | null;
   vectors: readonly VectorTask[];
-  vectorTotal: number;
-  vectorPage: number;
+  taskTab: "fill" | "vector";
+  vectorTableId: MemoryTableId | null;
+  vectorHistory: readonly VectorTask[];
+  vectorBlock: string | null;
+  vectorFeedback: readonly VectorFeedback[];
   vectorQueuePaused: boolean;
-  vectorQueued: number;
-  vectorRunning: number;
-  status: VectorTaskStatus | "";
-  source: VectorTaskSource | "";
-  selected: readonly string[];
   draft: string;
   /** 当前对话的清洗规则选择；undefined = 不使用清洗规则。 */
   cleaningSelection?: string;
@@ -93,14 +102,12 @@ const empty = (): TasksSnapshot => ({
   coverage: null,
   fillDraft: null,
   vectors: [],
-  vectorTotal: 0,
-  vectorPage: 0,
+  taskTab: "fill",
+  vectorTableId: null,
+  vectorHistory: [],
+  vectorBlock: null,
+  vectorFeedback: [],
   vectorQueuePaused: false,
-  vectorQueued: 0,
-  vectorRunning: 0,
-  status: "",
-  source: "",
-  selected: [],
   draft: "",
   configError: null,
   configNotice: null,
@@ -296,7 +303,7 @@ export class TasksWorkspace {
   private async readLoop() {
     while (this.requested) {
       this.requested = false;
-      const { context, status, source, vectorPage } = this.state;
+      const { context, taskTab } = this.state;
       if (!context) {
         return;
       }
@@ -304,6 +311,25 @@ export class TasksWorkspace {
       this.publish({ loading: true });
       try {
         this.services.assertContext(context);
+        if (taskTab === "vector") {
+          const { items } = await this.services.vector.listTasks({
+            limit: Number.MAX_SAFE_INTEGER,
+          });
+          if (token === this.generation) {
+            this.services.assertContext(context);
+            this.publish({
+              ...projectVectorQueue(items, context.spaceId),
+              vectorFeedback: this.state.busy
+                ? this.state.vectorFeedback
+                : followRetries(this.state.vectorFeedback, items),
+              vectorQueuePaused: this.services.settings.read().vectorQueuePaused,
+              vectorBlock: this.services.vector.queueBlock(),
+              loading: false,
+              loadError: null,
+            });
+          }
+          continue;
+        }
         const messageCount = this.services.messageCount();
         const results = await Promise.allSettled([
           this.services.tasks.pendingTasks(context.spaceId),
@@ -315,15 +341,8 @@ export class TasksWorkspace {
           messageCount
             ? this.services.tasks.ledgerStatuses(context.spaceId, 0, messageCount - 1)
             : Promise.resolve([]),
-          this.services.vector.listTasks({
-            memorySpaceId: context.spaceId,
-            statuses: status ? [status] : undefined,
-            source: source || undefined,
-            offset: vectorPage * 30,
-            limit: 30,
-          }),
         ]);
-        const [pendingResult, historyResult, ledgerResult, vectorsResult] = results;
+        const [pendingResult, historyResult, ledgerResult] = results;
         if (pendingResult.status === "rejected") {
           throw pendingResult.reason;
         }
@@ -333,13 +352,9 @@ export class TasksWorkspace {
         if (ledgerResult.status === "rejected") {
           throw ledgerResult.reason;
         }
-        if (vectorsResult.status === "rejected") {
-          throw vectorsResult.reason;
-        }
         const pending = pendingResult.value;
         const history = historyResult.value;
         const ledger = ledgerResult.value;
-        const vectors = vectorsResult.value;
         if (token === this.generation) {
           this.publish({
             pending,
@@ -355,12 +370,6 @@ export class TasksWorkspace {
                   task.kind === "floor" && (task.status === "queued" || task.status === "running"),
               ),
             }),
-            vectors: vectors.items,
-            vectorTotal: vectors.total,
-            vectorQueuePaused: this.services.settings.read().vectorQueuePaused,
-            vectorQueued: vectors.queued,
-            vectorRunning: vectors.running,
-            selected: this.state.selected.filter((id) => vectors.items.some((t) => t.id === id)),
             ...this.readChatConfig(),
             loading: false,
             loadError: null,
@@ -377,14 +386,36 @@ export class TasksWorkspace {
       }
     }
   }
-  setFilters = (
-    status: TasksSnapshot["status"],
-    source: TasksSnapshot["source"],
-    vectorPage = 0,
-  ) => {
+  setTaskTab = (taskTab: TasksSnapshot["taskTab"]) => {
+    if (this.state.taskTab === taskTab) {
+      return;
+    }
     this.generation++;
-    this.publish({ status, source, vectorPage, selected: [] });
-    void this.refresh();
+    this.publish({
+      taskTab,
+      vectorTableId: null,
+      notice: null,
+      error: null,
+      loadError: null,
+      loading: true,
+    });
+    if (this.active) {
+      void this.refresh();
+    }
+  };
+  openVector = (tableId?: MemoryTableId) => {
+    this.setTaskTab("vector");
+    this.publish({ vectorTableId: tableId ?? null });
+  };
+  vectorCoverage = async (tableId: MemoryTableId) => {
+    const { context } = this.state;
+    if (!context) {
+      throw new Error("请先打开对话");
+    }
+    this.services.assertContext(context);
+    const result = await this.services.vectorCoverage(context.spaceId, tableId);
+    this.services.assertContext(context);
+    return result;
   };
   setVectorQueuePaused = (paused: boolean) => {
     try {
@@ -398,15 +429,9 @@ export class TasksWorkspace {
       this.publish({ error: error instanceof Error ? error.message : String(error) });
     }
   };
-  select = (id: string, checked: boolean) =>
-    this.publish({
-      selected: checked
-        ? [...new Set([...this.state.selected, id])]
-        : this.state.selected.filter((value) => value !== id),
-    });
   async perform(
     action: (context: RecordsContext) => Promise<unknown>,
-    notice: string,
+    notice: string | (() => string | null),
     options: { surfaceError?: boolean } = {},
   ): Promise<{ ok: true; error: null } | { ok: false; error: string }> {
     const context = this.state.context;
@@ -424,7 +449,7 @@ export class TasksWorkspace {
     try {
       this.services.assertContext(context);
       await action(context);
-      result = { notice };
+      result = { notice: typeof notice === "function" ? notice() : notice };
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error);
       result = { error: options.surfaceError === false ? null : failure };
@@ -435,6 +460,10 @@ export class TasksWorkspace {
       this.state.context?.chatKey === context.chatKey &&
       this.state.context.spaceId === context.spaceId
     ) {
+      // 操作前发起的轮询可能尚未返回，不能用旧快照判定新执行已被删除。
+      if (this.state.taskTab === "vector") {
+        this.generation++;
+      }
       this.publish({ ...result, busy: false });
       if (this.active && !document.hidden) {
         void this.refresh();
@@ -534,28 +563,81 @@ export class TasksWorkspace {
           : this.services.retryFillTaskManually(context.spaceId, id),
       action === "cancel" ? "任务已取消" : "任务已重新提交",
     );
-  vectorAction = (ids: readonly string[], action: "cancel" | "retry") =>
-    this.perform(
+  dismissVectorFeedback = () => this.publish({ vectorFeedback: [] });
+  clearVectorHistory = () =>
+    this.perform(async (context) => {
+      await this.services.clearVectorHistory();
+      if (this.state.context && scopeKey(context) === scopeKey(this.state.context)) {
+        this.publish({
+          vectorFeedback: this.state.vectorFeedback.filter(
+            (item) => item.status === "queued" || item.status === "running",
+          ),
+        });
+      }
+    }, "已清空本机向量任务历史");
+  resumeVectorQueue = () =>
+    this.perform(async () => {
+      this.services.vector.resumeConnection();
+    }, "正在重新检查队列");
+  vectorAction = (ids: readonly string[], action: "cancel" | "retry") => {
+    let notice: string | null = null;
+    return this.perform(
       async (context) => {
-        if (
-          ids.some(
-            (id) =>
-              !this.state.vectors.some(
-                (task) => task.id === id && task.memorySpaceId === context.spaceId,
-              ),
-          )
-        ) {
-          throw new Error("任务列表已变化，请重新选择");
-        }
-        if (action === "cancel") {
-          await this.services.vector.cancelMany(ids);
-        } else {
-          for (const id of ids) {
-            this.services.assertContext(context);
-            await this.services.vector.retry(id);
+        const matches = new Map(this.state.vectors.map((row) => [row.id, row]));
+        const selected = [...new Set(ids)].map((id) => {
+          const row = matches.get(id);
+          if (!row) {
+            throw new Error("任务列表已变化，请重新选择");
           }
+          if (
+            action === "retry" &&
+            (row.memorySpaceId !== context.spaceId ||
+              (row.status !== "failed" && !row.requiresConfirmation))
+          ) {
+            throw new Error("请在对应对话中重试仍需处理的任务");
+          }
+          return row;
+        });
+        if (action === "cancel") {
+          const count = await this.services.vector.cancelMany(
+            selected.flatMap((row) => (row.successorId ? [row.successorId, row.id] : [row.id])),
+          );
+          notice = count ? "已取消 " + count + " 个执行请求" : "任务已结束，无需取消";
+          return;
+        }
+        const progress: VectorFeedback[] = selected.map((row) => ({
+          id: row.id,
+          label:
+            (row.tableName ?? row.tableId) +
+            " / " +
+            (row.recordDisplayText || row.recordId) +
+            " · " +
+            row.groupName,
+          status: "checking",
+          message: "正在检查",
+        }));
+        this.publish({ vectorFeedback: progress });
+        for (const entry of progress) {
+          this.services.assertContext(context);
+          let next: VectorFeedback;
+          try {
+            next = retryFeedback(entry, await this.services.vector.retry(entry.id));
+          } catch (error) {
+            next = {
+              ...entry,
+              status: "failed",
+              message: error instanceof Error ? error.message : String(error),
+            };
+          }
+          if (!this.state.context || scopeKey(this.state.context) !== scopeKey(context)) {
+            return;
+          }
+          this.publish({
+            vectorFeedback: this.state.vectorFeedback.map((item) => (item === entry ? next : item)),
+          });
         }
       },
-      action === "cancel" ? "已处理取消请求" : "已处理重试请求",
+      () => notice,
     );
+  };
 }

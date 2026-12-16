@@ -1,5 +1,6 @@
 import { defaultIdFactory } from "../../common/id.ts";
 import { TaskActivity } from "../task-activity.ts";
+import { compareQueued } from "./vector-queue.ts";
 import {
   effectiveVectorIndexGroups,
   createReadTimeDisplayTextResolver,
@@ -20,6 +21,7 @@ import {
   type VectorPreview,
   type VectorScope,
   type VectorSubmissionResult,
+  type VectorSkipReason,
   type VectorTask,
   type VectorTaskFilters,
   type VectorTaskPage,
@@ -38,6 +40,14 @@ const vectorId = (space: string, table: string, record: string, group: string): 
   [space, table, record, group].join("\u0000");
 const suppressionId = (id: string, fingerprint: string): string => `${id}\u0000${fingerprint}`;
 const now = (): string => new Date().toISOString();
+const retryDelays = [5_000, 15_000];
+
+function suppressionKey(task: VectorTask) {
+  return suppressionId(
+    vectorId(task.memorySpaceId, task.tableId, task.recordId, task.groupId),
+    task.fingerprint,
+  );
+}
 
 export interface VectorTarget {
   readonly table: MemoryTable;
@@ -69,6 +79,12 @@ export class VectorIndexService {
   private readonly blocked = new Map<string, string>();
   private capacityBlocked: string | null = null;
   private backgroundError: string | null = null;
+  private backoff: {
+    id: string;
+    until: number;
+    reason: string;
+    timer: ReturnType<typeof setTimeout>;
+  } | null = null;
   private submissionTail: Promise<void> = Promise.resolve();
 
   constructor(
@@ -103,6 +119,7 @@ export class VectorIndexService {
         await this.repository.saveTask({
           ...task,
           status: "interrupted",
+          recoverable: true,
           waitReason: null,
           endedAt: now(),
         });
@@ -129,15 +146,24 @@ export class VectorIndexService {
 
   private async submitInner(
     scope: VectorScope,
-    options: { source: VectorTaskSource; force?: boolean; groupId?: string },
+    options: { source: VectorTaskSource; force?: boolean; groupId?: string; retryOf?: VectorTask },
   ): Promise<VectorSubmissionResult> {
     await this.start();
     if (!this.readEnabled()) {
-      return emptyResult();
+      return { ...emptyResult(), reason: "disabled" };
     }
-    const result = emptyResult();
-    const counts = { ...result };
-    for (const target of await this.targets(scope)) {
+    const counts = { ...emptyResult() };
+    const skippedByReason: Partial<Record<VectorSkipReason, number>> = {};
+    const skip = (reason: VectorSkipReason) => {
+      counts.skipped++;
+      skippedByReason[reason] = (skippedByReason[reason] ?? 0) + 1;
+      counts.reason = reason;
+    };
+    const targets = await this.targets(scope);
+    if (options.retryOf && scope.memorySpaceId !== this.currentSpaceId()) {
+      return { ...emptyResult(), reason: "changed" };
+    }
+    for (const target of targets) {
       if (options.groupId && options.groupId !== target.groupId) {
         continue;
       }
@@ -146,7 +172,7 @@ export class VectorIndexService {
         target.status === "unavailable" ||
         target.status === "configuration_invalid"
       ) {
-        counts.skipped++;
+        skip(target.status === "configuration_invalid" ? "configuration" : target.status);
         continue;
       }
       const recordScope = {
@@ -161,30 +187,53 @@ export class VectorIndexService {
         target.groupId,
       );
       const tasks = (await this.repository.listTasks(recordScope)).filter(
-        (task) =>
-          task.groupId === target.groupId &&
-          task.fingerprint === target.fingerprint &&
-          active.has(task.status),
+        (task) => task.groupId === target.groupId && task.fingerprint === target.fingerprint,
       );
       const running = tasks.find((task) => task.status === "running");
       const queued = tasks.find((task) => task.status === "queued");
+      if (queued || running) {
+        await this.dismissFailures(tasks);
+      }
+      if (options.retryOf?.dismissed && (running || queued)) {
+        counts.reused++;
+        counts.taskId = (running ?? queued)!.id;
+        continue;
+      }
       if (options.force && running) {
-        const successor = tasks.find((task) => task.predecessorId === running.id);
+        const successor = tasks.find(
+          (task) => task.status === "queued" && task.predecessorId === running.id,
+        );
         if (successor) {
           counts.reused++;
+          counts.taskId = successor.id;
           continue;
         }
-        await this.createTask(target, options.source, true, running.id);
+        counts.taskId = await this.createTask(
+          target,
+          options.source,
+          true,
+          running.id,
+          options.retryOf,
+        );
         counts.created++;
         continue;
       }
       if (queued) {
         const promoted = options.source === "manual" && queued.source === "automatic";
-        await this.repository.saveTask({
-          ...queued,
-          source: promoted ? "manual" : queued.source,
-          force: queued.force || !!options.force,
-        });
+        if (promoted || options.retryOf || options.force) {
+          await this.repository.saveTask({
+            ...queued,
+            source: promoted ? "manual" : queued.source,
+            force: queued.force || !!options.force,
+            retryOf:
+              options.retryOf?.id === queued.id
+                ? queued.retryOf
+                : (options.retryOf?.id ?? queued.retryOf),
+            requiresConfirmation: options.force ? false : queued.requiresConfirmation,
+            waitReason: options.force && queued.requiresConfirmation ? null : queued.waitReason,
+          });
+        }
+        counts.taskId = queued.id;
         if (promoted) {
           counts.promoted++;
         } else {
@@ -193,6 +242,7 @@ export class VectorIndexService {
         continue;
       }
       if (running) {
+        counts.taskId = running.id;
         if (options.source === "manual" && running.source === "automatic") {
           await this.repository.saveTask({ ...running, source: "manual" });
           counts.promoted++;
@@ -201,20 +251,18 @@ export class VectorIndexService {
         }
         continue;
       }
-      if (options.source === "manual") {
-        await this.repository.deleteSuppression(suppressionId(id, target.fingerprint));
-      }
       if (!options.force) {
         if (
           options.source === "automatic" &&
           (await this.repository.getSuppression(suppressionId(id, target.fingerprint)))
         ) {
-          counts.skipped++;
+          skip("suppressed");
           continue;
         }
         const cached = await this.repository.getVector(id);
         if (cached?.fingerprint === target.fingerprint) {
-          counts.skipped++;
+          await this.dismissFailures(tasks.filter((task) => !task.force));
+          skip("ready");
           continue;
         }
         const reusable = (await this.repository.listVectors(recordScope)).find(
@@ -222,16 +270,38 @@ export class VectorIndexService {
         );
         if (reusable) {
           await this.repository.saveVector({ ...reusable, id, groupId: target.groupId });
-          counts.skipped++;
+          await this.dismissFailures(tasks.filter((task) => !task.force));
+          skip("ready");
           continue;
         }
       }
+      counts.taskId = await this.createTask(
+        target,
+        options.source,
+        !!options.force,
+        null,
+        options.retryOf,
+      );
       await this.repository.deleteSuppression(suppressionId(id, target.fingerprint));
-      await this.createTask(target, options.source, !!options.force, null);
+      await this.dismissFailures(tasks);
       counts.created++;
     }
+    if (
+      options.groupId &&
+      counts.created + counts.reused + counts.promoted + counts.skipped === 0
+    ) {
+      skip("missing");
+    }
     this.wakeQueue();
-    return counts;
+    return { ...counts, ...(counts.skipped ? { skippedByReason } : {}) };
+  }
+
+  private async dismissFailures(tasks: VectorTask[]) {
+    for (const task of tasks) {
+      if (task.status === "failed" && !task.dismissed) {
+        await this.repository.saveTask({ ...task, dismissed: true });
+      }
+    }
   }
 
   async reconcile(scope: VectorScope): Promise<VectorSubmissionResult> {
@@ -240,13 +310,19 @@ export class VectorIndexService {
     }
     const tasks = await this.repository.listTasks();
     const missingRecords = new Map<string, VectorScope>();
+    const checkedRecords = new Set<string>();
     for (const task of tasks.filter((item) => this.inScope(item, scope))) {
+      const key = JSON.stringify([task.tableId, task.recordId]);
+      if (checkedRecords.has(key)) {
+        continue;
+      }
+      checkedRecords.add(key);
       const record = await this.records.find(task.memorySpaceId, task.tableId, task.recordId);
       if (scope.memorySpaceId !== this.currentSpaceId()) {
         return emptyResult();
       }
       if (!record) {
-        missingRecords.set(`${task.tableId}:${task.recordId}`, {
+        missingRecords.set(key, {
           memorySpaceId: task.memorySpaceId,
           tableId: task.tableId,
           recordId: task.recordId,
@@ -259,24 +335,45 @@ export class VectorIndexService {
       }
       await this.purge(removed);
     }
-    for (const task of (await this.repository.listTasks()).filter(
-      (task) => active.has(task.status) && this.inScope(task, scope),
-    )) {
-      const table = await this.tables.find(task.memorySpaceId, task.tableId);
-      if (table && !table.vectorIndex?.enabled) {
-        this.controllers.get(task.id)?.abort();
-        await this.finish(task, "interrupted", null);
-      } else if (!(await this.matches(task))) {
-        await this.finish(task, "obsolete", null);
-      }
-    }
+    const tables = scope.tableId
+      ? [await this.tables.find(scope.memorySpaceId, scope.tableId)]
+      : await this.tables.list(scope.memorySpaceId);
+    const disabled = new Set(
+      tables.filter((table) => table && !table.vectorIndex?.enabled).map((table) => table!.id),
+    );
+    const version = this.embedding.getProfile()?.version;
     const targets = await this.targets(scope);
+    if (
+      scope.memorySpaceId !== this.currentSpaceId() ||
+      version !== this.embedding.getProfile()?.version
+    ) {
+      return emptyResult();
+    }
     const available = new Map(
       targets.map((target) => [
         vectorId(target.record.memorySpaceId, target.table.id, target.record.id, target.groupId),
         target,
       ]),
     );
+    for (const task of tasks) {
+      if (!active.has(task.status) || !this.inScope(task, scope)) {
+        continue;
+      }
+      const target = available.get(
+        vectorId(task.memorySpaceId, task.tableId, task.recordId, task.groupId),
+      );
+      if (disabled.has(task.tableId)) {
+        this.controllers.get(task.id)?.abort();
+        await this.finish(task, "interrupted", null);
+      } else if (
+        version &&
+        (!target ||
+          target.fingerprint !== task.fingerprint ||
+          !["ready", "too_long"].includes(target.status))
+      ) {
+        await this.finish(task, "obsolete", null);
+      }
+    }
     // 来源切换可替换分组身份；已移除分组的同目标抑制随新身份保留。
     // 仍存在的分组各自独立，不能把取消传播给另一份相同字段配置。
     for (const suppression of await this.repository.listSuppressions()) {
@@ -312,6 +409,13 @@ export class VectorIndexService {
       }
     }
     const existingVectors = await this.repository.listVectors(scope);
+    const byId = new Map(existingVectors.map((vector) => [vector.id, vector.fingerprint]));
+    const byInput = new Map(
+      existingVectors.map((vector) => [
+        vectorId(vector.memorySpaceId, vector.tableId, vector.recordId, vector.fingerprint),
+        vector,
+      ]),
+    );
     for (const target of targets) {
       const id = vectorId(
         target.record.memorySpaceId,
@@ -319,27 +423,23 @@ export class VectorIndexService {
         target.record.id,
         target.groupId,
       );
-      if (
-        existingVectors.some(
-          (vector) => vector.id === id && vector.fingerprint === target.fingerprint,
-        )
-      ) {
+      if (byId.get(id) === target.fingerprint) {
         continue;
       }
-      const reusable = existingVectors.find(
-        (vector) =>
-          vector.memorySpaceId === target.record.memorySpaceId &&
-          vector.tableId === target.table.id &&
-          vector.recordId === target.record.id &&
-          vector.fingerprint === target.fingerprint,
+      const reusable = byInput.get(
+        vectorId(
+          target.record.memorySpaceId,
+          target.table.id,
+          target.record.id,
+          target.fingerprint,
+        ),
       );
       if (reusable) {
         await this.repository.saveVector({ ...reusable, id, groupId: target.groupId });
       }
     }
     for (const vector of existingVectors) {
-      const table = await this.tables.find(vector.memorySpaceId, vector.tableId);
-      if (table && !table.vectorIndex?.enabled) {
+      if (disabled.has(vector.tableId)) {
         continue;
       }
       const target = available.get(vector.id);
@@ -347,11 +447,18 @@ export class VectorIndexService {
         await this.repository.deleteVector(vector.id);
       }
     }
+    if (
+      version &&
+      this.embedding.getProfile()?.version === version &&
+      scope.memorySpaceId === this.currentSpaceId()
+    ) {
+      await this.recoverTasks(scope, tasks, available);
+    }
     let result = emptyResult();
-    const tables = scope.tableId
-      ? [await this.tables.find(scope.memorySpaceId, scope.tableId)]
-      : await this.tables.list(scope.memorySpaceId);
     for (const table of tables) {
+      if (this.currentSpaceId() !== scope.memorySpaceId) {
+        break;
+      }
       if (!table?.vectorIndex?.enabled || table.vectorIndex.updateMode !== "automatic") {
         continue;
       }
@@ -365,6 +472,71 @@ export class VectorIndexService {
     }
     this.wakeQueue();
     return result;
+  }
+
+  /** 只恢复本次升级后明确标注可恢复的中断任务，旧历史不会触发请求。 */
+  private async recoverTasks(
+    scope: VectorScope,
+    tasks: VectorTask[],
+    targets: Map<string, VectorTarget>,
+  ) {
+    const pending = tasks.filter(
+      (task) =>
+        this.inScope(task, scope) &&
+        !task.dismissed &&
+        (task.status === "failed" || (task.status === "interrupted" && task.recoverable)),
+    );
+    if (!pending.length) {
+      return;
+    }
+    await this.changeTasks(async () => {
+      for (const task of pending) {
+        const row = await this.repository.getTask(task.id);
+        if (!row || row.dismissed || row.status !== task.status) {
+          continue;
+        }
+        if (
+          scope.memorySpaceId !== this.currentSpaceId() ||
+          !this.readEnabled() ||
+          !this.embedding.getProfile()
+        ) {
+          return;
+        }
+        const id = vectorId(task.memorySpaceId, task.tableId, task.recordId, task.groupId);
+        const target = targets.get(id);
+        const same = target && target.fingerprint === task.fingerprint && target.status !== "empty";
+        const ready =
+          same &&
+          !task.force &&
+          (await this.repository.getVector(id))?.fingerprint === task.fingerprint;
+        const suppressed = await this.repository.getSuppression(suppressionKey(task));
+        if (same && !ready && task.status === "failed" && suppressed?.reason === "failed") {
+          continue;
+        }
+        if (same && !ready && !suppressed && task.status === "interrupted") {
+          const siblings = await this.repository.listTasks(task);
+          if (
+            !siblings.some((other) => other.groupId === task.groupId && active.has(other.status))
+          ) {
+            await this.repository.saveTask({
+              ...row,
+              id: this.createTaskId(),
+              createdAt: now(),
+              startedAt: null,
+              endedAt: null,
+              status: "queued",
+              predecessorId: null,
+              recoverable: false,
+              attempt: (row.attempt ?? 1) + (row.startedAt ? 1 : 0),
+              requiresConfirmation: row.force && (!!row.startedAt || row.requiresConfirmation),
+              waitReason:
+                row.force && (row.startedAt || row.requiresConfirmation) ? "中断待确认" : null,
+            });
+          }
+        }
+        await this.repository.saveTask({ ...row, dismissed: true });
+      }
+    });
   }
 
   async preview(scope: Required<VectorScope>): Promise<VectorPreview[]> {
@@ -395,6 +567,7 @@ export class VectorIndexService {
   async previewDraftSummary(
     scope: { memorySpaceId: MemorySpaceId; tableId: MemoryTable["id"] },
     configuration: VectorIndexConfiguration,
+    mode: "draft" | "stored" = "draft",
   ): Promise<{
     records: number;
     vectors: number;
@@ -420,6 +593,10 @@ export class VectorIndexService {
       tooLong: 0,
       unavailable: 0,
     };
+    // 草稿允许复用其它分组的相同输入。已保存配置只统计检索能直接命中的分组。
+    const key = (recordId: string, groupId: string, fingerprint: string) =>
+      JSON.stringify([recordId, mode === "stored" ? groupId : null, fingerprint]);
+    const available = new Set(vectors.map((v) => key(v.recordId, v.groupId, v.fingerprint)));
     for (const target of targets) {
       if (target.status === "empty") {
         summary.empty++;
@@ -429,12 +606,7 @@ export class VectorIndexService {
         summary.tooLong++;
       } else if (target.status === "unavailable") {
         summary.unavailable++;
-      } else if (
-        vectors.some(
-          (vector) =>
-            vector.recordId === target.record.id && vector.fingerprint === target.fingerprint,
-        )
-      ) {
+      } else if (available.has(key(target.record.id, target.groupId, target.fingerprint))) {
         summary.ready++;
       } else {
         summary.pending++;
@@ -475,7 +647,8 @@ export class VectorIndexService {
             task.recordId === recordId &&
             task.groupId === group.groupId &&
             task.fingerprint === group.fingerprint &&
-            task.status === "failed",
+            task.status === "failed" &&
+            !task.dismissed,
         ),
       );
       const allReady = groups.every(
@@ -520,30 +693,32 @@ export class VectorIndexService {
     return {
       vectors: await this.repository.listVectors(scope),
       tasks: (await this.repository.listTasks()).filter((task) => this.inScope(task, scope)),
-      connection: !profile
-        ? "missing"
-        : this.blocked.has(profile.version) || this.capacityBlocked
-          ? "blocked"
-          : "ready",
-      error: profile
-        ? (this.blocked.get(profile.version) ?? this.capacityBlocked ?? this.backgroundError)
-        : "尚未配置向量连接",
+      connection: !profile ? "missing" : this.queueBlock() ? "blocked" : "ready",
+      error: this.queueBlock(),
     };
   }
 
   async listTasks(filters: VectorTaskFilters = {}): Promise<VectorTaskPage> {
     const all = await this.repository.listTasks();
     const search = filters.search?.trim().toLocaleLowerCase();
+    const current = this.currentSpaceId();
+    const block = this.queueBlock();
+    const paused = this.readPaused();
+    const rank = (task: VectorTask) => {
+      if (task.status === "running") {
+        return 0;
+      }
+      if (task.status !== "queued") {
+        return 3;
+      }
+      return task.memorySpaceId === current && !task.requiresConfirmation ? 1 : 2;
+    };
     const firstWaiting = all
-      .filter((task) => task.status === "queued")
-      .sort(
-        (a, b) =>
-          Number(b.source === "manual") - Number(a.source === "manual") ||
-          Number(b.memorySpaceId === this.currentSpaceId()) -
-            Number(a.memorySpaceId === this.currentSpaceId()) ||
-          a.createdAt.localeCompare(b.createdAt) ||
-          a.id.localeCompare(b.id),
-      )[0];
+      .filter(
+        (task) =>
+          task.status === "queued" && task.memorySpaceId === current && !task.requiresConfirmation,
+      )
+      .sort(compareQueued)[0];
     const items = all
       .filter(
         (task) =>
@@ -554,87 +729,131 @@ export class VectorIndexService {
           (!search ||
             `${task.recordDisplayText} ${task.groupName}`.toLocaleLowerCase().includes(search)),
       )
-      .map((task) =>
-        task.status === "queued" && !task.waitReason && firstWaiting && task.id !== firstWaiting.id
-          ? {
-              ...task,
-              waitReason:
-                task.source !== firstWaiting.source
-                  ? "等待手动优先任务"
-                  : task.memorySpaceId !== firstWaiting.memorySpaceId
-                    ? "等待当前空间同类任务"
-                    : "等待先提交的任务",
-            }
-          : task,
-      )
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+      .map((task) => {
+        if (task.status !== "queued") {
+          return task;
+        }
+        const waitReason =
+          task.memorySpaceId !== current
+            ? "打开对应对话后继续"
+            : task.requiresConfirmation
+              ? "中断待确认"
+              : paused
+                ? "队列已暂停"
+                : (block ??
+                  (firstWaiting && firstWaiting.id !== task.id ? "等待前面的任务" : null));
+        return { ...task, waitReason };
+      })
+      .sort((a, b) => {
+        return (
+          rank(a) - rank(b) ||
+          (a.status === "queued"
+            ? compareQueued(a, b)
+            : b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+        );
+      });
     return {
       items: items.slice(filters.offset ?? 0, (filters.offset ?? 0) + (filters.limit ?? 50)),
       total: items.length,
       queued: all.filter((task) => task.status === "queued").length,
       running: all.filter((task) => task.status === "running").length,
-      blocked: all.filter(
-        (task) =>
-          task.status === "queued" &&
-          (!this.embedding.getProfile() ||
-            this.capacityBlocked !== null ||
-            this.blocked.has(task.version)),
-      ).length,
+      blocked: block
+        ? all.filter(
+            (task) =>
+              task.status === "queued" &&
+              task.memorySpaceId === current &&
+              !task.requiresConfirmation,
+          ).length
+        : 0,
     };
   }
 
   async cancel(id: string): Promise<boolean> {
-    const task = await this.repository.getTask(id);
-    if (!task || !active.has(task.status)) {
-      return false;
-    }
-    this.controllers.get(id)?.abort();
-    await this.finish(task, "cancelled", null);
-    await this.repository.saveSuppression({
-      id: suppressionId(
-        vectorId(task.memorySpaceId, task.tableId, task.recordId, task.groupId),
-        task.fingerprint,
-      ),
-      memorySpaceId: task.memorySpaceId,
-      fingerprint: task.fingerprint,
-      reason: "cancelled",
-    });
-    return true;
+    return (await this.cancelMany([id])) > 0;
   }
+
   async cancelMany(ids: readonly string[]): Promise<number> {
-    let count = 0;
-    for (const id of ids) {
-      if (await this.cancel(id)) {
-        count++;
+    const count = await this.changeTasks(async () => {
+      const rows = await Promise.all([...new Set(ids)].map((id) => this.repository.getTask(id)));
+      const tasks = rows.filter(
+        (row): row is VectorTask =>
+          !!row &&
+          (active.has(row.status) ||
+            (!row.dismissed &&
+              (row.status === "failed" || (row.status === "interrupted" && !!row.recoverable)))),
+      );
+      // 先取消强制后继，避免运行项中止后它立刻被调度。
+      tasks.sort((a, b) => Number(!!b.predecessorId) - Number(!!a.predecessorId));
+      for (const task of tasks) {
+        if (this.backoff?.id === task.id) {
+          this.clearBackoff();
+        }
+        this.controllers.get(task.id)?.abort();
+        await this.repository.saveTask(
+          task.status === "failed" || task.status === "interrupted"
+            ? { ...task, dismissed: true }
+            : { ...task, status: "cancelled", waitReason: null, endedAt: now() },
+        );
+        await this.repository.saveSuppression({
+          id: suppressionKey(task),
+          memorySpaceId: task.memorySpaceId,
+          fingerprint: task.fingerprint,
+          reason: "cancelled",
+        });
       }
-    }
+      return tasks.length;
+    });
+    this.wakeQueue();
     return count;
   }
+
   async retry(id: string): Promise<VectorSubmissionResult> {
-    const task = await this.repository.getTask(id);
-    if (!task || active.has(task.status)) {
-      return emptyResult();
-    }
-    this.blocked.clear();
-    this.capacityBlocked = null;
-    const targets = await this.targets({
-      memorySpaceId: task.memorySpaceId,
-      tableId: task.tableId,
-      recordId: task.recordId,
+    return this.changeTasks(async () => {
+      const task = await this.repository.getTask(id);
+      if (!task) {
+        return { ...emptyResult(), reason: "missing" };
+      }
+      if (task.memorySpaceId !== this.currentSpaceId()) {
+        return { ...emptyResult(), reason: "changed" };
+      }
+      if (active.has(task.status) && !task.requiresConfirmation) {
+        return { ...emptyResult(), reused: 1, taskId: task.id };
+      }
+      const scope = {
+        memorySpaceId: task.memorySpaceId,
+        tableId: task.tableId,
+        recordId: task.recordId,
+      };
+      const table = await this.tables.find(task.memorySpaceId, task.tableId);
+      if (table && !table.vectorIndex?.enabled) {
+        return { ...emptyResult(), reason: "disabled" };
+      }
+      const result = await this.submitInner(scope, {
+        source: "manual",
+        groupId: task.groupId,
+        force: task.force,
+        retryOf: task,
+      });
+      if (result.taskId) {
+        this.resumeConnection();
+      }
+      if (
+        result.taskId ||
+        result.reason === "ready" ||
+        result.reason === "missing" ||
+        result.reason === "empty"
+      ) {
+        if ((task.status === "failed" || task.status === "interrupted") && !task.dismissed) {
+          const current = await this.repository.getTask(id);
+          if (current && !current.dismissed) {
+            await this.repository.saveTask({ ...current, dismissed: true });
+          }
+        } else if (task.requiresConfirmation && task.id !== result.taskId) {
+          await this.finishTask(task, "obsolete", null);
+        }
+      }
+      return result;
     });
-    const current = targets.find((target) => target.groupId === task.groupId);
-    if (current) {
-      await this.repository.deleteSuppression(
-        suppressionId(
-          vectorId(task.memorySpaceId, task.tableId, task.recordId, task.groupId),
-          current.fingerprint,
-        ),
-      );
-    }
-    return this.submit(
-      { memorySpaceId: task.memorySpaceId, tableId: task.tableId, recordId: task.recordId },
-      { source: "manual", groupId: task.groupId, force: task.force },
-    );
   }
 
   async clear(scope: VectorScope): Promise<void> {
@@ -644,6 +863,9 @@ export class VectorIndexService {
     for (const task of (await this.repository.listTasks()).filter(
       (task) => active.has(task.status) && this.inScope(task, scope),
     )) {
+      if (this.backoff?.id === task.id) {
+        this.clearBackoff();
+      }
       this.controllers.get(task.id)?.abort();
     }
     await this.repository.deleteTasks(scope);
@@ -665,7 +887,7 @@ export class VectorIndexService {
       (task) => task.memorySpaceId === spaceId && task.status === "running",
     )) {
       this.controllers.get(task.id)?.abort();
-      await this.finish(task, "interrupted", null);
+      await this.interrupt(task);
     }
   }
   async stop(scope: VectorScope): Promise<void> {
@@ -673,7 +895,7 @@ export class VectorIndexService {
       (task) => active.has(task.status) && this.inScope(task, scope),
     )) {
       this.controllers.get(task.id)?.abort();
-      await this.finish(task, "interrupted", null);
+      await this.interrupt(task);
     }
   }
   async purge(scope: VectorScope): Promise<void> {
@@ -683,12 +905,64 @@ export class VectorIndexService {
     for (const task of (await this.repository.listTasks()).filter(
       (task) => active.has(task.status) && this.inScope(task, scope),
     )) {
+      if (this.backoff?.id === task.id) {
+        this.clearBackoff();
+      }
       this.controllers.get(task.id)?.abort();
     }
     await this.repository.deleteTasks(scope);
     await this.repository.deleteVectors(scope);
     await this.repository.deleteSuppressions(scope);
   }
+  private async interrupt(task: VectorTask) {
+    await this.changeTasks(async () => {
+      const current = await this.repository.getTask(task.id);
+      if (current && active.has(current.status)) {
+        await this.repository.saveTask({
+          ...current,
+          status: "interrupted",
+          recoverable: true,
+          endedAt: now(),
+          waitReason: null,
+        });
+      }
+    });
+  }
+
+  queueBlock(): string | null {
+    if (!this.readEnabled()) {
+      return "Memory 已停用";
+    }
+    const profile = this.embedding.getProfile();
+    if (!profile) {
+      return "尚未配置向量连接";
+    }
+    if (this.backoff && this.backoff.until > Date.now()) {
+      const seconds = Math.ceil((this.backoff.until - Date.now()) / 1000);
+      return `${seconds} 秒后自动重试 · ${this.backoff.reason}`;
+    }
+    return this.capacityBlocked ?? this.blocked.get(profile.version) ?? this.backgroundError;
+  }
+
+  private clearBackoff() {
+    if (this.backoff) {
+      clearTimeout(this.backoff.timer);
+      this.backoff = null;
+    }
+  }
+
+  private scheduleBackoff(task: VectorTask, until: number) {
+    this.clearBackoff();
+    const timer = setTimeout(
+      () => {
+        this.backoff = null;
+        this.wakeQueue();
+      },
+      Math.min(Math.max(0, until - Date.now()), 2_147_483_647),
+    );
+    this.backoff = { id: task.id, until, reason: task.waitReason ?? "向量连接暂时不可用", timer };
+  }
+
   resumeConnection(): void {
     this.blocked.clear();
     this.capacityBlocked = null;
@@ -840,15 +1114,17 @@ export class VectorIndexService {
     source: VectorTaskSource,
     force: boolean,
     predecessorId: string | null,
-  ): Promise<void> {
+    retryOf?: VectorTask,
+  ): Promise<string> {
     const profile = this.embedding.getProfile();
     if (!profile) {
-      return;
+      throw new Error("向量连接已更改，请重新提交");
     }
     const task: VectorTask = {
       id: this.createTaskId(),
       memorySpaceId: target.record.memorySpaceId,
       tableId: target.table.id,
+      tableName: target.table.name,
       recordId: target.record.id,
       recordDisplayText: target.record.displayText,
       groupId: target.groupId,
@@ -861,6 +1137,8 @@ export class VectorIndexService {
       source,
       force,
       predecessorId,
+      retryOf: retryOf?.id,
+      attempt: retryOf ? (retryOf.attempt ?? 1) + 1 : 1,
       status: "queued",
       waitReason: null,
       error: target.error,
@@ -869,6 +1147,7 @@ export class VectorIndexService {
       endedAt: null,
     };
     await this.repository.saveTask(task);
+    return task.id;
   }
 
   private async matches(task: VectorTask): Promise<boolean> {
@@ -902,7 +1181,99 @@ export class VectorIndexService {
     if (!current || !active.has(current.status)) {
       return;
     }
+    if (this.backoff?.id === task.id) {
+      this.clearBackoff();
+    }
     await this.repository.saveTask({ ...current, status, error, waitReason: null, endedAt: now() });
+  }
+
+  private async fail(task: VectorTask, error: unknown): Promise<void> {
+    await this.changeTasks(async () => {
+      const current = await this.repository.getTask(task.id);
+      if (
+        !current ||
+        !active.has(current.status) ||
+        this.controllers.get(task.id)?.signal.aborted
+      ) {
+        return;
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      const requestError = error instanceof VectorEmbeddingRequestError ? error : null;
+      const attempts = current.transientAttempts ?? 0;
+      const delay = retryDelays[attempts];
+      // 原请求失败时，已排队的强制重算仍代表该目标，旧失败只进入历史。
+      const successor = (await this.repository.listTasks(current)).find(
+        (other) => other.status === "queued" && other.predecessorId === current.id,
+      );
+      if (requestError?.transient && delay !== undefined) {
+        const until = Date.now() + Math.max(delay, requestError.retryAfterMs ?? 0);
+        // 已有强制后继时直接使用，避免同一目标重复排队。
+        const retry: VectorTask = {
+          ...(successor ?? current),
+          id: successor?.id ?? this.createTaskId(),
+          predecessorId: null,
+          status: "queued",
+          retryOf: current.id,
+          retryAt: until,
+          transientAttempts: attempts + 1,
+          attempt: (current.attempt ?? 1) + 1,
+          createdAt: successor?.createdAt ?? now(),
+          startedAt: null,
+          endedAt: null,
+          error: null,
+          waitReason: message,
+        };
+        await this.repository.saveTask(retry);
+        await this.repository.saveTask({
+          ...current,
+          status: "failed",
+          dismissed: true,
+          endedAt: now(),
+          error: message,
+        });
+        this.scheduleBackoff(retry, until);
+        return;
+      }
+      if (requestError?.global) {
+        if (requestError.category === "capacity") {
+          this.capacityBlocked = message;
+        } else {
+          this.blocked.set(current.version, message);
+        }
+      }
+      if (
+        /QuotaExceededError|存储容量/i.test(message) ||
+        (error instanceof Error && error.name === "QuotaExceededError")
+      ) {
+        this.capacityBlocked = message;
+      }
+      await this.repository.saveTask({
+        ...current,
+        status: "failed",
+        dismissed: !!successor,
+        waitReason: null,
+        error: message,
+        endedAt: now(),
+      });
+      if (successor) {
+        return;
+      }
+      await this.repository.saveSuppression({
+        id: suppressionKey(current),
+        memorySpaceId: current.memorySpaceId,
+        fingerprint: current.fingerprint,
+        reason: "failed",
+      });
+    });
+  }
+
+  private async queuedIn(spaceId: MemorySpaceId): Promise<VectorTask[]> {
+    return (
+      this.repository.listQueued?.(spaceId) ??
+      (await this.repository.listTasks()).filter(
+        (task) => task.status === "queued" && task.memorySpaceId === spaceId,
+      )
+    );
   }
 
   private async pump(): Promise<void> {
@@ -919,30 +1290,36 @@ export class VectorIndexService {
         const profile = this.embedding.getProfile();
         const current = this.currentSpaceId();
         // 未加载聊天没有可查询的在线内容，保留其队列，等该聊天再次激活。
-        const queued = (await this.repository.listTasks()).filter(
-          (task) => task.status === "queued" && task.memorySpaceId === current,
-        );
+        if (!current) {
+          break;
+        }
+        const queued = (await this.queuedIn(current)).filter((task) => !task.requiresConfirmation);
         if (!profile || this.capacityBlocked || this.blocked.has(profile.version)) {
           const reason = !profile
             ? "等待向量连接"
             : (this.capacityBlocked ?? this.blocked.get(profile.version)!);
           await this.changeTasks(async () => {
             for (const task of queued) {
-              const current = await this.repository.getTask(task.id);
-              if (current?.status === "queued") {
-                await this.repository.saveTask({ ...current, waitReason: reason });
+              if (task.waitReason === reason) {
+                continue;
+              }
+              const row = await this.repository.getTask(task.id);
+              if (row?.status === "queued") {
+                await this.repository.saveTask({ ...row, waitReason: reason });
               }
             }
           });
           break;
         }
-        queued.sort(
-          (a, b) =>
-            Number(b.source === "manual") - Number(a.source === "manual") ||
-            Number(b.memorySpaceId === current) - Number(a.memorySpaceId === current) ||
-            a.createdAt.localeCompare(b.createdAt) ||
-            a.id.localeCompare(b.id),
-        );
+        if (this.backoff && this.backoff.until > Date.now()) {
+          break;
+        }
+        const delayed = queued.find((task) => task.retryAt && task.retryAt > Date.now());
+        if (delayed?.retryAt) {
+          this.scheduleBackoff(delayed, delayed.retryAt);
+          break;
+        }
+        queued.sort(compareQueued);
         const candidate = queued.find(
           (candidate) =>
             !candidate.predecessorId ||
@@ -967,6 +1344,7 @@ export class VectorIndexService {
           const currentTask = await this.repository.getTask(candidate.id);
           if (
             currentTask?.status !== "queued" ||
+            currentTask.requiresConfirmation ||
             !this.readEnabled() ||
             this.readPaused() ||
             currentTask.memorySpaceId !== this.currentSpaceId()
@@ -980,6 +1358,7 @@ export class VectorIndexService {
           const running: VectorTask = {
             ...currentTask,
             status: "running",
+            retryAt: undefined,
             waitReason: null,
             startedAt: now(),
           };
@@ -990,20 +1369,12 @@ export class VectorIndexService {
           continue;
         }
         if (task.memorySpaceId !== this.currentSpaceId()) {
-          await this.finish(task, "interrupted", null);
+          this.controllers.delete(task.id);
+          await this.interrupt(task);
           continue;
         }
         if (task.error) {
-          await this.finish(task, "failed", task.error);
-          await this.repository.saveSuppression({
-            id: suppressionId(
-              vectorId(task.memorySpaceId, task.tableId, task.recordId, task.groupId),
-              task.fingerprint,
-            ),
-            memorySpaceId: task.memorySpaceId,
-            fingerprint: task.fingerprint,
-            reason: "failed",
-          });
+          await this.fail(task, new Error(task.error));
           continue;
         }
         // 暂停可能发生在 running 状态写入 IndexedDB 期间。
@@ -1071,30 +1442,8 @@ export class VectorIndexService {
             );
           });
         } catch (error) {
-          const currentTask = await this.repository.getTask(task.id);
-          if (!currentTask || currentTask.status !== "running") {
-            continue;
-          }
-          const message = error instanceof Error ? error.message : String(error);
-          await this.finish(task, "failed", message);
-          await this.repository.saveSuppression({
-            id: suppressionId(
-              vectorId(task.memorySpaceId, task.tableId, task.recordId, task.groupId),
-              task.fingerprint,
-            ),
-            memorySpaceId: task.memorySpaceId,
-            fingerprint: task.fingerprint,
-            reason: "failed",
-          });
-          if (error instanceof VectorEmbeddingRequestError && error.global) {
-            if (error.category === "capacity") {
-              this.capacityBlocked = message;
-            } else {
-              this.blocked.set(profile.version, message);
-            }
-          }
-          if (/QuotaExceededError|存储容量/i.test(message)) {
-            this.capacityBlocked = message;
+          if (!controller.signal.aborted) {
+            await this.fail(task, error);
           }
         } finally {
           controller.signal.removeEventListener("abort", clearActivity);

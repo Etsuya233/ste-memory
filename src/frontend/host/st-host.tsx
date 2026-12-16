@@ -69,6 +69,18 @@ export function mountRecordsFrontend(runtime: SteMemoryRuntime): void {
     trace: runtime.fillTrace,
     retryFillTaskManually: (spaceId, runId) => runtime.autoFill.retryTaskManually(spaceId, runId),
     vector: runtime.vector,
+    clearVectorHistory: runtime.clearVectorHistory,
+    vectorCoverage: async (spaceId, tableId) => {
+      const table = await runtime.tables.find(spaceId, tableId);
+      if (!table?.vectorIndex?.enabled) {
+        throw new Error("表格未启用向量索引");
+      }
+      return runtime.vector.previewDraftSummary(
+        { memorySpaceId: spaceId, tableId },
+        table.vectorIndex,
+        "stored",
+      );
+    },
     settings: runtime.settingsService,
     chatConfig: {
       readCleaningSelection: () => runtime.cleaning.readSelection(),

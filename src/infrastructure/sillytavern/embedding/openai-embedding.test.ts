@@ -74,6 +74,7 @@ describe("独立 embedding 连接", () => {
     await expect(port.embed("内容", new AbortController().signal)).rejects.toMatchObject({
       category: "authentication",
       global: true,
+      transient: false,
     });
     request.mockClear();
     await expect(port.embed("字".repeat(1001), new AbortController().signal)).rejects.toMatchObject(
@@ -83,6 +84,25 @@ describe("独立 embedding 连接", () => {
       },
     );
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it("限流时携带服务端的退避时长，网络失败可以有限重试", async () => {
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response("限流", { status: 429, headers: { "Retry-After": "30" } }),
+      )
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const port = new OpenAiEmbeddingPort(() => connection, request);
+    const signal = new AbortController().signal;
+    await expect(port.embed("内容", signal)).rejects.toMatchObject({
+      transient: true,
+      retryAfterMs: 30_000,
+    });
+    await expect(port.embed("内容", signal)).rejects.toMatchObject({
+      transient: true,
+      global: true,
+    });
   });
 
   it("数量、维度和无效数值均不发布为向量", async () => {

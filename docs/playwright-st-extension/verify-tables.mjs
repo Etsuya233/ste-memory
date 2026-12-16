@@ -272,8 +272,43 @@ try {
     "vector configuration persists",
     (await schema()).tables.find((table) => table.id === "space-a-table-0").vectorIndex.enabled,
   );
+  await page.getByText("向量已就绪 0 / 25", { exact: true }).waitFor();
+  await button("强制重算").click();
+  await page
+    .getByRole("alertdialog")
+    .getByText(/预计向 Embedding 服务发送 25 次请求/)
+    .waitFor();
+  await button("取消").click();
+  check("rebuild cancellation creates no notice", !(await page.getByText("新增 1 项。").count()));
+  await button("强制重算").click();
+  await button("确认重算").click();
+  await page.getByText("新增 1 项。", { exact: true }).waitFor();
   await button("补建索引").click();
-  await page.getByText("索引任务已提交，请在任务页查看进度", { exact: true }).waitFor();
+  await page.getByText("新增 1 项。", { exact: true }).waitFor();
+  await button("查看队列").click();
+  await page.locator('[data-vector-table="space-a-table-0"]').waitFor();
+  check(
+    "opens the selected table on the vector tab",
+    await page.getByLabel("向量任务状态").isVisible(),
+  );
+  await button("配置 Embedding").click();
+  await page.locator("#embedding-url").fill("https://example.invalid/");
+  await action("page-back").click();
+  await button("保留编辑").click();
+  check(
+    "queue settings back preserves dirty draft when cancelled",
+    (await page.locator("#embedding-url").inputValue()) === "https://example.invalid/",
+  );
+  await action("page-back").click();
+  await button("放弃修改并继续").click();
+  await page.locator('[data-vector-table="space-a-table-0"]').waitFor();
+  check("embedding back returns to the same table queue", true);
+  await page.locator('[data-vector-task="space-a-vector-queued"] button[aria-expanded]').click();
+  await button("查看记录").click();
+  await page.getByRole("heading", { name: /爱丽丝/ }).waitFor();
+  await action("back-to-records").click();
+  check("queue details open the matching record", await action("open-record").isVisible());
+  await action("nav-tables").click();
   await button("清除向量").click();
   await button("确认删除").click();
   await page.getByText("向量已清除，记忆正文保留", { exact: true }).waitFor();

@@ -13,6 +13,7 @@ import {
   type SettingsStore,
 } from "./features/settings/plugin-settings.ts";
 import type { VectorEmbeddingPort } from "./features/vector-index/index.ts";
+import { projectVectorQueue } from "./features/vector-index/vector-queue.ts";
 import { createRuntimeTestPorts } from "./infrastructure/memory-runtime/test-support.ts";
 
 async function setup(embedding: VectorEmbeddingPort) {
@@ -100,6 +101,51 @@ async function waitFor(assertion: () => Promise<void>): Promise<void> {
 }
 
 describe("runtime 向量索引接线", () => {
+  it("实际任务仓储从失败跟踪到重试成功，清理历史仍保留可检索向量", async () => {
+    const embed = vi.fn(async () => [1, 2]);
+    embed.mockRejectedValueOnce(new Error("输入异常"));
+    const { runtime, db, spaceId, tableId, fieldId } = await setup({
+      getProfile: () => ({ model: "test", version: "v1", dimensions: 2, maxInputChars: 100 }),
+      embed,
+    });
+    await runtime.tables.update(spaceId, tableId, {
+      vectorIndex: { enabled: true, source: "automatic", updateMode: "manual", groups: [] },
+    });
+    await runtime.records.create(spaceId, tableId, { payload: { [fieldId]: "待恢复" } });
+    const queue = async () => projectVectorQueue((await runtime.vector.listTasks()).items, spaceId);
+    const first = await runtime.vector.submit(
+      { memorySpaceId: spaceId, tableId },
+      { source: "manual" },
+    );
+    await waitFor(async () => {
+      expect((await queue()).vectors).toMatchObject([
+        {
+          id: first.taskId,
+          status: "failed",
+          tableName: "向量测试表",
+          spaceName: expect.any(String),
+        },
+      ]);
+    });
+    expect(await runtime.clearVectorHistory()).toBe(0);
+    const second = await runtime.vector.retry(first.taskId!);
+    expect(second.taskId).toBeTruthy();
+    await waitFor(async () => {
+      const snapshot = await queue();
+      expect(snapshot.vectors).toEqual([]);
+      expect(snapshot.vectorHistory).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: first.taskId, status: "failed", dismissed: true }),
+          expect.objectContaining({ id: second.taskId, status: "succeeded", attempt: 2 }),
+        ]),
+      );
+    });
+    expect(await runtime.clearVectorHistory()).toBe(2);
+    expect(await queue()).toEqual({ vectors: [], vectorHistory: [] });
+    expect(await db.recordVectors.count()).toBe(1);
+    expect(embed).toHaveBeenCalledTimes(2);
+  });
+
   it("保存全局暂停设置后仅完成在途请求，开始后继续处理新增任务", async () => {
     let completeFirst!: () => void;
     const inputs: string[] = [];

@@ -178,21 +178,23 @@ try {
   );
   check("init submission clears submitted draft", (await init.inputValue()) === "");
   await page.getByText("向量任务", { exact: true }).click();
+  await button("全部任务").click();
   await page.getByRole("checkbox", { name: "选择 旅人 01 全部字段", exact: true }).waitFor();
   await page.getByRole("checkbox", { name: "选择 旅人 01 全部字段", exact: true }).click();
   await button("重试选中（1）").click();
-  await page.waitForFunction(
-    () =>
-      window.frontendPreview
-        .tasksSnapshot()
-        .vectorTasks.find((task) => task.id === "space-a-vector-failed").status === "queued",
+  await page.waitForFunction(() =>
+    window.frontendPreview
+      .tasksSnapshot()
+      .vectorTasks.some(
+        (task) => task.retryOf === "space-a-vector-failed" && task.status === "queued",
+      ),
   );
   check("vector failed task retry works", true);
   await page.getByRole("combobox", { name: "向量任务状态", exact: true }).selectOption("queued");
+  await page.getByRole("combobox", { name: "向量任务来源", exact: true }).selectOption("automatic");
+  await page.waitForFunction(() => document.querySelectorAll("[data-vector-task]").length === 0);
   await page.getByRole("combobox", { name: "向量任务来源", exact: true }).selectOption("manual");
-  await page.waitForFunction(
-    () => window.frontendPreview.tasksWorkspace.getSnapshot().vectors.length === 1,
-  );
+  await page.waitForFunction(() => document.querySelectorAll("[data-vector-task]").length === 2);
   check("vector status and source filters combine", true);
   await page.getByRole("checkbox", { name: "选择 爱丽丝 全部字段", exact: true }).click();
   await button("取消选中（1）").click();

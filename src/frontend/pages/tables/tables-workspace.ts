@@ -13,7 +13,11 @@ import {
   type VectorIndexConfiguration,
 } from "../../../features/memory/index.ts";
 import type { VectorIndexService } from "../../../features/vector-index/vector-index-service.ts";
-import type { VectorPreview } from "../../../features/vector-index/types.ts";
+import type {
+  VectorPreview,
+  VectorSkipReason,
+  VectorSubmissionResult,
+} from "../../../features/vector-index/types.ts";
 import type { RecordsContext } from "../records-workspace.ts";
 import {
   emptyFieldDraft,
@@ -35,7 +39,8 @@ export interface TablesServices {
   vectorIndex: Pick<
     VectorIndexService,
     "submit" | "clear" | "getTableSummary" | "previewDraftSummary" | "preview" | "previewDraft"
-  >;
+  > &
+    Partial<Pick<VectorIndexService, "activity">>;
   assertContext(context: RecordsContext): void;
   onChanged(context: RecordsContext): Promise<void> | void;
 }
@@ -66,6 +71,7 @@ export interface TablesSnapshot {
   saving: boolean;
   error: string | null;
   notice: string | null;
+  indexNotice: string | null;
   previews: readonly string[];
   vectorPreview: VectorRecordPreview | null;
 }
@@ -96,10 +102,55 @@ const initial = (context: RecordsContext | null): TablesSnapshot => ({
   saving: false,
   error: null,
   notice: null,
+  indexNotice: null,
   previews: [],
   vectorPreview: null,
 });
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const skipLabels: Record<VectorSkipReason, string> = {
+  ready: "已就绪",
+  missing: "目标已移除",
+  configuration: "分组配置错误",
+  empty: "无内容",
+  unavailable: "未配置 Embedding 连接",
+  disabled: "插件已停用",
+  changed: "对话已切换",
+  suppressed: "已停止自动更新",
+};
+
+function describeSubmission(result: VectorSubmissionResult) {
+  const { created, reused, promoted, skipped, skippedByReason = {} } = result;
+  const parts: string[] = [];
+  if (created) {
+    parts.push(`新增 ${created} 项`);
+  }
+  if (reused) {
+    parts.push(`复用 ${reused} 项`);
+  }
+  if (promoted) {
+    parts.push(`提升为手动优先 ${promoted} 项`);
+  }
+  if (!parts.length && skipped > 0 && skippedByReason.ready === skipped) {
+    return `全部 ${skipped} 项索引已就绪，无需补建。`;
+  }
+  if (!parts.length) {
+    if (!skipped) {
+      return result.reason
+        ? `${skipLabels[result.reason]}，没有新增任务。`
+        : "当前表没有可构建的向量目标，请检查记录和分组配置。";
+    }
+    parts.push("没有新增任务");
+  }
+  if (skipped) {
+    const reasons = (Object.keys(skipLabels) as VectorSkipReason[])
+      .filter((reason) => skippedByReason[reason])
+      .map((reason) => `${skipLabels[reason]} ${skippedByReason[reason]}`);
+    parts.push(`跳过 ${skipped} 项` + (reasons.length ? `（${reasons.join("、")}）` : ""));
+  }
+  return parts.join("，") + "。";
+}
+
 /** Each chat retains its editor and the schema against which it was entered. */
 export class TablesWorkspace {
   readonly #services: TablesServices;
@@ -216,7 +267,14 @@ export class TablesWorkspace {
   async selectTable(tableId: MemoryTableId | null) {
     const session = this.#session();
     session.vectorRequest++;
-    this.#update(session, { tableId, editor: null, fields: [], previews: [], vectorPreview: null });
+    this.#update(session, {
+      tableId,
+      editor: null,
+      fields: [],
+      previews: [],
+      vectorPreview: null,
+      indexNotice: null,
+    });
     await this.refresh();
   }
   begin(kind: TableEditor["kind"], field?: MemoryField) {
@@ -267,7 +325,14 @@ export class TablesWorkspace {
       };
     }
     session.vectorRequest++;
-    this.#update(session, { editor, error: null, notice: null, previews: [], vectorPreview: null });
+    this.#update(session, {
+      editor,
+      error: null,
+      notice: null,
+      indexNotice: null,
+      previews: [],
+      vectorPreview: null,
+    });
   }
   change(editor: TableEditor) {
     const session = this.#session();
@@ -613,30 +678,74 @@ export class TablesWorkspace {
       }
     }
   }
-  async index(action: "build" | "rebuild" | "clear") {
+  subscribeIndexActivity(listener: () => void) {
+    const activity = this.#services.vectorIndex.activity;
+    return activity?.subscribe(() => {
+      if (!activity.getSpaceId()) {
+        listener();
+      }
+    });
+  }
+  async readIndexCoverage() {
+    const session = this.#session();
+    const epoch = this.#epoch;
+    const { context, tableId, tables } = session.state;
+    const configuration = tables.find((table) => table.id === tableId)?.vectorIndex;
+    if (!context || !tableId || !configuration?.enabled) {
+      throw new Error("请先启用这张表的向量索引");
+    }
+    this.#services.assertContext(context);
+    const summary = await this.#services.vectorIndex.previewDraftSummary(
+      { memorySpaceId: context.spaceId, tableId },
+      configuration,
+      "stored",
+    );
+    this.#services.assertContext(context);
+    if (epoch !== this.#epoch || session.state.tableId !== tableId) {
+      throw new Error("表格已切换，请重新查看索引覆盖");
+    }
+    return summary;
+  }
+  async index(action: "build" | "clear"): Promise<void>;
+  async index(action: "rebuild", expectedRequests: number): Promise<void>;
+  async index(action: "build" | "rebuild" | "clear", expectedRequests?: number) {
     const session = this.#session(),
-      { context, tableId } = session.state;
+      { context, tableId } = session.state,
+      epoch = this.#epoch;
     if (session.state.saving) {
       return;
     }
-    this.#update(session, { saving: true, error: null });
+    this.#update(session, { saving: true, error: null, notice: null, indexNotice: null });
     try {
-      this.#services.assertContext(context!);
-      const scope = { memorySpaceId: context!.spaceId, tableId: tableId! };
+      if (!context || !tableId) {
+        throw new Error("请先选择表格");
+      }
+      this.#services.assertContext(context);
+      const scope = { memorySpaceId: context.spaceId, tableId };
+      let indexNotice: string;
       if (action === "clear") {
         await this.#services.vectorIndex.clear(scope);
+        indexNotice = "向量已清除，记忆正文保留";
       } else {
-        await this.#services.vectorIndex.submit(scope, {
+        if (action === "rebuild") {
+          const summary = await this.readIndexCoverage();
+          if (!expectedRequests || summary.ready + summary.pending !== expectedRequests) {
+            throw new Error("预计请求数已变化，请重新确认强制重算范围。");
+          }
+        }
+        const result = await this.#services.vectorIndex.submit(scope, {
           source: "manual",
           force: action === "rebuild",
         });
+        indexNotice = describeSubmission(result);
       }
-      this.#update(session, {
-        notice:
-          action === "clear" ? "向量已清除，记忆正文保留" : "索引任务已提交，请在任务页查看进度",
-      });
+      if (epoch === this.#epoch && session.state.tableId === tableId) {
+        this.#update(session, { indexNotice });
+      }
     } catch (error) {
-      this.#update(session, { error: message(error) });
+      if (epoch === this.#epoch && session.state.tableId === tableId) {
+        this.#update(session, { error: message(error) });
+      }
       throw error;
     } finally {
       this.#update(session, { saving: false });

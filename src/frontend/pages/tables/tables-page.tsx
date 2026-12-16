@@ -2,7 +2,7 @@ import { SchemaEditorFields } from "../../components/schema-editor-fields.tsx";
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { PageSection } from "../../components/page-section.tsx";
 import { ChevronRight, Plus, Table2, Trash2, Network, PanelsTopLeft } from "lucide-react";
-import type { MemoryField, MemoryFieldId } from "../../../features/memory/index.ts";
+import type { MemoryField, MemoryFieldId, MemoryTableId } from "../../../features/memory/index.ts";
 import { Button } from "../../primitives/button.tsx";
 import { usePrimitivesActive } from "../../primitives/provider.tsx";
 import { ItemGroup } from "../../primitives/item.tsx";
@@ -24,17 +24,20 @@ import { displayStrategySummary } from "../../models/memory/display-strategy-mod
 import { FIELD_TYPE_LABELS } from "../../models/memory/table-list-model.ts";
 import type { TablesWorkspace } from "./tables-workspace.ts";
 import { VectorPreviewContent } from "./vector-preview-content.tsx";
+import { IndexMaintenance } from "./index-maintenance.tsx";
 
 const rowClass =
   "ste:flex ste:w-full ste:min-h-11 ste:cursor-pointer ste:appearance-none ste:items-center ste:gap-3 ste:border-0 ste:bg-transparent ste:px-4 ste:py-2 ste:text-left ste:text-sm ste:font-medium ste:text-foreground ste:hover:bg-muted/60 ste:focus-visible:ring-inset ste:focus-visible:ring-2 ste:focus-visible:ring-ring ste:outline-none";
 
 export function TablesPage({
   workspace,
+  onOpenQueue,
   controls,
   registerLeaveGuard,
   writeBlockReason,
 }: {
   workspace: TablesWorkspace;
+  onOpenQueue: (tableId: MemoryTableId) => void;
   controls: PageControls;
   registerLeaveGuard?: RegisterLeaveGuard;
   writeBlockReason?: string;
@@ -309,34 +312,16 @@ export function TablesPage({
               </div>
               <div className="ste:flex ste:flex-col ste:gap-4 ste:min-w-0 ste:@min-[710px]:col-start-2 ste:@min-[710px]:row-start-2 ste:@min-[710px]:self-start">
                 {table.vectorIndex?.enabled ? (
-                  <PageSection title="索引维护">
-                    <div className="ste:flex ste:flex-wrap ste:gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={state.saving}
-                        onClick={() => void workspace.index("build").catch(() => {})}
-                      >
-                        补建索引
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={state.saving}
-                        onClick={() => void workspace.index("rebuild").catch(() => {})}
-                      >
-                        强制重算
-                      </Button>
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        disabled={state.saving}
-                        onClick={() => setDeletion({ kind: "vectors", name: table.name })}
-                      >
-                        清除向量
-                      </Button>
-                    </div>
-                  </PageSection>
+                  <IndexMaintenance
+                    key={viewKey}
+                    table={table}
+                    workspace={workspace}
+                    active={active && !state.loading}
+                    saving={state.saving}
+                    notice={state.indexNotice}
+                    onOpenQueue={() => onOpenQueue(table.id)}
+                    onClear={() => setDeletion({ kind: "vectors", name: table.name })}
+                  />
                 ) : null}
 
                 <Button
