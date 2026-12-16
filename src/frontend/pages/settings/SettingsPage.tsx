@@ -1,10 +1,12 @@
 import { AppearanceContext } from "../../appearance/context.ts";
+import { SettingsTransferPage } from "./settings-transfer-page.tsx";
 import { AppearancePage } from "./appearance-page.tsx";
 import { useContext, useState } from "react";
 import type { ChatSnapshotSaveStatus } from "../../../features/chat-mirror/chat-snapshot-persistence.ts";
 import { SnapshotSyncControl } from "./snapshot-sync-control.tsx";
 import {
   Archive,
+  FileJson,
   Braces,
   ChevronRight,
   Database,
@@ -73,6 +75,7 @@ export type SettingsSection =
   | "agent-presets"
   | "table-presets"
   | "logs"
+  | "transfer"
   | "maintenance"
   | "history"
   | "history-settings"
@@ -128,6 +131,7 @@ const settingGroups = [
     items: [
       ["logs", "运行日志", ScrollText],
       ["search", "向量搜索", ScanSearch],
+      ["transfer", "配置导入与导出", FileJson],
       ["maintenance", "备份与空间维护", Archive],
       ["sql", "SQL 控制台", Database],
     ],
@@ -205,6 +209,9 @@ export function SettingsPage(
         initialKey={importLogKey || props.initialLogKey}
       />
     );
+  }
+  if (section === "transfer") {
+    return <SettingsTransferPage {...detailProps} />;
   }
   if (section === "maintenance") {
     return (

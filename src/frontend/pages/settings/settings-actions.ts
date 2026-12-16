@@ -7,6 +7,7 @@ export interface SettingsServices {
   settings: Pick<
     SettingsService,
     | "read"
+    | "applySettings"
     | "setPluginEnabled"
     | "save"
     | "setEmbeddingConnection"

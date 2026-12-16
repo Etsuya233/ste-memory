@@ -10,6 +10,7 @@ export interface AppearanceController {
   style: CSSProperties;
   error: string | null;
   hostAvailable: boolean;
+  reload(): void;
   toggleTone(): void;
   apply(next: Appearance, resetTone?: boolean): boolean;
 }

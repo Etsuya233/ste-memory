@@ -43,6 +43,30 @@ export class SettingsService {
     this.dependencies.refreshAutoFill?.();
   }
 
+  /** 全量覆盖只更新历史保留策略，避免导入或撤销时提前删除历史。 */
+  async applySettings(settings: PluginSettings): Promise<{ refreshFailed: boolean }> {
+    const previous = this.read();
+    this.dependencies.store.write(settings);
+    this.#historyTrimPending = false;
+    const deps = this.dependencies;
+    const jobs = [
+      () => deps.refreshAutoFill?.(),
+      () => deps.refreshMemoryMacros(),
+      () => deps.refreshAgentMacros(),
+      () => deps.refreshVectorIndex(),
+    ];
+    if (settings.enabled && !previous.enabled) {
+      jobs.push(async () => {
+        await deps.syncToCurrentChat();
+      });
+    }
+    if (settings.enabled && !settings.vectorQueuePaused) {
+      jobs.push(() => deps.wakeVectorQueue());
+    }
+    const results = await Promise.allSettled(jobs.map(async (job) => job()));
+    return { refreshFailed: results.some((result) => result.status === "rejected") };
+  }
+
   async setHistorySettings(history: HistorySettings): Promise<void> {
     validateHistorySettings(history);
     const previous = this.read();

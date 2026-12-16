@@ -54,6 +54,11 @@ export function useAppearance(service: SettingsService, previewTone?: Tone): App
     style: themeVariables(theme),
     error,
     apply,
+    reload() {
+      setState(service.read().appearance);
+      setOverride(undefined);
+      setError(null);
+    },
     hostAvailable: !!host,
     toggleTone: () => {
       const next = tone === "light" ? "dark" : "light";

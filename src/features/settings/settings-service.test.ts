@@ -32,6 +32,21 @@ function harness() {
 }
 
 describe("SettingsService", () => {
+  it("全量应用后统一刷新，不清理历史，刷新异常保留已保存配置", async () => {
+    const { service, dependencies, observed } = harness();
+    service.save({ ...service.read(), enabled: false });
+    const next = { ...DEFAULT_SETTINGS, history: { ...DEFAULT_SETTINGS.history, limit: 1 } };
+    dependencies.refreshVectorIndex.mockRejectedValueOnce(new Error("失败"));
+    expect(await service.applySettings(next)).toEqual({ refreshFailed: true });
+    expect(service.read()).toEqual(next);
+    expect(observed).toEqual([next, next, next]);
+    expect(dependencies.wakeVectorQueue).toHaveBeenCalledOnce();
+    expect(dependencies.trimHistory).not.toHaveBeenCalled();
+    expect(await service.applySettings({ ...next, vectorQueuePaused: true })).toEqual({
+      refreshFailed: false,
+    });
+    expect(dependencies.wakeVectorQueue).toHaveBeenCalledOnce();
+  });
   it("外观保存不覆盖其他设置，也不触发任务和索引刷新", () => {
     const { service, dependencies } = harness();
     service.setEntryPlacement("wand");
