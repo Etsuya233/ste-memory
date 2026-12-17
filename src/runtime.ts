@@ -1161,6 +1161,9 @@ export async function startSteMemory(
     },
     onMessageEvent: (kind, floor, generation) => {
       if (!generation) {
+        if (kind === "message_received") {
+          autoFill.kick();
+        }
         return;
       }
       if (kind === "message_received") {
@@ -1195,7 +1198,10 @@ export async function startSteMemory(
     shouldAwaitMacros: macro.isPreparing,
     onGroupStarted: () => macro.groupStarted(),
     onGroupEnded: () => macro.groupEnded(),
-    onMessageChanged: () => macro.markStale(),
+    onMessageChanged: () => {
+      macro.markStale();
+      autoFill.kick();
+    },
   });
 
   // Agent 预设宏（ticket 17 / ADR 0006）：{{tablesDigest}}/{{systemDefaultPrompt}} 注册 +

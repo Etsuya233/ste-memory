@@ -246,9 +246,7 @@ export class FillTaskService {
   }
 
   async pendingTasks(memorySpaceId: MemorySpaceId): Promise<readonly FillTaskView[]> {
-    return Promise.all(
-      (await this.#tasks.pending(memorySpaceId)).map((task) => this.#toView(task)),
-    );
+    return this.#toViews(memorySpaceId, await this.#tasks.pending(memorySpaceId));
   }
 
   async #drain(): Promise<void> {
@@ -643,7 +641,7 @@ export class FillTaskService {
     includeRunIds?: readonly string[],
   ): Promise<readonly FillTaskView[]> {
     const tasks = await this.#tasks.listRecent(memorySpaceId, limit, includeRunIds);
-    return Promise.all(tasks.map((task) => this.#toView(task)));
+    return this.#toViews(memorySpaceId, tasks);
   }
 
   /** 启动时调用（页面/浏览器重开）：所有非终态任务标记 interrupted，不自动重放。
@@ -724,7 +722,34 @@ export class FillTaskService {
 
   /** 任务视图：任务行 + 实时已处理计数（台账 processed 楼层数）+ 范围总楼层数。
    *  初始化任务无楼层：totalCount = 1（单块），进度不查台账。 */
-  async #toView(task: FillTask): Promise<FillTaskView> {
+  async #toViews(
+    memorySpaceId: MemorySpaceId,
+    tasks: readonly FillTask[],
+  ): Promise<FillTaskView[]> {
+    const ranges = tasks.filter((task) => task.kind === "floor");
+    if (ranges.length < 2) {
+      return Promise.all(tasks.map((task) => this.#toView(task)));
+    }
+
+    // 同一列表只读一次台账。用前缀和计算各闭区间的进度，重试的重叠范围独立计数。
+    const from = Math.min(...ranges.map((task) => task.from));
+    const to = Math.max(...ranges.map((task) => task.to));
+    const entries = await this.#ledger.statuses(memorySpaceId, from, to);
+    const counts = new Uint32Array(entries.length + 1);
+    for (const [index, entry] of entries.entries()) {
+      counts[index + 1] = counts[index]! + Number(entry.status === "processed");
+    }
+    return Promise.all(
+      tasks.map((task) =>
+        this.#toView(
+          task,
+          task.kind === "floor" ? counts[task.to - from + 1]! - counts[task.from - from]! : 0,
+        ),
+      ),
+    );
+  }
+
+  async #toView(task: FillTask, count?: number): Promise<FillTaskView> {
     const run = this.#runs.get(task.runId);
     const progress =
       run === undefined
@@ -736,11 +761,8 @@ export class FillTaskService {
     if (task.kind === "init") {
       return { ...task, ...progress, processedCount: 0, totalCount: 1 };
     }
-    const processedCount = await this.#ledger.processedCount(
-      task.memorySpaceId,
-      task.from,
-      task.to,
-    );
+    const processedCount =
+      count ?? (await this.#ledger.processedCount(task.memorySpaceId, task.from, task.to));
     return { ...task, ...progress, processedCount, totalCount: task.to - task.from + 1 };
   }
 

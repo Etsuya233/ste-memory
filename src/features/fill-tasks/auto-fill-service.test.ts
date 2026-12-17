@@ -150,6 +150,62 @@ async function check(h: ReturnType<typeof setup>, reply = true) {
 }
 
 describe("自动填表入队", () => {
+  it.each(["off", "remind", "auto"] as const)(
+    "%s 空闲时不逐秒读任务和台账，设置修改立即唤醒",
+    async (mode) => {
+      vi.useFakeTimers();
+      const h = setup({ mode });
+      try {
+        h.service.start();
+        await vi.advanceTimersByTimeAsync(29_000);
+        expect(h.tasks.pendingTasks).toHaveBeenCalledOnce();
+        expect(h.tasks.ledgerStatuses).toHaveBeenCalledTimes(mode === "off" ? 0 : 1);
+        expect(h.tasks.recentTasks).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(h.tasks.pendingTasks).toHaveBeenCalledTimes(2);
+
+        h.service.saveOverrides({ mode: "off" });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(h.tasks.pendingTasks).toHaveBeenCalledTimes(3);
+        expect(h.tasks.ledgerStatuses).toHaveBeenCalledTimes(mode === "off" ? 0 : 2);
+        h.service.stop();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(h.tasks.pendingTasks).toHaveBeenCalledTimes(3);
+      } finally {
+        h.service.stop();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("空闲时收到回复立即入队，只在任务结束时查询历史并通知", async () => {
+    vi.useFakeTimers();
+    const h = setup();
+    try {
+      h.service.start();
+      await vi.advanceTimersByTimeAsync(5000);
+      h.service.generationStarted(h.nextGeneration());
+      h.service.messageReceived(undefined, h.generation);
+      h.service.generationEnded(h.generation);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.tasks.submit).toHaveBeenCalledOnce();
+      h.tasks.ledgerStatuses.mockClear();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(h.tasks.recentTasks).not.toHaveBeenCalled();
+      expect(h.tasks.ledgerStatuses).not.toHaveBeenCalled();
+      h.finish("succeeded");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(h.tasks.recentTasks).toHaveBeenCalledOnce();
+      expect(h.notify).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "completed" }));
+      h.tasks.pendingTasks.mockClear();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(h.tasks.pendingTasks).not.toHaveBeenCalled();
+    } finally {
+      h.service.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("同一生成递归开始和重复终态不会再次授权新范围", async () => {
     const h = setup();
     await check(h);

@@ -67,7 +67,8 @@ export class AutoFillService {
   #authorization: AutoFillAuthorization = { kind: "waiting-for-reply" };
   #checking = false;
   #pending = false;
-  #timer: ReturnType<typeof setInterval> | undefined;
+  #started = false;
+  #timer: ReturnType<typeof setTimeout> | undefined;
   #epoch = 0;
   #reminded: string | undefined;
   #promptedResume: string | undefined;
@@ -92,11 +93,12 @@ export class AutoFillService {
   }
 
   start(): void {
-    this.#timer = setInterval(() => this.kick(), 1000);
+    this.#started = true;
     this.kick();
   }
   stop(): void {
-    clearInterval(this.#timer);
+    this.#started = false;
+    clearTimeout(this.#timer);
   }
   read() {
     return this.#ports.chatStore.read();
@@ -320,22 +322,30 @@ export class AutoFillService {
     if (this.#checking) {
       return;
     }
+    clearTimeout(this.#timer);
     this.#checking = true;
     void (async () => {
+      let watchQueue = false;
       try {
         while (this.#pending) {
           this.#pending = false;
-          await this.#check();
+          watchQueue = !!(await this.#check());
         }
       } catch (error) {
+        watchQueue = true;
         this.#ports.reportError(error);
       } finally {
         this.#checking = false;
+        if (this.#started) {
+          // 聊天、设置和楼层变动会主动唤醒。空闲时仅低频核对其他页面写入的任务。
+          const delay = watchQueue || this.#observed.size ? 1000 : 30_000;
+          this.#timer = setTimeout(() => this.kick(), delay);
+        }
       }
     })();
   }
 
-  async #check(): Promise<void> {
+  async #check(): Promise<boolean | undefined> {
     const current = this.#ports.current();
     if (!current || this.#suspended) {
       return;
@@ -439,23 +449,28 @@ export class AutoFillService {
     if (!unchanged()) {
       return;
     }
-    const recent = await this.#ports.tasks.recentTasks(current.spaceId, 20);
-    if (!unchanged()) {
-      return;
-    }
-    for (const [runId, task] of this.#observed) {
-      if (pending.some((item) => item.runId === runId && item.status !== "failed")) {
-        continue;
+    const completed = [...this.#observed].filter(
+      ([runId]) => !pending.some((item) => item.runId === runId && item.status !== "failed"),
+    );
+    if (completed.length) {
+      const recent = await this.#ports.tasks.recentTasks(current.spaceId, 20);
+      if (!unchanged()) {
+        return;
       }
-      const finished = recent.find((item) => item.runId === runId);
-      if (finished?.status === "failed" || finished?.status === "succeeded") {
-        this.#ports.notify({
-          kind: finished.status === "failed" ? "failed" : "completed",
-          identity: current.identity,
-          message: `自动填表 #${task.from}–#${task.to} ${finished.status === "failed" ? `停止：${finished.errorMessage}` : "已完成"}`,
-        });
+      for (const [runId, task] of completed) {
+        if (!this.#observed.has(runId)) {
+          continue;
+        }
+        const finished = recent.find((item) => item.runId === runId);
+        if (finished?.status === "failed" || finished?.status === "succeeded") {
+          this.#ports.notify({
+            kind: finished.status === "failed" ? "failed" : "completed",
+            identity: current.identity,
+            message: `自动填表 #${task.from}–#${task.to} ${finished.status === "failed" ? `停止：${finished.errorMessage}` : "已完成"}`,
+          });
+        }
+        this.#observed.delete(runId);
       }
-      this.#observed.delete(runId);
     }
     const head = pending[0];
     if (head?.automatic && head.retryState?.mode === "manual") {
@@ -489,7 +504,11 @@ export class AutoFillService {
     if (!unchanged()) {
       return;
     }
-    const range = await this.range();
+    const needsRange =
+      settings.mode === "remind" ||
+      (settings.mode === "auto" &&
+        (scheduleReply || this.#authorization.kind === "waiting-for-reply"));
+    const range = needsRange ? await this.range() : undefined;
     if (!unchanged()) {
       return;
     }
@@ -563,6 +582,7 @@ export class AutoFillService {
     if (unchanged() && (!head?.automatic || this.canStartTask(head))) {
       this.#ports.tasks.kick(current.spaceId);
     }
+    return head?.status === "queued" || head?.status === "running";
   }
 
   async #submit(

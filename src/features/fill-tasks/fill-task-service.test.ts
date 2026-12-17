@@ -1035,12 +1035,19 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     const second = await service.submit({ memorySpaceId: spaceId, from: 2, to: 3 });
     await waitForTerminal(harness, second.runId);
 
+    const statuses = vi.spyOn(harness.ledger, "statuses");
     const recent = await service.recentTasks(spaceId, 5);
+    expect(statuses).toHaveBeenCalledExactlyOnceWith(spaceId, 0, 3);
     expect(recent.map((row) => row.runId)).toEqual([second.runId, first.runId]);
     expect(recent[0]).toMatchObject({ status: "succeeded", processedCount: 2, totalCount: 2 });
+    expect(recent[1]).toMatchObject({ processedCount: 2, totalCount: 2 });
     expect(await service.recentTasks(spaceId, 1)).toEqual([recent[0]]);
     expect(await service.recentTasks(spaceId, 1, [first.runId, second.runId])).toEqual(recent);
     expect(await service.recentTasks("other" as MemorySpaceId, 1, [first.runId])).toEqual([]);
+    await harness.ledger.markError(spaceId, [2]);
+    expect((await service.recentTasks(spaceId, 5)).map((task) => task.processedCount)).toEqual([
+      1, 2,
+    ]);
   });
 
   it("失败任务重试：按原范围与原块大小重跑为新任务，旧任务保持 failed，error 楼层重跑成功覆盖为 processed", async () => {
