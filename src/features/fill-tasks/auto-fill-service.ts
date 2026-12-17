@@ -499,6 +499,8 @@ export class AutoFillService {
       if (confirmed) {
         this.#authorization = { kind: "authorized", pendingReply: null };
         await this.#ports.tasks.retry(current.spaceId, head.runId);
+        // 重试会替换中断任务。重新读取队首，再决定是否进入低频轮询。
+        this.#pending = true;
       }
     }
     if (!unchanged()) {

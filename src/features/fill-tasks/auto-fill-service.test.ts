@@ -344,6 +344,46 @@ describe("自动填表入队", () => {
     expect(h.tasks.submit).toHaveBeenCalledOnce();
   });
 
+  it("切回聊天确认继续后，首批等待手动重试仍在一秒内提醒", async () => {
+    vi.useFakeTimers();
+    const h = setup();
+    try {
+      const previous = await h.tasks.submit({
+        memorySpaceId: "space" as MemorySpaceId,
+        from: 21,
+        to: 30,
+        automatic: { retries: 0, delaySeconds: 1, canContinue: () => true },
+      });
+      await h.tasks.cancel(previous.memorySpaceId, previous.runId, "chat-changed");
+      const resumed = { ...previous, runId: "resumed" };
+      h.confirmResume.mockResolvedValueOnce(true);
+      h.tasks.retry.mockImplementationOnce(async () => {
+        h.setPending([resumed]);
+        return resumed;
+      });
+      h.service.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.tasks.retry).toHaveBeenCalledOnce();
+      h.setPending([
+        {
+          ...resumed,
+          status: "running",
+          retryState: { mode: "manual", from: 21, to: 30, errorMessage: "502" },
+        },
+      ]);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(h.notify).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: "failed", message: expect.stringContaining("等待重试") }),
+      );
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(h.notify).toHaveBeenCalledOnce();
+      expect(h.confirmResume).toHaveBeenCalledOnce();
+    } finally {
+      h.service.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("进入对话与轮询只通知，首个有效 AI 回复后才入队，后续轮询不创建任务", async () => {
     const h = setup();
     h.service.chatReady();
