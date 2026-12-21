@@ -140,16 +140,7 @@ function turnToolsOf(
   toolResults: readonly ToolResultMessage[],
   durations?: ReadonlyMap<string, number>,
 ): readonly TurnTool[] {
-  const calls = message.content.filter(
-    (
-      block,
-    ): block is {
-      type: "toolCall";
-      id: string;
-      name: string;
-      arguments: Record<string, unknown>;
-    } => block.type === "toolCall",
-  );
+  const calls = message.content.filter((block) => block.type === "toolCall");
   return calls.map((call) => {
     const result = toolResults.find((toolResult) => toolResult.toolCallId === call.id);
     return {

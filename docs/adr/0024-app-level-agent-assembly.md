@@ -1,5 +1,7 @@
 # App 层可独立组装 Agent：core 开放运行基础设施
 
+> **Pi 1.10 更新**：Agent 默认转换已保留 system 消息与工具声明。普通运行直接使用默认转换，填表逐轮执行时传入 agent.convertToLlm，移除旧的 convertAgentMessagesToLlm 导出。
+
 > **已调整**：`ProposalAgent` 已随 API 宿主删除；插件侧由 `features/agent/fill-agent-runner.ts`（`runFillAgent`）承担同一组装职责，运行基础设施的公开面（`runAgentWithTimeout` 等）保留。
 
 > 交互会话的 State 生命周期已由 [0030](./st/0030-persistent-memory-assistant-sessions.md) 调整：后台按 run 隔离，记忆助手按会话持有并持久保存提案及工具上下文。

@@ -83,7 +83,7 @@ export function assistantMessage(
   };
 }
 
-export function toolCallMessage(id: string, name: string, args: Record<string, unknown>): ToolCall {
+export function toolCallMessage(id: string, name: string, args: ToolCall["arguments"]): ToolCall {
   return { type: "toolCall", id, name, arguments: args };
 }
 

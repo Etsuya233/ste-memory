@@ -36,7 +36,6 @@ import {
 } from "../memory/index.ts";
 import {
   abortedAgentRunSummary,
-  convertAgentMessagesToLlm,
   createDropMutateTool,
   createEditTextTool,
   createMutateTool,
@@ -288,7 +287,6 @@ export async function runFillAgent(input: FillAgentRunInput): Promise<FillAgentR
     },
     streamFn: llm.streamFn,
     getApiKey: llm.getApiKey,
-    convertToLlm: convertAgentMessagesToLlm,
   });
 
   const summary = input.retryPolicy

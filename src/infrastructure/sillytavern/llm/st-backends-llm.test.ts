@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import type { AssistantMessage, AssistantMessageEvent, Context } from "@earendil-works/pi-ai";
+import {
+  normalizeContext,
+  type AssistantMessage,
+  type AssistantMessageEvent,
+  type Context,
+} from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import type { StBackendsModel } from "./st-completion-settings.ts";
 import {
@@ -113,7 +118,6 @@ function makeAdapter(options: Partial<StBackendsLlmAdapterOptions> = {}, fetchFn
     config: TEST_CONFIG,
     fetchImpl: fetchFn,
     getCsrfToken: async () => "csrf-abc",
-    now: () => 1234567890,
     log: { warn: vi.fn(), error: vi.fn() },
     ...options,
   });
@@ -126,7 +130,7 @@ async function runStream(
   context: Context,
   options?: Parameters<StBackendsLlmAdapter["streamFn"]>[2],
 ): Promise<{ events: AssistantMessageEvent[]; message: AssistantMessage }> {
-  const stream = await adapter.streamFn(testModel(), context, options);
+  const stream = await adapter.streamFn(testModel(), normalizeContext(context), options);
   const events: AssistantMessageEvent[] = [];
   for await (const event of stream) {
     events.push(event);
@@ -351,10 +355,11 @@ describe("StBackendsLlmAdapter.streamFn（SSE → pi 事件流）", () => {
     expect(body.tool_choice).toBe("auto");
   });
 
-  it("[DONE] 无 finish_reason 时按 stop 完成（兼容上游）", async () => {
+  it("仅收到 [DONE] 时按 Pi 缺少结束原因报错", async () => {
     const adapter = makeAdapter({}, mockFetch(() => sseResponse(["data: [DONE]\n\n"])).fn);
     const { message } = await runStream(adapter, { messages: [] });
-    expect(message.stopReason).toBe("stop");
+    expect(message.stopReason).toBe("error");
+    expect(message.errorMessage).toContain("finish_reason");
   });
 
   it("TauriTavern 错误帧保留原始原因，不作为回答输出", async () => {
@@ -382,7 +387,7 @@ describe("StBackendsLlmAdapter.streamFn（SSE → pi 事件流）", () => {
       {},
       mockFetch(() =>
         sseResponse([
-          sseEvent(textChunk("[API 错误]\n响应读取中断：网络连接可能不稳定。")),
+          sseEvent(textChunk("[API 错误]\n响应读取中断：网络连接可能不稳定。", "stop")),
           "data: [DONE]\n\n",
         ]),
       ).fn,
@@ -455,18 +460,6 @@ describe("StBackendsLlmAdapter.streamFn（SSE → pi 事件流）", () => {
     expect(result.messages.some((message) => message.role === "toolResult")).toBe(false);
   });
 
-  it.each(["event: ping\n\n", "data:\n\n"])(
-    "忽略空 SSE 事件 %j，继续处理文本增量",
-    async (heartbeat) => {
-      const fetchMock = mockFetch(() =>
-        sseResponse([sseEvent(textChunk("你")), heartbeat, sseEvent(textChunk("好", "stop"))]),
-      );
-      const { message } = await runStream(makeAdapter({}, fetchMock.fn), { messages: [] });
-      expect(message.stopReason).toBe("stop");
-      expect(message.content).toEqual([{ type: "text", text: "你好" }]);
-    },
-  );
-
   it("SSE 跨 chunk 边界 + 多字节 UTF-8 字符正确拼接", async () => {
     const adapter = makeAdapter(
       {},
@@ -528,21 +521,15 @@ describe("StBackendsLlmAdapter 思考流（ticket 19）", () => {
       ],
       expectedReasoning: {
         reasoning_details: [
-          { type: "reasoning.text", id: null, text: "先查表。", signature: "first" },
-          { type: "reasoning.text", id: null, text: "再填写。", signature: "second" },
+          // Pi 将没有标识的同类分片归入同一块。
+          { type: "reasoning.text", id: null, text: "先查表。再填写。", signature: "first" },
         ],
       },
-    },
-    {
-      source: "custom",
-      deltas: [],
-      toolExtra: { extra_content: { google: { thought_signature: "gemini-fixture" } } },
-      expectedReasoning: {},
     },
     { source: "openai", deltas: [], expectedReasoning: {} },
   ])(
     "$source 填表 Agent 回传工具结果，重发时保留思考与签名",
-    async ({ source, deltas, toolExtra, expectedReasoning }) => {
+    async ({ source, deltas, expectedReasoning }) => {
       const request = vi
         .fn()
         .mockImplementationOnce(() =>
@@ -557,7 +544,6 @@ describe("StBackendsLlmAdapter 思考流（ticket 19）", () => {
                         index: 0,
                         id: "call_1",
                         function: { name: "query_records", arguments: "{}" },
-                        ...toolExtra,
                       },
                     ],
                   },
@@ -616,7 +602,6 @@ describe("StBackendsLlmAdapter 思考流（ticket 19）", () => {
               id: "call_1",
               type: "function",
               function: { name: "query_records", arguments: "{}" },
-              ...toolExtra,
             },
           ],
         },
@@ -626,7 +611,7 @@ describe("StBackendsLlmAdapter 思考流（ticket 19）", () => {
     },
   );
 
-  it("切换到同地址同模型的另一个 Agent 连接时，保留历史正文但不回传旧连接的思考", async () => {
+  it("切换连接但模型相同时，Pi 保留历史正文与思考", async () => {
     const fetchMock = mockFetch(() =>
       sseResponse([
         sseEvent({ choices: [{ delta: { reasoning_content: "先查表。" } }] }),
@@ -634,24 +619,111 @@ describe("StBackendsLlmAdapter 思考流（ticket 19）", () => {
       ]),
     );
     const adapter = makeAdapter({ includeReasoning: true }, fetchMock.fn);
-    const model: StBackendsModel = { ...testModel(), stSource: "custom", connectionId: "first" };
-    const otherConnection: StBackendsModel = { ...model, connectionId: "second" };
-    const first = await adapter.streamFn(model, { messages: [] });
+    const model: StBackendsModel = {
+      ...testModel(),
+      stSource: "custom",
+      customUrl: "https://first.example/v1",
+    };
+    const otherConnection: StBackendsModel = { ...model, customUrl: "https://second.example/v1" };
+    const first = await adapter.streamFn(model, normalizeContext({ messages: [] }));
     const reply = await first.result();
-    const second = await adapter.streamFn(otherConnection, { messages: [reply] });
+    const second = await adapter.streamFn(otherConnection, normalizeContext({ messages: [reply] }));
     await second.result();
     const switched = JSON.parse(fetchMock.calls[1]!.init?.body as string);
-    expect(switched.messages).toEqual([{ role: "assistant", content: "完成" }]);
+    expect(switched.custom_url).toBe(otherConnection.customUrl);
+    expect(switched.messages).toEqual([
+      { role: "assistant", content: "完成", reasoning_content: "先查表。" },
+    ]);
   });
 
-  it("Claude 风格 delta.thinking：thinking_start/delta/end + ThinkingContent 块；请求带 include_reasoning", async () => {
+  it("填表连续查表两轮，第三次请求保留系统指令、工具声明和各轮思考", async () => {
+    const fetchMock = mockFetch((_, init) => {
+      const { messages } = JSON.parse(init!.body as string);
+      const turn = messages.filter((m: { role: string }) => m.role === "tool").length + 1;
+      if (turn >= 3) {
+        return sseResponse([sseEvent(textChunk("完成", "stop"))]);
+      }
+      const delta = {
+        reasoning_content: "步骤" + turn,
+        tool_calls: [
+          {
+            id: "call_" + turn,
+            type: "function",
+            function: { name: "query_records", arguments: "{}" },
+          },
+        ],
+      };
+      return sseResponse([sseEvent({ choices: [{ delta, finish_reason: "tool_calls" }] })]);
+    });
+    const adapter = makeAdapter({ includeReasoning: true }, fetchMock.fn);
+    const agent = new Agent({
+      initialState: {
+        model: testModel(),
+        systemPrompt: "按顺序查询",
+        tools: [
+          {
+            name: "query_records",
+            label: "查表",
+            description: "查表",
+            parameters: Type.Object({}),
+            execute: async (id) => ({
+              content: [{ type: "text", text: "结果 " + id }],
+              details: undefined,
+            }),
+          },
+        ],
+      },
+      streamFn: adapter.streamFn,
+    });
+    const result = await runFillAgentWithRetry(
+      agent,
+      [{ role: "user", content: "填表", timestamp: 1 }],
+      {},
+      5000,
+      { enabled: false, maxRetries: 0, baseDelayMs: 1 },
+    );
+    expect(result.answer).toBe("完成");
+    expect(fetchMock.calls).toHaveLength(3);
+    const last = JSON.parse(fetchMock.calls[2]!.init?.body as string);
+    expect(last.tools).toMatchObject([{ function: { name: "query_records" } }]);
+    expect(last.messages).toMatchObject([
+      { role: "system", content: "按顺序查询" },
+      { role: "user", content: "填表" },
+      { role: "assistant", reasoning_content: "步骤1", tool_calls: [{ id: "call_1" }] },
+      { role: "tool", tool_call_id: "call_1", content: "结果 call_1" },
+      { role: "assistant", reasoning_content: "步骤2", tool_calls: [{ id: "call_2" }] },
+      { role: "tool", tool_call_id: "call_2", content: "结果 call_2" },
+    ]);
+  });
+
+  it("切换模型时 Pi 移除思考，历史正文不混入旧推理", async () => {
+    const fetchMock = mockFetch(() =>
+      sseResponse([
+        sseEvent({ choices: [{ delta: { reasoning_content: "旧思考" } }] }),
+        sseEvent(textChunk("历史正文", "stop")),
+      ]),
+    );
+    const adapter = makeAdapter({ includeReasoning: true }, fetchMock.fn);
+    const { message } = await runStream(adapter, { messages: [] });
+    const next = await adapter.streamFn(
+      { ...testModel(), id: "other" },
+      normalizeContext({ messages: [message] }),
+    );
+    await next.result();
+    const body = JSON.parse(fetchMock.calls[1]!.init?.body as string);
+    expect(body.messages).toEqual([{ role: "assistant", content: "历史正文" }]);
+  });
+
+  it("Pi delta.reasoning_text：thinking_start/delta/end + ThinkingContent 块；请求带 include_reasoning", async () => {
     const fetchMock = mockFetch(() =>
       sseResponse([
         sseEvent({
           id: "chatcmpl-t",
-          choices: [{ index: 0, delta: { thinking: "我在" }, finish_reason: null }],
+          choices: [{ index: 0, delta: { reasoning_text: "我在" }, finish_reason: null }],
         }),
-        sseEvent({ choices: [{ index: 0, delta: { thinking: "思考" }, finish_reason: null }] }),
+        sseEvent({
+          choices: [{ index: 0, delta: { reasoning_text: "思考" }, finish_reason: null }],
+        }),
         sseEvent({ choices: [{ index: 0, delta: { content: "" }, finish_reason: "stop" }] }),
         "data: [DONE]\n\n",
       ]),
@@ -711,7 +783,9 @@ describe("StBackendsLlmAdapter 思考流（ticket 19）", () => {
   it("思考与工具调用穿插：contentIndex 隔离，思考块不进入 tool_calls 累积", async () => {
     const fetchMock = mockFetch(() =>
       sseResponse([
-        sseEvent({ choices: [{ index: 0, delta: { thinking: "先想" }, finish_reason: null }] }),
+        sseEvent({
+          choices: [{ index: 0, delta: { reasoning_text: "先想" }, finish_reason: null }],
+        }),
         sseEvent({
           choices: [
             {
@@ -730,7 +804,9 @@ describe("StBackendsLlmAdapter 思考流（ticket 19）", () => {
             },
           ],
         }),
-        sseEvent({ choices: [{ index: 0, delta: { thinking: "再想" }, finish_reason: null }] }),
+        sseEvent({
+          choices: [{ index: 0, delta: { reasoning_text: "再想" }, finish_reason: null }],
+        }),
         sseEvent({
           choices: [
             {
@@ -773,11 +849,11 @@ describe("StBackendsLlmAdapter 思考流（ticket 19）", () => {
     expect(toolIndexes).toEqual([1, 1, 1]);
   });
 
-  it("缺省 includeReasoning=false：请求不带思考开关，上游思考段被忽略（零变化）", async () => {
+  it("includeReasoning=false 传给 ST，若上游仍返回思考则由 Pi 解析", async () => {
     const fetchMock = mockFetch(() =>
       sseResponse([
         sseEvent({
-          choices: [{ index: 0, delta: { thinking: "不该被解析" }, finish_reason: null }],
+          choices: [{ index: 0, delta: { reasoning_text: "仍然返回" }, finish_reason: null }],
         }),
         sseEvent({
           choices: [{ index: 0, delta: { content: "正常回答" }, finish_reason: "stop" }],
@@ -787,8 +863,11 @@ describe("StBackendsLlmAdapter 思考流（ticket 19）", () => {
     const adapter = makeAdapter({}, fetchMock.fn);
     const { events, message } = await runStream(adapter, { messages: [] });
 
-    expect(message.content).toEqual([{ type: "text", text: "正常回答" }]);
-    expect(events.some((e) => e.type.startsWith("thinking"))).toBe(false);
+    expect(message.content).toMatchObject([
+      { type: "thinking", thinking: "仍然返回" },
+      { type: "text", text: "正常回答" },
+    ]);
+    expect(events.some((e) => e.type.startsWith("thinking"))).toBe(true);
 
     const body = JSON.parse(fetchMock.calls[0]!.init?.body as string);
     expect(body.include_reasoning).toBe(false);
@@ -920,7 +999,7 @@ describe("StBackendsLlmAdapter 错误路径", () => {
     const adapter = makeAdapter({}, mockFetch(() => sseResponse(["data: not-json\n\n"])).fn);
     const { message } = await runStream(adapter, { messages: [] });
     expect(message.stopReason).toBe("error");
-    expect(message.errorMessage).toContain("SSE 数据解析失败");
+    expect(message.errorMessage).toContain("malformed server-sent event JSON");
   });
 
   it('流中上游错误 chunk（{"error":…}）→ 真实原因透出而非断流误报', async () => {
@@ -969,11 +1048,9 @@ describe("StBackendsLlmAdapter 错误路径", () => {
       {},
       abortableFetch([sseEvent(textChunk("开")), sseEvent(textChunk("始"))]),
     );
-    const stream = await adapter.streamFn(
-      testModel(),
-      { messages: [] },
-      { signal: controller.signal },
-    );
+    const stream = await adapter.streamFn(testModel(), normalizeContext({ messages: [] }), {
+      signal: controller.signal,
+    });
     const events: AssistantMessageEvent[] = [];
     const reader = stream[Symbol.asyncIterator]();
     let first = await reader.next();
@@ -1012,11 +1089,9 @@ describe("StBackendsLlmAdapter 错误路径", () => {
     );
     const controller = new AbortController();
     const adapter = makeAdapter({ getCsrfToken: undefined, timeoutMs: 100 }, requests.fn);
-    const stream = await adapter.streamFn(
-      testModel(),
-      { messages: [] },
-      { signal: controller.signal },
-    );
+    const stream = await adapter.streamFn(testModel(), normalizeContext({ messages: [] }), {
+      signal: controller.signal,
+    });
     await vi.waitFor(() => expect(requests.calls[0]?.url).toBe(ST_CSRF_ENDPOINT));
     if (reason === "取消") {
       controller.abort();
@@ -1094,7 +1169,7 @@ describe("createStLlmPort（读 ST 当前配置）", () => {
           }),
         { fetchImpl: fetchMock.fn, getCsrfToken: async () => "t" },
       );
-      await (await port.streamFn(port.model, { messages: [] })).result();
+      await (await port.streamFn(port.model, normalizeContext({ messages: [] }))).result();
       expect(JSON.parse(fetchMock.calls[0]!.init?.body as string)).not.toHaveProperty("max_tokens");
     },
   );
@@ -1122,9 +1197,12 @@ describe("createStLlmPort（读 ST 当前配置）", () => {
       fetchImpl: fetchMock.fn,
       getCsrfToken: async () => "t",
     });
-    const stream = await port.streamFn(port.model, {
-      messages: [{ role: "user", content: "hi", timestamp: 1 }],
-    });
+    const stream = await port.streamFn(
+      port.model,
+      normalizeContext({
+        messages: [{ role: "user", content: "hi", timestamp: 1 }],
+      }),
+    );
     const message = await stream.result();
     expect(message.stopReason).toBe("stop");
     const body = JSON.parse(fetchMock.calls[0]!.init?.body as string);
@@ -1255,9 +1333,12 @@ describe("createAgentConnectionLlmPort（ADR 0010：Agent 连接端口工厂）"
       { fetchImpl: fetchMock.fn, getCsrfToken: async () => "t" },
     );
     headers["X-Tenant"] = "changed-after-task-start";
-    const stream = await port.streamFn(port.model, {
-      messages: [{ role: "user", content: "hi", timestamp: 1 }],
-    });
+    const stream = await port.streamFn(
+      port.model,
+      normalizeContext({
+        messages: [{ role: "user", content: "hi", timestamp: 1 }],
+      }),
+    );
     const message = await stream.result();
     expect(message.stopReason).toBe("stop");
     expect(fetchMock.calls[0]!.url).toBe(ST_GENERATE_ENDPOINT);
@@ -1267,9 +1348,12 @@ describe("createAgentConnectionLlmPort（ADR 0010：Agent 连接端口工厂）"
       Authorization: "Basic custom",
       "X-Tenant": "generation-tenant",
     });
-    const second = await port.streamFn(port.model, {
-      messages: [{ role: "user", content: "next", timestamp: 2 }],
-    });
+    const second = await port.streamFn(
+      port.model,
+      normalizeContext({
+        messages: [{ role: "user", content: "next", timestamp: 2 }],
+      }),
+    );
     await second.result();
     expect(JSON.parse(fetchMock.calls[1]!.init?.body as string).custom_include_headers).toBe(
       body.custom_include_headers,
@@ -1291,7 +1375,7 @@ describe("createAgentConnectionLlmPort（ADR 0010：Agent 连接端口工厂）"
     expect((port.model as StBackendsModel).customUrl).toBe("https://x");
     // ST 未配置时的兜底默认值（openai_max_context 缺失 → 4096）
     expect(port.model.contextWindow).toBe(4096);
-    await (await port.streamFn(port.model, { messages: [] })).result();
+    await (await port.streamFn(port.model, normalizeContext({ messages: [] }))).result();
     expect(JSON.parse(fetchMock.calls[0]!.init?.body as string)).not.toHaveProperty("max_tokens");
   });
 

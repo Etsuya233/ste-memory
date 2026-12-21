@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { Type } from "typebox";
 import { Agent, type AgentTool } from "@earendil-works/pi-agent-core";
-import type { Message } from "@earendil-works/pi-ai";
 import type { StBackendsModel } from "./st-completion-settings.ts";
 import { ST_GENERATE_ENDPOINT, StBackendsLlmAdapter } from "./st-backends-llm.ts";
 
@@ -137,8 +136,6 @@ describe("Agent × StBackendsLlmAdapter（两轮工具循环交叉验证）", ()
         tools: [queryTool],
       },
       streamFn: adapter.streamFn,
-      convertToLlm: (messages) =>
-        messages.filter((m): m is Message => ["user", "assistant", "toolResult"].includes(m.role)),
     });
 
     const events: string[] = [];

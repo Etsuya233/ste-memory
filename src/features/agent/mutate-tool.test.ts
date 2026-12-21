@@ -31,7 +31,7 @@ describe("mutate 参数 schema：线上形状（OpenAI 兼容服务端）", () =
 describe("mutate 参数 schema：本地校验仍然严格", () => {
   it("合法参数通过 pi 校验（三种 op 各自形状）", async () => {
     const tool = await toolWith();
-    const call = (args: Record<string, unknown>): ToolCall => ({
+    const call = (args: ToolCall["arguments"]): ToolCall => ({
       type: "toolCall",
       id: "call-1",
       name: MUTATE_TOOL_NAME,
@@ -65,7 +65,7 @@ describe("mutate 参数 schema：本地校验仍然严格", () => {
 
   it("跨 op 形状错误与未知 op 仍被 pi 在 execute 前拦截", async () => {
     const tool = await toolWith();
-    const call = (args: Record<string, unknown>): ToolCall => ({
+    const call = (args: ToolCall["arguments"]): ToolCall => ({
       type: "toolCall",
       id: "call-1",
       name: MUTATE_TOOL_NAME,

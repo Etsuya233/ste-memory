@@ -1,26 +1,6 @@
-import * as piAi from "@earendil-works/pi-ai";
-import type {
-  Api,
-  AssistantMessage,
-  AssistantMessageEventStream,
-  Context,
-  Model,
-  ToolCall,
-} from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Context, Model, ToolCall } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
-
-/**
- * pi-ai 的公开类型把 AssistantMessageEventStream 标为 type-only，运行时它仍是
- * 真实类。测试需要真实事件流对象喂给 agent 循环，这里按运行期语义取构造器。
- */
-function createAssistantMessageEventStream(): AssistantMessageEventStream {
-  const ctor = (
-    piAi as unknown as {
-      AssistantMessageEventStream: new () => AssistantMessageEventStream;
-    }
-  ).AssistantMessageEventStream;
-  return new ctor();
-}
 
 // ---------------------------------------------------------------------------
 // 消息/模型构造
@@ -51,7 +31,7 @@ export function assistantMessage(
   };
 }
 
-export function toolCallMessage(id: string, name: string, args: Record<string, unknown>): ToolCall {
+export function toolCallMessage(id: string, name: string, args: ToolCall["arguments"]): ToolCall {
   return { type: "toolCall", id, name, arguments: args };
 }
 

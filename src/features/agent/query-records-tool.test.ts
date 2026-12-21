@@ -109,7 +109,7 @@ describe("query_records 参数 schema", () => {
 
   it("未知 op 与非法分页被 pi 校验拦截", async () => {
     const tool = await toolWith();
-    const call = (args: Record<string, unknown>): ToolCall => ({
+    const call = (args: ToolCall["arguments"]): ToolCall => ({
       type: "toolCall",
       id: "call-1",
       name: QUERY_RECORDS_TOOL_NAME,
@@ -121,13 +121,13 @@ describe("query_records 参数 schema", () => {
         tool,
         call({ table: "characters", conditions: [{ field: "name", op: "bogus", value: "x" }] }),
       ),
-    ).toThrow(/must be equal to one of the allowed values/);
+    ).toThrow(/conditions\.0\.op/);
     expect(() =>
       validateToolArguments(
         tool,
         call({ table: "characters", paging: { page: 1, pageSize: "x" } }),
       ),
-    ).toThrow(/must be integer/);
+    ).toThrow(/paging\.pageSize/);
     expect(() =>
       validateToolArguments(
         tool,
@@ -159,7 +159,7 @@ describe("query_records 参数 schema", () => {
 
   it("数组元素也限标量：嵌套对象 value 被 pi 校验拦截", async () => {
     const tool = await toolWith();
-    const call = (args: Record<string, unknown>): ToolCall => ({
+    const call = (args: ToolCall["arguments"]): ToolCall => ({
       type: "toolCall",
       id: "call-1",
       name: QUERY_RECORDS_TOOL_NAME,

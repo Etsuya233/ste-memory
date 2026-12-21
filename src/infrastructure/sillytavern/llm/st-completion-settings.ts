@@ -103,8 +103,6 @@ export interface StBackendsModel extends Model<"openai-completions"> {
   readonly stSource: string;
   /** ST custom 代理路径的上游地址。 */
   readonly customUrl?: string;
-  /** 连接设置的 ID，用于限制思考数据只回传给原 Agent 连接。 */
-  readonly connectionId?: string;
   /** 已序列化的请求头快照，后续工具调用沿用同一份请求头。 */
   readonly customIncludeHeaders?: string;
 }

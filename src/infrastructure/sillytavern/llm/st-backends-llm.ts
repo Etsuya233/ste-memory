@@ -2,7 +2,7 @@ import {
   createAssistantMessageEventStream,
   type AssistantMessage,
   type AssistantMessageEventStream,
-  type Context,
+  type TranscriptContext,
   type SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 import { stream as streamChatCompletions } from "@earendil-works/pi-ai/api/openai-completions";
@@ -17,7 +17,6 @@ import {
 } from "../../../features/settings/agent-connections.ts";
 import type { StContext } from "../chat-adapter.ts";
 import { buildStGenerateBody } from "./st-backends-request.ts";
-import { createStChatCompletionsExchange } from "./st-chat-completions-exchange.ts";
 import {
   assertStChatCompletionsRoute,
   createStBackendsModel,
@@ -38,7 +37,6 @@ export interface StBackendsLlmAdapterOptions {
   readonly fetchImpl?: typeof fetch;
   readonly getCsrfToken?: (signal: AbortSignal) => Promise<string | undefined>;
   readonly timeoutMs?: number;
-  readonly now?: () => number;
   readonly log?: Pick<Console, "warn" | "error">;
 }
 
@@ -60,12 +58,11 @@ export class StBackendsLlmAdapter {
 
   async #run(
     model: StBackendsModel,
-    context: Context,
+    context: TranscriptContext,
     options: SimpleStreamOptions | undefined,
     events: AssistantMessageEventStream,
   ): Promise<void> {
     const { config, label, includeReasoning = false } = this.#options;
-    const timestamp = this.#options.now?.() ?? Date.now();
     const timeoutMs =
       options?.timeoutMs ?? this.#options.timeoutMs ?? DEFAULT_ST_GENERATE_TIMEOUT_MS;
     const controller = new AbortController();
@@ -92,7 +89,7 @@ export class StBackendsLlmAdapter {
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       },
       stopReason: "pending",
-      timestamp,
+      timestamp: Date.now(),
     };
     let transportError: string | undefined;
     let cancelPending: () => void = () => {};
@@ -107,8 +104,7 @@ export class StBackendsLlmAdapter {
       }
 
       const upstream = prepareStBackendsModel(model);
-      const exchange = createStChatCompletionsExchange(upstream, includeReasoning);
-      const piEvents = streamChatCompletions(upstream, exchange.prepareContext(context), {
+      const piEvents = streamChatCompletions(upstream, context, {
         // OpenAI SDK 要求非空 key。注入的 fetch 只发送 ST 自己的请求头。
         apiKey: "sillytavern",
         cacheRetention: "none",
@@ -116,9 +112,9 @@ export class StBackendsLlmAdapter {
         maxTokens: options?.maxTokens ?? config.maxTokens,
         temperature: options?.temperature ?? config.temperature,
         signal,
+        onProviderStreamEvent: checkTauriTavernError,
         onPayload(payload) {
           const params = payload as Record<string, unknown>;
-          exchange.decorateRequest(context, params);
           return buildStGenerateBody(upstream, params, config, includeReasoning);
         },
         fetch: async (_request, init) => {
@@ -127,7 +123,7 @@ export class StBackendsLlmAdapter {
             if (!response.body) {
               throw new Error("ST 代理响应没有可读流");
             }
-            return exchange.observeResponse(response);
+            return response;
           } catch (error) {
             transportError = error instanceof Error ? error.message : String(error);
             throw error;
@@ -144,27 +140,33 @@ export class StBackendsLlmAdapter {
         for await (const event of piEvents) {
           signal.throwIfAborted();
           if (event.type === "done" || event.type === "error") {
-            return exchange.finish(event.type === "done" ? event.message : event.error);
+            return event;
           }
           output = event.partial;
-          output.timestamp = timestamp;
           events.push(event);
         }
         throw new Error("响应流意外中断");
       };
-      output = await Promise.race([consume(), cancelled]);
-      output.timestamp = timestamp;
+      const terminal = await Promise.race([consume(), cancelled]);
+      output = terminal.type === "done" ? terminal.message : terminal.error;
       signal.throwIfAborted();
 
-      if (
-        output.stopReason === "stop" ||
-        output.stopReason === "length" ||
-        output.stopReason === "toolUse"
-      ) {
-        events.push({ type: "done", reason: output.stopReason, message: output });
-        return;
+      if (terminal.type === "error") {
+        throw new Error(transportError ?? localizedStreamError(output.errorMessage));
       }
-      throw new Error(transportError ?? localizedStreamError(output.errorMessage));
+      // 填表工具会修改当前事务。Pi 已完成参数解析，截断或解析失败时结束本轮，交由填表任务决定是否重试。
+      for (const block of output.content) {
+        if (block.type !== "toolCall") {
+          continue;
+        }
+        if (output.stopReason === "length") {
+          throw new Error("模型输出达到上限，工具调用未完成");
+        }
+        if (block.argumentsError) {
+          throw new Error("工具 " + block.name + " 参数错误：" + block.argumentsError);
+        }
+      }
+      events.push(terminal);
     } catch (error) {
       const stopReason = signal.aborted ? "aborted" : "error";
       const message = userSignal?.aborted
@@ -294,6 +296,21 @@ export class StBackendsLlmAdapter {
   }
 }
 
+/** TauriTavern 用特殊 ID 把代理错误包装成正文，必须在 Pi 发出文本事件前识别。 */
+function checkTauriTavernError(data: unknown) {
+  const chunk = data as { id?: string; choices?: { delta?: { content?: string } }[] } | null;
+  if (typeof chunk?.id !== "string" || !chunk.id.startsWith("tauritavern-error-chunk-")) {
+    return;
+  }
+  const detail = chunk.choices?.[0]?.delta?.content?.trim() || "TauriTavern API 请求失败";
+  // 仅连接中断交给填表的网络重试策略，鉴权等错误保留原文。
+  const interrupted =
+    /^(?:响应读取中断|回應讀取中斷|The response was interrupted while it was being read)/m.test(
+      detail,
+    );
+  throw new Error(interrupted ? "Network error: " + detail : detail);
+}
+
 function localizedStreamError(message: string | undefined): string {
   if (message?.includes("Stream ended without finish_reason")) {
     return "响应流意外中断（未收到完成标记，Stream ended without finish_reason）";
@@ -399,16 +416,13 @@ export function createAgentConnectionLlmPort(
   }
   assertStChatCompletionsRoute("custom", connection.model.trim());
   const adapter = new StBackendsLlmAdapter({ ...options, config, label: connection.name });
-  const model: StBackendsModel = {
-    ...createStBackendsModel({
-      ...config,
-      modelName: connection.model.trim(),
-      source: "custom",
-      customUrl: baseUrl,
-      customIncludeHeaders: connectionUpstreamHeaders(connection),
-    }),
-    connectionId: connection.id,
-  };
+  const model = createStBackendsModel({
+    ...config,
+    modelName: connection.model.trim(),
+    source: "custom",
+    customUrl: baseUrl,
+    customIncludeHeaders: connectionUpstreamHeaders(connection),
+  });
   return {
     model,
     streamFn: adapter.streamFn,

@@ -5,7 +5,7 @@ export type ProposalSystemPromptComposer = (digest: MemorySpaceTableDigest) => s
 
 /**
  * 编排消息（消息组合器输出）：role 决定去向——system 合并进系统提示词（每次请求
- * 都置于最前，pi 的消息类型无 system 角色，系统提示词只经 AgentState.systemPrompt），
+ * 由 Pi 连同工具声明写入开头的 system 消息），
  * user / assistant 进入对话前缀（run 的本轮消息之前）。
  */
 export interface ComposedAgentMessage {

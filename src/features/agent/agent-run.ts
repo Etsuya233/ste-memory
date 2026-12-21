@@ -1,13 +1,5 @@
 import type { Agent, AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
-import type { Message, StopReason, TextContent } from "@earendil-works/pi-ai";
-
-/** 转换 AgentMessage → LLM 消息：只保留标准角色（自定义消息/通知等过滤掉）。 */
-export function convertAgentMessagesToLlm(messages: readonly AgentMessage[]): Message[] {
-  return messages.filter(
-    (message) =>
-      message.role === "user" || message.role === "assistant" || message.role === "toolResult",
-  );
-}
+import type { StopReason, TextContent } from "@earendil-works/pi-ai";
 
 export interface RunHooks {
   /** 调用方取消信号（如 SSE 客户端断开）；中止以 stopReason "aborted" 收尾，不抛异常。 */

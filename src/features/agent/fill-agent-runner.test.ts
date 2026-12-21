@@ -1,3 +1,4 @@
+import { getCurrentTools, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 /**
  * FillAgentRunner 组装模块单测（spec Seam 2）：fixture digest（SQLite 系统表
  * 安装 + buildMemorySpaceTableDigest）+ scriptedStreamFn 驱动真实 Agent 循环。
@@ -153,7 +154,10 @@ describe("runFillAgent", () => {
     const harness = await createHarness();
     const querySql = async () => [{ found: 1 }];
     const streamFn = scriptedStreamFn((context) => {
-      expect(context.tools?.map((tool) => tool.name)).toEqual(["query_records", "query_sql"]);
+      expect(getCurrentTools(context.messages).map((tool) => tool.name)).toEqual([
+        "query_records",
+        "query_sql",
+      ]);
       if (!lastToolResult(context)) {
         return assistantMessage(
           [toolCallMessage("inspect", "query_sql", { sql: "SELECT 1 AS found" })],
@@ -176,7 +180,9 @@ describe("runFillAgent", () => {
     const harness = await createHarness();
     let query: string | undefined;
     const streamFn = scriptedStreamFn((context) => {
-      expect(context.tools?.some((tool) => tool.name === "query_sql")).toBe(true);
+      expect(getCurrentTools(context.messages).some((tool) => tool.name === "query_sql")).toBe(
+        true,
+      );
       if (!lastToolResult(context)) {
         return assistantMessage(
           [toolCallMessage("sql-fill", "query_sql", { sql: "SELECT 1 AS found" })],
@@ -226,12 +232,17 @@ describe("runFillAgent", () => {
 
     expect(result.errorMessage).toBeUndefined();
     // system 文本进系统提示词（空行分隔、按顺序），不进对话消息
-    expect(contexts[0]?.systemPrompt).toBe("编排指令 A\n\n编排指令 B");
-    expect(contexts[0]?.systemPrompt).not.toContain("编排问题");
+    expect(getCurrentSystemPrompt(contexts[0]!.messages)).toBe("编排指令 A\n\n编排指令 B");
+    expect(getCurrentSystemPrompt(contexts[0]!.messages)).not.toContain("编排问题");
     // 对话前缀 = 编排 user/assistant + run 消息，顺序原样
-    expect(contexts[0]!.messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
+    expect(contexts[0]!.messages.map((m) => m.role)).toEqual([
+      "system",
+      "user",
+      "assistant",
+      "user",
+    ]);
     const texts = contexts[0]!.messages
-      .filter((m) => m.role !== "toolResult")
+      .filter((m) => m.role === "user" || m.role === "assistant")
       .map((m) =>
         typeof m.content === "string"
           ? m.content
@@ -262,7 +273,7 @@ describe("runFillAgent", () => {
     );
 
     expect(result.errorMessage).toBeUndefined();
-    expect(contexts[0]!.messages.map((m) => m.role)).toEqual(["user"]);
+    expect(contexts[0]!.messages.map((m) => m.role)).toEqual(["system", "user"]);
   });
 
   it("无「最后一条必须 user」守卫：assistant 结尾的编排消息直接进入 run", async () => {
@@ -284,7 +295,7 @@ describe("runFillAgent", () => {
     );
 
     expect(result.errorMessage).toBeUndefined();
-    expect(contexts[0]!.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+    expect(contexts[0]!.messages.map((m) => m.role)).toEqual(["system", "user", "assistant"]);
   });
 
   it("run 结果形状：自然停止 = stop/无错误/回答文本/完整对话记录，无提案", async () => {

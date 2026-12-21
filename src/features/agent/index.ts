@@ -65,11 +65,7 @@ export type {
 } from "./tools/index.ts";
 // Agent 运行基础设施（ADR 0024）：调用方用工具工厂 + pi-agent-core Agent
 // + 本组符号自行装配；插件侧的默认装配在 fill-agent-runner（runFillAgent）。
-export {
-  abortedAgentRunSummary,
-  convertAgentMessagesToLlm,
-  runAgentWithTimeout,
-} from "./agent-run.ts";
+export { abortedAgentRunSummary, runAgentWithTimeout } from "./agent-run.ts";
 export type { AgentRunSummary, RunHooks } from "./agent-run.ts";
 
 export { EDIT_TEXT_TOOL_NAME, createEditTextTool } from "./tools/index.ts";

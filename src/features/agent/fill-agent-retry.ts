@@ -10,12 +10,7 @@ import {
   type RetryCallbacks,
   type RetryPolicy,
 } from "@earendil-works/pi-ai";
-import {
-  abortedAgentRunSummary,
-  convertAgentMessagesToLlm,
-  type AgentRunSummary,
-  type RunHooks,
-} from "./agent-run.ts";
+import { abortedAgentRunSummary, type AgentRunSummary, type RunHooks } from "./agent-run.ts";
 import type { LlmPort } from "./llm-port.ts";
 
 export interface FillAgentRetryCallbacks extends RetryCallbacks {
@@ -51,7 +46,6 @@ export async function runFillAgentWithRetry(
   };
   const history: AgentMessage[] = [...messages];
   const context: AgentContext = {
-    systemPrompt: agent.state.systemPrompt,
     tools: agent.state.tools,
     messages: [...agent.state.messages, ...messages],
   };
@@ -76,9 +70,9 @@ export async function runFillAgentWithRetry(
             context,
             {
               model: connection.model,
-              convertToLlm: convertAgentMessagesToLlm,
+              convertToLlm: agent.convertToLlm,
               getApiKey: connection.getApiKey,
-              shouldStopAfterTurn: () => true,
+              finishTurn: () => ({ action: "end" }),
             },
             (event) => {
               // 整次填表只发送一对 agent_start/end；各次尝试的消息与轮次事件原样保留。

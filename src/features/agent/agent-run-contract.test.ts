@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   abortedAgentRunSummary,
   buildMemorySpaceTableDigest,
-  convertAgentMessagesToLlm,
   runAgentWithTimeout,
 } from "./index.ts";
 import { runFillAgent } from "./fill-agent-runner.ts";
@@ -46,7 +45,6 @@ function bareAgent(streamFn: StreamFn) {
     },
     streamFn,
     getApiKey: async () => "fake",
-    convertToLlm: convertAgentMessagesToLlm,
   });
 }
 
@@ -61,9 +59,8 @@ function toolResultsOf(
 }
 
 describe("Agent 运行基础设施公开面（ADR 0024）", () => {
-  it("公开面导出：runAgentWithTimeout / convertAgentMessagesToLlm / abortedAgentRunSummary 可用", () => {
+  it("公开面导出：runAgentWithTimeout / abortedAgentRunSummary 可用", () => {
     expect(typeof runAgentWithTimeout).toBe("function");
-    expect(typeof convertAgentMessagesToLlm).toBe("function");
     expect(typeof abortedAgentRunSummary).toBe("function");
   });
 
@@ -86,23 +83,6 @@ describe("Agent 运行基础设施公开面（ADR 0024）", () => {
     expect(summary.answer).toBe("你好。");
     expect(summary.messages).toHaveLength(2);
     expect(summary.messages.map((message) => message.role)).toEqual(["user", "assistant"]);
-  });
-
-  it("convertAgentMessagesToLlm：只保留标准角色，自定义角色消息被过滤", () => {
-    const converted = convertAgentMessagesToLlm([
-      { role: "user", content: "问题", timestamp: 1 },
-      { role: "custom", content: "通知" } as AgentMessage,
-      assistantMessage([textMessage("回答")], "stop"),
-      {
-        role: "toolResult",
-        toolName: "x",
-        toolCallId: "c1",
-        content: [],
-        isError: false,
-        timestamp: 3,
-      } as AgentMessage,
-    ]);
-    expect(converted.map((message) => message.role)).toEqual(["user", "assistant", "toolResult"]);
   });
 
   it("abortedAgentRunSummary：预中止返回统一摘要形状（stopReason=aborted）", () => {

@@ -1,3 +1,4 @@
+import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { SqliteFloorLedger } from "../../infrastructure/memory-runtime/sqlite-floor-ledger.ts";
 import { ChatSnapshotPersistence } from "../chat-mirror/chat-snapshot-persistence.ts";
 import { describe, expect, it, vi } from "vitest";
@@ -704,11 +705,7 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
 
     // 第一轮不包含原文
     const firstTurn = streamFn.contexts[0]!;
-    const content = firstTurn.messages[0]!.content as readonly { type: string; text?: string }[];
-    const text = content
-      .filter((block) => block.type === "text")
-      .map((block) => block.text ?? "")
-      .join("");
+    const text = textOf(firstTurn.messages.find((m) => m.role === "user")!);
     expect(text).toContain("read_floors");
     expect(text).not.toContain("原始内容");
     expect(textOf(lastToolResult(streamFn.contexts[1]!)!)).toContain("[reg] 原始内容 **带标记**");
@@ -1160,7 +1157,7 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
   it("createPromptContext：system 消息展开进 system prompt（占位符单遍展开）", async () => {
     let seenSystemPrompt: string | undefined;
     const stream = scriptedStreamFn((context) => {
-      seenSystemPrompt = context.systemPrompt;
+      seenSystemPrompt = getCurrentSystemPrompt(context.messages);
       return readThenStop(context);
     });
     const harness = await createHarness({
@@ -1188,7 +1185,7 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     let seenStoryText: string | undefined;
     let seenSystemPrompt: string | undefined;
     const stream = scriptedStreamFn((context) => {
-      seenSystemPrompt = context.systemPrompt;
+      seenSystemPrompt = getCurrentSystemPrompt(context.messages);
       return readThenStop(context);
     });
     const harness = await createHarness({
@@ -1214,7 +1211,9 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     let seenMessages: readonly { readonly role: string; readonly text: string }[] = [];
     const stream = scriptedStreamFn((context) => {
       if (!lastToolResult(context)) {
-        seenMessages = context.messages.map((m) => ({ role: m.role, text: textOf(m) }));
+        seenMessages = context.messages
+          .filter((m) => m.role !== "system")
+          .map((m) => ({ role: m.role, text: textOf(m) }));
       }
       return readThenStop(context);
     });
@@ -1231,7 +1230,7 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     });
     const view = await harness.service.submit({ memorySpaceId: harness.spaceId, from: 0, to: 1 });
     await waitForTerminal(harness, view.runId);
-    // 对话 = system（进 systemPrompt，不在 messages）+ 编排 user（含块内容）；
+    // 对话 = system（单独检查）+ 编排 user（含块内容）；
     // 没有追加的块提示词（{{msg}} 接管）
     expect(seenMessages.map((m) => m.role)).toEqual(["user"]);
     expect(seenMessages[0]!.text).toContain("请总结：");
@@ -1246,7 +1245,9 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     let seenMessages: readonly { readonly role: string; readonly text: string }[] = [];
     const stream = scriptedStreamFn((context) => {
       if (!lastToolResult(context)) {
-        seenMessages = context.messages.map((m) => ({ role: m.role, text: textOf(m) }));
+        seenMessages = context.messages
+          .filter((m) => m.role !== "system")
+          .map((m) => ({ role: m.role, text: textOf(m) }));
       }
       return readThenStop(context);
     });
@@ -1272,7 +1273,7 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
   it("createPromptContext 缺省：使用核心默认提示词（system prompt 为默认指令）", async () => {
     let seenSystemPrompt: string | undefined;
     const stream = scriptedStreamFn((context) => {
-      seenSystemPrompt = context.systemPrompt;
+      seenSystemPrompt = getCurrentSystemPrompt(context.messages);
       return readThenStop(context);
     });
     const harness = await createHarness({ streamFn: stream });
@@ -1286,7 +1287,9 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     let seenMessages: readonly { readonly role: string; readonly text: string }[] = [];
     const stream = scriptedStreamFn((context) => {
       if (!lastToolResult(context)) {
-        seenMessages = context.messages.map((m) => ({ role: m.role, text: textOf(m) }));
+        seenMessages = context.messages
+          .filter((m) => m.role !== "system")
+          .map((m) => ({ role: m.role, text: textOf(m) }));
       }
       return readThenStop(context);
     });
@@ -2365,7 +2368,9 @@ describe("FillTaskService（初始化填表，spec init-fill）", () => {
     let seenMessages: readonly { readonly role: string; readonly text: string }[] = [];
     const stream = scriptedStreamFn((context) => {
       if (!lastToolResult(context)) {
-        seenMessages = context.messages.map((m) => ({ role: m.role, text: textOf(m) }));
+        seenMessages = context.messages
+          .filter((m) => m.role !== "system")
+          .map((m) => ({ role: m.role, text: textOf(m) }));
       }
       return readThenStop(context);
     });
@@ -2397,7 +2402,9 @@ describe("FillTaskService（初始化填表，spec init-fill）", () => {
     let seenMessages: readonly { readonly role: string; readonly text: string }[] = [];
     const stream = scriptedStreamFn((context) => {
       if (!lastToolResult(context)) {
-        seenMessages = context.messages.map((m) => ({ role: m.role, text: textOf(m) }));
+        seenMessages = context.messages
+          .filter((m) => m.role !== "system")
+          .map((m) => ({ role: m.role, text: textOf(m) }));
       }
       return readThenStop(context);
     });

@@ -1,3 +1,4 @@
+import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vitest";
 import {
   buildMemorySpaceTableDigest,
@@ -638,7 +639,7 @@ describe("提案工作流（runFillAgent + 提案工具，ADR 0024）", () => {
 
     await proposalRunner(space, streamFn)([userMessage("填写表格")]);
 
-    const systemPrompt = contexts[0]?.systemPrompt ?? "";
+    const systemPrompt = getCurrentSystemPrompt(contexts[0]!.messages);
     expect(systemPrompt).toContain("submit_proposal");
     expect(systemPrompt).toContain("drop_mutate");
     expect(systemPrompt).toContain("proposal_preview");

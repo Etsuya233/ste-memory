@@ -1,3 +1,4 @@
+import { getCurrentTools, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { describe, expect, it, vi } from "vitest";
 import type { FillTaskSource } from "../fill-tasks/fill-task.ts";
 import type { Context } from "@earendil-works/pi-ai";
@@ -370,8 +371,10 @@ describe("记忆助手会话", () => {
     await restored.ready;
     const query = h.buildService(
       scriptedStreamFn((context) => {
-        expect(context.tools?.map((tool) => tool.name)).toEqual(["query_records"]);
-        expect(context.systemPrompt).toContain("仅允许查询记忆");
+        expect(getCurrentTools(context.messages).map((tool) => tool.name)).toEqual([
+          "query_records",
+        ]);
+        expect(getCurrentSystemPrompt(context.messages)).toContain("仅允许查询记忆");
         if (context.messages.at(-1)?.role === "user") {
           return assistantMessage(
             [

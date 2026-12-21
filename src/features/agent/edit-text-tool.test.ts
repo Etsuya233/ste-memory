@@ -1,3 +1,4 @@
+import { getCurrentTools } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vitest";
 import { validateToolArguments } from "@earendil-works/pi-ai";
 import {
@@ -203,8 +204,8 @@ describe("edit_text", () => {
     const h = await setup();
     let round = 0;
     const streamFn = scriptedStreamFn((context) => {
-      expect(context.tools?.some((t) => t.name === "edit_text")).toBe(true);
-      if (round++ === 0)
+      expect(getCurrentTools(context.messages).some((t) => t.name === "edit_text")).toBe(true);
+      if (round++ === 0) {
         return assistantMessage(
           [
             toolCallMessage("edit", "edit_text", { ...h.target, op: "append", text: "照护朋友。" }),
@@ -212,6 +213,7 @@ describe("edit_text", () => {
           ],
           "toolUse",
         );
+      }
       return assistantMessage([textMessage("完成")], "stop");
     });
     const result = await runFillAgent({
@@ -231,6 +233,8 @@ describe("edit_text", () => {
     expect((await h.read())!.payload[h.background.id]).toBe(
       transaction ? "高一同班。\n照护朋友。" : "高一同班。",
     );
-    if (!transaction) expect(result.proposal).toBeDefined();
+    if (!transaction) {
+      expect(result.proposal).toBeDefined();
+    }
   });
 });
