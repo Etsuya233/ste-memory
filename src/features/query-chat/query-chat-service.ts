@@ -5,7 +5,7 @@
  * 准备可供用户确认的提案，以及通过 MemoryRecordService 执行记录变更。
  * LLM 经宿主注入，不在这里处理 HTTP/SSE 或模型厂商协议。
  *
- * 三个入口都在会话独占锁内执行，回调拿到的是持久化的最新会话。
+ * 同一页面中每个会话只执行一个操作。
  * 发送消息只准备提案；确认提交会再次检查对话归属、预览内容和记录修订。
  * 模型失败以聊天错误展示；锁、会话加载和保存失败继续向调用方传播。
  */
@@ -30,13 +30,12 @@ import {
   buildMemorySpaceTableDigest,
   composeInteractiveProposalAgentSystemPrompt,
   compileProposalOperations,
-  ProposalState,
+  type ProposalState,
   type LlmPort,
   type ProposalPreviewToolResult,
 } from "../agent/index.ts";
-import { runFillAgent } from "../agent/fill-agent-runner.ts";
+import { runAssistant } from "../agent/assistant-agent.ts";
 import type { QueryChatStore, AssistantContext } from "./session-store.ts";
-import { assistantSessionActions } from "./assistant-session-state.ts";
 import {
   errorMessage,
   terminalQueryChatEvent,
@@ -80,27 +79,24 @@ export class QueryChatService {
     this.store = options.store;
   }
 
-  /** 接收消息后先保存输入，再运行模型；结束时统一保存本轮历史、提案和预览。 */
+  /** 每轮结束保存历史，未确认的修改仅保留在本页会话。 */
   async run(input: QueryChatRunInput): Promise<void> {
     return this.store.withExclusiveSession(input.sessionId, async (session, signal) => {
       const origin = this.#assertContext(session);
       if (!input.text.trim()) {
         throw new Error("消息不能为空");
       }
-      const preparation = assistantSessionActions(session).prepare;
-      const readOnly = !preparation.allowed && preparation.code === "commit-uncertain";
       const run = this.store.startRun(session.id, input.text);
       let terminal: QueryChatEvent;
       let preview: ProposalPreviewToolResult | undefined;
       try {
-        // 即使连接创建失败，用户刚发出的请求也已经保存在会话中。
-        await this.store.flush();
         const llm = this.#options.createLlm();
         const digest = await buildMemorySpaceTableDigest(this.#options.reader, session.spaceId);
         if (signal.aborted) {
           throw new Error("已取消");
         }
-        const result = await runFillAgent({
+        const result = await runAssistant({
+          conversation: session.conversation,
           llm,
           reader: this.#options.reader,
           ports: this.#options.ports,
@@ -115,26 +111,14 @@ export class QueryChatService {
                 this.#assertContext(session, origin.generation);
               })
             : undefined,
-          confirmationRequired: true,
-          readOnly,
-          composedMessages: [
-            { role: "system", text: composeInteractiveProposalAgentSystemPrompt(digest) },
-          ],
-          messages: [run.input],
-          // 交互消息不对应 ST 楼层，也不自动附加剧情证据。
-          messageRange: { from: 0, to: 0 },
-          evidence: [],
+          systemPrompt: composeInteractiveProposalAgentSystemPrompt(digest),
+          message: run.input,
           timeoutMs: this.#options.timeoutMs ?? QUERY_CHAT_TIMEOUT_MS,
           signal,
           onEvent: (event) => this.store.recordAgentEvent(session.id, run.pendingId, event),
         });
         terminal = terminalQueryChatEvent(result, signal);
-        if (
-          !readOnly &&
-          run.proposal.operations.length &&
-          result.stopReason === "stop" &&
-          !signal.aborted
-        ) {
+        if (run.proposal.operations.length && result.stopReason === "stop" && !signal.aborted) {
           preview = (await this.#prepareProposal(session.spaceId, run.proposal)).preview;
         }
       } catch (cause) {
@@ -145,7 +129,7 @@ export class QueryChatService {
     });
   }
 
-  /** 确认绑定用户看过的预览；排队等待锁的时间也计入对话切换校验。 */
+  /** 确认绑定用户实际看过的预览，提交前再次校验记录。 */
   async confirm(id: string, previewId: string): Promise<QueryChatCommitResult> {
     const origin = this.#assertContext(this.store.get(id));
     return this.store.withExclusiveSession(id, async (session, signal) => {
@@ -153,12 +137,7 @@ export class QueryChatService {
       const reviewed = this.store.beginCommit(id, previewId);
       let result: QueryChatCommitResult;
       try {
-        // 在实际写入前留下 committing 检查点；页面退出后才能提示核对提交结果。
-        await this.store.flush();
-        const prepared = await this.#prepareProposal(
-          session.spaceId,
-          new ProposalState(session.proposal),
-        );
+        const prepared = await this.#prepareProposal(session.spaceId, session.proposal);
         if (!prepared.preview.valid) {
           throw new Error(prepared.preview.errors.map((error) => error.message).join("；"));
         }

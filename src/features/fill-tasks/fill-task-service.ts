@@ -646,8 +646,8 @@ export class FillTaskService {
 
   /** 启动时调用（页面/浏览器重开）：所有非终态任务标记 interrupted，不自动重放。
    *  每个被中断的任务写入中断结束行（结束时刻 = 标记时刻，best-effort）。 */
-  async markInterruptedOnStartup(): Promise<void> {
-    const interrupted = await this.#tasks.markInterruptedOnStartup();
+  async markInterruptedOnStartup(spaceId: MemorySpaceId): Promise<void> {
+    const interrupted = await this.#tasks.markInterruptedOnStartup(spaceId);
     for (const task of interrupted) {
       await this.#appendLog(
         fillTaskEndLog({ task, status: "interrupted", errorMessage: null, endedAt: this.#now() }),
@@ -1165,14 +1165,11 @@ export class FillTaskService {
             this.retryStates.delete(task.runId);
             await checkRetry();
           },
-          onRetryFinished: () => {
-            this.retryStates.delete(task.runId);
-          },
         },
       });
       // 轮次行已全部入队：批收尾行落库前等写入链清空（行序 = 批内时间序，best-effort 写入不抛）。
       await collector.flush();
-      if (result.errorMessage !== undefined || result.stopReason === "aborted") {
+      if (result.stopReason === "error" || result.stopReason === "aborted") {
         throw new Error(`Agent 运行失败：${result.errorMessage ?? "运行已中止"}`);
       }
       signal.throwIfAborted();

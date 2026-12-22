@@ -65,9 +65,9 @@ describe("填表 Agent 按轮重试", () => {
     expect(contexts[3]).toEqual(contexts[2]);
     expect(JSON.stringify(contexts)).not.toContain("未完成的输出");
     expect(events.filter((event) => event.type === "turn_end")).toHaveLength(4);
-    expect(events.filter((event) => event.type === "agent_start")).toHaveLength(1);
-    expect(events.filter((event) => event.type === "agent_end")).toHaveLength(1);
-    expect(result.messages.filter((message) => message.role === "assistant")).toHaveLength(4);
+    expect(events.filter((event) => event.type === "agent_start")).toHaveLength(3);
+    expect(events.filter((event) => event.type === "agent_end")).toHaveLength(3);
+    expect(result.messages.filter((message) => message.role === "assistant")).toHaveLength(2);
   });
 
   it.each(["500 Internal Server Error", "401 Unauthorized", "insufficient_quota"])(

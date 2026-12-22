@@ -1,4 +1,3 @@
-import { getCurrentTools, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { describe, expect, it, vi } from "vitest";
 import type { FillTaskSource } from "../fill-tasks/fill-task.ts";
 import type { Context } from "@earendil-works/pi-ai";
@@ -96,7 +95,7 @@ async function createHarness(
   );
   const currentSpace = { value: spaceId, generation: 0 };
   const store = new QueryChatStore(new IndexedDbAssistantSessions(db));
-  await store.ready;
+  await store.open({ chatKey: "chat-a", spaceId });
   const buildService = (
     streamFn: StreamFn,
     sessionStore: QueryChatStore = store,
@@ -164,7 +163,7 @@ describe("记忆助手会话", () => {
       new IndexedDbAssistantSessions(h.db),
       () => `assistant-${++id}`,
     );
-    await store.ready;
+    await store.open({ chatKey: "chat-a", spaceId: h.spaceId });
     const uuid = vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
       throw new Error("宿主没有 randomUUID");
     });
@@ -180,9 +179,10 @@ describe("记忆助手会话", () => {
         updated: 0,
         deleted: 0,
       });
+      await store.flush();
       const saved = await h.db.assistantSessions.get(session.id);
-      expect(saved!.proposal.operations).toHaveLength(0);
-      expect(saved!.status).toBe("idle");
+      expect(saved).not.toHaveProperty("proposal");
+      expect(saved).not.toHaveProperty("status");
       expect(saved!.messages.at(-1)).toMatchObject({ commit: { status: "committed" } });
     } finally {
       store.dispose();
@@ -191,7 +191,7 @@ describe("记忆助手会话", () => {
       h.db.close();
     }
   });
-  it("跨用户轮次保留草稿和工具上下文，刷新后继续检查并确认精确提案", async () => {
+  it("跨用户轮次保留草稿和工具上下文，刷新只保留历史并使旧确认失效", async () => {
     const h = await createHarness({ streamFn: draftScript() });
     const session = createSession(h);
     await h.service.run({ sessionId: session.id, text: "新增云烬" });
@@ -202,25 +202,19 @@ describe("记忆助手会话", () => {
       "toolResult",
       "assistant",
     ]);
+    const agent = session.conversation.agent;
     await h.service.run({ sessionId: session.id, text: "检查刚才的提案" });
+    expect(session.conversation.agent).toBe(agent);
     const preview = h.store.get(session.id);
     expect(preview.preview?.operations).toHaveLength(1);
     expect(preview.transcript.filter((message) => message.role === "user")).toHaveLength(2);
     const restored = new QueryChatStore(new IndexedDbAssistantSessions(h.db));
-    await restored.ready;
-    expect(restored.get(session.id).proposal).toEqual(preview.proposal);
-    const resumed = h.buildService(draftScript(), restored);
-    await resumed.run({ sessionId: session.id, text: "刷新后检查提案" });
-    const commit = await resumed.confirm(session.id, restored.get(session.id).previewId!);
-    expect(commit).toEqual({ status: "committed", created: 1, updated: 0, deleted: 0 });
+    await h.store.flush();
+    await restored.open(session);
+    expect(restored.get(session.id).messages).toEqual(preview.messages);
     expect(restored.get(session.id).proposal.operations).toHaveLength(0);
+    const resumed = h.buildService(draftScript(), restored);
     await expect(resumed.confirm(session.id, preview.previewId!)).rejects.toThrow("提案已变化");
-    const table = (await h.services.tables.list(h.spaceId)).find(
-      (table) => table.key === "characters",
-    )!;
-    expect(
-      (await h.services.records.list(h.spaceId, table.id, { page: 1, pageSize: 10 }))!.records,
-    ).toHaveLength(1);
   });
   it("连接配置失败后仍保留原始用户消息，修复连接可以继续", async () => {
     const seen: Context[] = [];
@@ -355,72 +349,6 @@ describe("记忆助手会话", () => {
       writer.mockRestore();
     }
   });
-  it("提交中断后的交流仅挂载查询工具，旧提案须放弃后才恢复准备修改", async () => {
-    const h = await createHarness({ streamFn: draftScript() });
-    const session = createSession(h);
-    await h.service.run({ sessionId: session.id, text: "新增云烬" });
-    const oldProposal = h.store.get(session.id).proposal;
-    h.store.dispose();
-    const repo = new IndexedDbAssistantSessions(h.db);
-    const saved = (await repo.find(session.id))!;
-    await repo.put(
-      { ...saved, status: "committing", storageRevision: saved.storageRevision + 1 },
-      saved.storageRevision,
-    );
-    const restored = new QueryChatStore(repo);
-    await restored.ready;
-    const query = h.buildService(
-      scriptedStreamFn((context) => {
-        expect(getCurrentTools(context.messages).map((tool) => tool.name)).toEqual([
-          "query_records",
-        ]);
-        expect(getCurrentSystemPrompt(context.messages)).toContain("仅允许查询记忆");
-        if (context.messages.at(-1)?.role === "user") {
-          return assistantMessage(
-            [
-              toolCallMessage("forbidden", "mutate", {
-                op: "create",
-                table: "characters",
-                patch: { name: "不应新增" },
-              }),
-              toolCallMessage("inspect", "query_records", { table: "characters" }),
-            ],
-            "toolUse",
-          );
-        }
-        expect(
-          context.messages.some(
-            (message) =>
-              message.role === "toolResult" &&
-              message.toolCallId === "forbidden" &&
-              message.isError,
-          ),
-        ).toBe(true);
-        expect(lastToolResult(context)?.toolName).toBe("query_records");
-        return assistantMessage([textMessage("已查询当前记录，请核对后放弃旧提案。")], "stop");
-      }),
-      restored,
-    );
-    try {
-      await query.run({ sessionId: session.id, text: "先查询记录并再次新增" });
-      expect(restored.get(session.id)).toMatchObject({
-        commitUncertain: true,
-        proposal: oldProposal,
-        preview: undefined,
-        previewId: undefined,
-      });
-      expect((await h.services.memoryStore.snapshot(h.spaceId))!.records).toHaveLength(0);
-      await expect(query.confirm(session.id, "old-preview")).rejects.toMatchObject({
-        code: "commit-uncertain",
-      });
-      await query.discard(session.id);
-      expect(restored.getSessionActions(session.id).prepare).toEqual({ allowed: true });
-      expect(restored.get(session.id).proposal.operations).toHaveLength(0);
-    } finally {
-      restored.dispose();
-      h.db.close();
-    }
-  });
   it("提交成功后可在同一会话准备下一份提案，重复确认在途提交被拒绝", async () => {
     const h = await createHarness({ streamFn: draftScript() });
     const session = createSession(h);
@@ -450,19 +378,7 @@ describe("记忆助手会话", () => {
     expect(h.store.get(session.id).proposal.operations).toHaveLength(1);
     expect(h.store.get(session.id).preview?.valid).toBe(true);
   });
-  it("两个标签页加载同一提案后只允许提交一次", async () => {
-    const h = await createHarness({ streamFn: draftScript() });
-    const session = createSession(h);
-    await h.service.run({ sessionId: session.id, text: "新增" });
-    const second = new QueryChatStore(new IndexedDbAssistantSessions(h.db));
-    await second.ready;
-    const another = h.buildService(draftScript(), second);
-    const token = h.store.get(session.id).previewId!;
-    await h.service.confirm(session.id, token);
-    await expect(another.confirm(session.id, token)).rejects.toThrow("提案已变化");
-    expect((await h.services.memoryStore.snapshot(h.spaceId))!.records).toHaveLength(1);
-  });
-  it("工具完成后取消仍保存提案与工具历史，刷新后可继续确认", async () => {
+  it("工具完成后取消只在本页保留草稿，刷新后不再允许确认", async () => {
     const draft = draftScript();
     const waiting = hangingStreamFn();
     let nextRequestStarted = false;
@@ -484,97 +400,11 @@ describe("记忆助手会话", () => {
       await running;
     }
     const restored = new QueryChatStore(new IndexedDbAssistantSessions(h.db));
-    await restored.ready;
-    try {
-      const saved = restored.get(session.id);
-      expect(saved.proposal.operations).toHaveLength(1);
-      expect(saved.messages.at(-1)).toMatchObject({ status: "error", error: "已取消" });
-      expect(saved.previewId).toBeUndefined();
-      expect(saved.transcript.map((message) => message.role)).toEqual([
-        "user",
-        "assistant",
-        "toolResult",
-      ]);
-      const resumed = h.buildService(draftScript(), restored);
-      await resumed.run({ sessionId: session.id, text: "检查刚才的提案" });
-      expect(await resumed.confirm(session.id, restored.get(session.id).previewId!)).toEqual({
-        status: "committed",
-        created: 1,
-        updated: 0,
-        deleted: 0,
-      });
-    } finally {
-      restored.dispose();
-      h.store.dispose();
-    }
-  });
-  it("另一个标签页启动不会把活跃请求恢复成中断", async () => {
-    const h = await createHarness({ streamFn: hangingStreamFn() });
-    const session = createSession(h);
-    const running = h.service.run({ sessionId: session.id, text: "等待" });
-    try {
-      await vi.waitFor(() => expect(h.store.getRun(session.id)).toBeDefined());
-      await h.store.flush();
-      const second = new QueryChatStore(new IndexedDbAssistantSessions(h.db));
-      await second.ready;
-      await second.flush();
-      expect(second.get(session.id).status).toBe("running");
-      expect(h.store.getSessionActions(session.id)).toMatchObject({
-        execution: "running-local",
-        cancel: { allowed: true },
-        send: { allowed: false, code: "session-busy" },
-        edit: { allowed: false, code: "session-busy" },
-      });
-      expect(() => h.store.setDraft(session.id, "运行中修改")).toThrow("会话正在执行");
-      expect(second.getSessionActions(session.id)).toMatchObject({
-        execution: "running-elsewhere",
-        cancel: { allowed: false },
-        delete: { allowed: false, code: "running-elsewhere" },
-      });
-      expect((await h.db.assistantSessions.get(session.id))!.status).toBe("running");
-      second.dispose();
-    } finally {
-      h.store.cancel(session.id);
-      await running;
-    }
-  });
-  it("等待其他标签页的会话锁时可以取消，取消后不会发送排队消息", async () => {
-    const h = await createHarness({ streamFn: hangingStreamFn() });
-    const session = createSession(h);
-    const running = h.service.run({ sessionId: session.id, text: "原页面请求" });
-    let second: QueryChatStore | undefined;
-    try {
-      await vi.waitFor(() => expect(h.store.getRun(session.id)).toBeDefined());
-      await h.store.flush();
-      second = new QueryChatStore(new IndexedDbAssistantSessions(h.db));
-      await second.ready;
-      const another = h.buildService(draftScript(), second);
-      const queued = another.run({ sessionId: session.id, text: "排队消息" });
-      expect(second.isExecuting(session.id)).toBe(true);
-      expect(second.getSessionActions(session.id).execution).toBe("saving-checkpoint");
-      await vi.waitFor(() =>
-        expect(second!.getSessionActions(session.id).execution).toBe("waiting-for-lock"),
-      );
-      expect(second.getSessionActions(session.id)).toMatchObject({
-        send: { allowed: false, code: "waiting-for-lock" },
-        cancel: { allowed: true },
-        delete: { allowed: false, code: "running-elsewhere" },
-      });
-      await expect(second.delete(session.id)).rejects.toMatchObject({ code: "running-elsewhere" });
-      expect(await h.db.assistantSessions.get(session.id)).toBeDefined();
-      second.cancel(session.id);
-      await expect(queued).rejects.toMatchObject({ name: "AbortError" });
-      expect(second.isExecuting(session.id)).toBe(false);
-      expect(
-        h.store
-          .get(session.id)
-          .messages.some((message) => message.kind === "user" && message.text === "排队消息"),
-      ).toBe(false);
-    } finally {
-      h.store.cancel(session.id);
-      await running;
-      second?.dispose();
-    }
+    expect(h.store.get(session.id).proposal.operations).toHaveLength(1);
+    await h.store.flush();
+    await restored.open(session);
+    expect(restored.get(session.id).proposal.operations).toHaveLength(0);
+    expect(restored.get(session.id).previewId).toBeUndefined();
   });
   it("并行会话隔离，取消和删除不会串入其他会话", async () => {
     const h = await createHarness({ streamFn: hangingStreamFn() });
@@ -592,10 +422,7 @@ describe("记忆助手会话", () => {
     const h = await createHarness({ streamFn: draftScript() });
     const session = createSession(h);
     await h.service.run({ sessionId: session.id, text: "新增" });
-    const other = h.store.create({ chatKey: "chat-b", spaceId: h.spaceId });
-    await expect(h.service.run({ sessionId: other.id, text: "查询" })).rejects.toThrow(
-      "对话已切换",
-    );
+    expect(() => h.store.create({ chatKey: "chat-b", spaceId: h.spaceId })).toThrow();
     h.currentSpace.value = undefined;
     await expect(h.service.confirm(session.id, h.store.get(session.id).previewId!)).rejects.toThrow(
       "对话已切换",

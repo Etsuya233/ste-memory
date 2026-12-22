@@ -9,13 +9,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Context } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
-import {
-  buildMemorySpaceTableDigest,
-  MUTATE_TOOL_NAME,
-  PROPOSAL_PREVIEW_TOOL_NAME,
-  SUBMIT_PROPOSAL_TOOL_NAME,
-  type MemorySpaceTableDigest,
-} from "./index.ts";
+import { buildMemorySpaceTableDigest, type MemorySpaceTableDigest } from "./index.ts";
 import {
   MemoryRecordQueryService,
   type MemoryEvidence,
@@ -38,11 +32,7 @@ import {
   textMessage,
   toolCallMessage,
 } from "../fill-tasks/stream-fn-support.ts";
-import {
-  runFillAgent,
-  type FillAgentRunInput,
-  type FillAgentRunResult,
-} from "./fill-agent-runner.ts";
+import { runFillAgent, type FillAgentRunInput } from "./fill-agent-runner.ts";
 
 const NOW = "2026-07-30T01:02:03.000Z";
 
@@ -108,6 +98,8 @@ interface RunOverrides {
 
 function runInput(harness: Harness, streamFn: StreamFn, overrides: RunOverrides = {}) {
   return {
+    taskWriter: harness.services.records,
+    retryPolicy: { enabled: false, maxRetries: 0, baseDelayMs: 0 },
     llm: { streamFn, model: fakeModel() },
     reader: harness.reader,
     ports: harness.ports,
@@ -129,53 +121,7 @@ function scriptedStopAgent(text = "无需变更。") {
 }
 
 /** 完整流程脚本：mutate(create) → preview → submit → 自然结束。 */
-function scriptedSubmitAgent() {
-  return scriptedStreamFn((context: Context) => {
-    if (!lastToolResult(context)) {
-      return assistantMessage(
-        [
-          toolCallMessage("call-1", MUTATE_TOOL_NAME, {
-            op: "create",
-            table: "characters",
-            patch: { name: "云烬" },
-          }),
-          toolCallMessage("call-2", PROPOSAL_PREVIEW_TOOL_NAME, {}),
-          toolCallMessage("call-3", SUBMIT_PROPOSAL_TOOL_NAME, {}),
-        ],
-        "toolUse",
-      );
-    }
-    return assistantMessage([textMessage("已提交。")], "stop");
-  });
-}
-
 describe("runFillAgent", () => {
-  it("只读助手保留普通 SQL 能力并阻止事务写入模式混用", async () => {
-    const harness = await createHarness();
-    const querySql = async () => [{ found: 1 }];
-    const streamFn = scriptedStreamFn((context) => {
-      expect(getCurrentTools(context.messages).map((tool) => tool.name)).toEqual([
-        "query_records",
-        "query_sql",
-      ]);
-      if (!lastToolResult(context)) {
-        return assistantMessage(
-          [toolCallMessage("inspect", "query_sql", { sql: "SELECT 1 AS found" })],
-          "toolUse",
-        );
-      }
-      return assistantMessage([textMessage("核对完成")], "stop");
-    });
-    const input = {
-      ...runInput(harness, streamFn),
-      reader: { ...harness.reader, querySql },
-      readOnly: true,
-    };
-    expect(await runFillAgent(input)).toMatchObject({ stopReason: "stop", proposal: undefined });
-    await expect(runFillAgent({ ...input, taskWriter: harness.services.records })).rejects.toThrow(
-      "只读助手不能配置事务写入工具",
-    );
-  });
   it("宿主提供SQL能力时填表Agent挂载只读query_sql", async () => {
     const harness = await createHarness();
     let query: string | undefined;
@@ -232,7 +178,7 @@ describe("runFillAgent", () => {
 
     expect(result.errorMessage).toBeUndefined();
     // system 文本进系统提示词（空行分隔、按顺序），不进对话消息
-    expect(getCurrentSystemPrompt(contexts[0]!.messages)).toBe("编排指令 A\n\n编排指令 B");
+    expect(getCurrentSystemPrompt(contexts[0]!.messages)).toContain("编排指令 A\n\n编排指令 B");
     expect(getCurrentSystemPrompt(contexts[0]!.messages)).not.toContain("编排问题");
     // 对话前缀 = 编排 user/assistant + run 消息，顺序原样
     expect(contexts[0]!.messages.map((m) => m.role)).toEqual([
@@ -312,39 +258,9 @@ describe("runFillAgent", () => {
     expect(result.errorMessage).toBeUndefined();
     expect(result.answer).toBe("无需变更。");
     expect(result.messages.length).toBeGreaterThan(0);
-    expect(result.proposal).toBeUndefined();
+
     // 生命周期事件经 onEvent 转发（含 agent_end）
     expect(events).toContain("agent_end");
-  });
-
-  it("submit_proposal 冻结提案：范围/证据随注入，batch 为统一 MutationBatch，全程无落库", async () => {
-    const harness = await createHarness();
-    const streamFn = scriptedSubmitAgent();
-
-    const result = await runFillAgent(runInput(harness, streamFn));
-
-    expect(result.stopReason).toBe("stop");
-    expect(result.errorMessage).toBeUndefined();
-    // 提案冻结：范围/证据随外部注入
-    const proposal = result.proposal!;
-    expect(proposal).toBeDefined();
-    expect(proposal.messageRange).toEqual(MESSAGE_RANGE);
-    expect(proposal.evidence).toEqual(EVIDENCE);
-    expect(proposal.batch.create).toHaveLength(1);
-    expect(proposal.batch.update).toHaveLength(0);
-    expect(proposal.batch.delete).toHaveLength(0);
-    expect(proposal.batch.create[0]!.tempId).toBeDefined();
-    // patch 以字段 id 为键：经 digest 的 id→key 映射断言内容
-    const charactersDigest = harness.digest.tables.find((table) => table.key === "characters")!;
-    const nameFieldId = charactersDigest.fields.find((field) => field.key === "name")!.id;
-    expect(proposal.batch.create[0]!.patch).toEqual({ [nameFieldId]: "云烬" });
-    // 提交只是冻结：记录未写入数据库
-    const characters = (await harness.services.tableRepository.findByKey(
-      harness.spaceId,
-      "characters" as never,
-    ))!;
-    const records = await harness.services.recordRepository.list(harness.spaceId, characters.id);
-    expect(records).toHaveLength(0);
   });
 
   it("取消语义：run 启动前 signal 已中止 = aborted 结果，不创建 Agent", async () => {
@@ -352,7 +268,7 @@ describe("runFillAgent", () => {
     const controller = new AbortController();
     controller.abort();
 
-    const result: FillAgentRunResult = await runFillAgent(
+    const result = await runFillAgent(
       runInput(harness, scriptedStopAgent(), { signal: controller.signal }),
     );
 
@@ -360,6 +276,5 @@ describe("runFillAgent", () => {
     expect(result.errorMessage).toContain("已取消");
     expect(result.answer).toBe("");
     expect(result.messages).toEqual([]);
-    expect(result.proposal).toBeUndefined();
   });
 });

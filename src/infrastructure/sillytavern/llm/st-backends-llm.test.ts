@@ -118,7 +118,6 @@ function makeAdapter(options: Partial<StBackendsLlmAdapterOptions> = {}, fetchFn
     config: TEST_CONFIG,
     fetchImpl: fetchFn,
     getCsrfToken: async () => "csrf-abc",
-    log: { warn: vi.fn(), error: vi.fn() },
     ...options,
   });
   return adapter;
@@ -151,7 +150,7 @@ function textChunk(text: string, finish: string | null = null): unknown {
 
 describe("StBackendsLlmAdapter.streamFn（SSE → pi 事件流）", () => {
   it.each(["500", "断流", "网络", "408", "501", "TauriTavern"])(
-    "填表 Agent 重试 %s，半截响应独立保留且不进入下一次请求",
+    "填表按 Pi 默认规则处理 %s 并保留原始轮次事件",
     async (failure) => {
       let calls = 0;
       const bodies: unknown[] = [];
@@ -195,20 +194,28 @@ describe("StBackendsLlmAdapter.streamFn（SSE → pi 事件流）", () => {
         1000,
         { enabled: true, maxRetries: 1, baseDelayMs: 1 },
       );
+      if (["408", "501", "TauriTavern"].includes(failure)) {
+        expect(calls).toBe(1);
+        expect(result.stopReason).toBe("error");
+        expect(result.errorMessage).toContain(failure === "TauriTavern" ? "响应读取中断" : failure);
+        return;
+      }
       expect(result.stopReason).toBe("stop");
       expect(calls).toBe(2);
       expect(bodies[1]).toEqual(bodies[0]);
       expect(events.filter((event) => event.type === "turn_end")).toHaveLength(2);
-      if (failure === "断流" || failure === "TauriTavern") {
+      if (failure === "断流") {
         expect(events.some((event) => event.type === "message_update")).toBe(true);
         expect(
-          result.messages.filter((message) => message.role === "assistant")[0]?.content,
+          events.flatMap((e) =>
+            e.type === "message_end" && e.message.role === "assistant" ? [e.message.content] : [],
+          )[0],
         ).toEqual([{ type: "text", text: "半截响应" }]);
       }
     },
   );
 
-  it("中文额度不足错误不被 429 自动重试", async () => {
+  it("中文 429 提示沿用 Pi 分类，使用填表设置的重试次数", async () => {
     const mock = mockFetch(() =>
       jsonResponse({ quota_error: true, error: { message: "额度用完" } }, { status: 429 }),
     );
@@ -221,7 +228,7 @@ describe("StBackendsLlmAdapter.streamFn（SSE → pi 事件流）", () => {
       { enabled: true, maxRetries: 2, baseDelayMs: 1 },
     );
     expect(result.stopReason).toBe("error");
-    expect(mock.calls).toHaveLength(1);
+    expect(mock.calls).toHaveLength(3);
   });
   it("文本流：start → text_start/delta… → text_end → done(stop)，终态消息完整", async () => {
     const fetchMock = mockFetch(() =>
@@ -442,6 +449,8 @@ describe("StBackendsLlmAdapter.streamFn（SSE → pi 事件流）", () => {
           },
         ],
       },
+      finishTurn: ({ message }) =>
+        message.stopReason === "length" ? { action: "end" } : undefined,
       streamFn: adapter.streamFn,
     });
 
@@ -453,11 +462,11 @@ describe("StBackendsLlmAdapter.streamFn（SSE → pi 事件流）", () => {
       { enabled: true, maxRetries: 2, baseDelayMs: 1 },
     );
 
-    expect(result.stopReason).toBe("error");
-    expect(result.errorMessage).toContain("输出达到上限");
+    expect(result.stopReason).toBe("length");
+
     expect(execute).not.toHaveBeenCalled();
     expect(fetchMock.calls).toHaveLength(1);
-    expect(result.messages.some((message) => message.role === "toolResult")).toBe(false);
+    expect(result.messages.some((m) => m.role === "toolResult" && m.isError)).toBe(true);
   });
 
   it("SSE 跨 chunk 边界 + 多字节 UTF-8 字符正确拼接", async () => {
@@ -923,9 +932,9 @@ describe("StBackendsLlmAdapter 错误路径", () => {
       1000,
       { enabled: true, maxRetries: 0, baseDelayMs: 1 },
     );
-    expect(result.stopReason).toBe("error");
+    expect(result.stopReason).toBe("stop");
     expect(execute).not.toHaveBeenCalled();
-    expect(fetchMock.calls).toHaveLength(1);
+    expect(fetchMock.calls).toHaveLength(2);
   });
   it("401 → error 事件 + 鉴权提示；CSRF 缓存被清（下次重取）", async () => {
     const getCsrfToken = vi.fn(async () => "token-1");
@@ -935,7 +944,7 @@ describe("StBackendsLlmAdapter 错误路径", () => {
     const adapter = makeAdapter({ getCsrfToken }, fetchMock.fn);
     const { events, message } = await runStream(adapter, { messages: [] });
     expect(message.stopReason).toBe("error");
-    expect(message.errorMessage).toContain("鉴权失败（401）");
+    expect(message.errorMessage).toContain("Unauthorized");
     expect(events.at(-1)?.type).toBe("error");
     // 第二次调用重新取令牌
     const fetchMock2 = mockFetch(() => sseResponse([sseEvent(textChunk("ok", "stop"))]));
@@ -944,7 +953,7 @@ describe("StBackendsLlmAdapter 错误路径", () => {
     expect(getCsrfToken).toHaveBeenCalledTimes(2);
   });
 
-  it("429 带 quota_error → 额度不足提示；无 quota → 限流提示", async () => {
+  it("HTTP 429 错误由 Pi 直接解析", async () => {
     const quota = makeAdapter(
       {},
       mockFetch(() =>
@@ -955,14 +964,14 @@ describe("StBackendsLlmAdapter 错误路径", () => {
       ).fn,
     );
     const { message: quotaMessage } = await runStream(quota, { messages: [] });
-    expect(quotaMessage.errorMessage).toContain("额度不足");
+    expect(quotaMessage.errorMessage).toContain("insufficient_quota");
 
     const plain = makeAdapter(
       {},
       mockFetch(() => jsonResponse({ error: { message: "rate limited" } }, { status: 429 })).fn,
     );
     const { message: plainMessage } = await runStream(plain, { messages: [] });
-    expect(plainMessage.errorMessage).toContain("限流");
+    expect(plainMessage.errorMessage).toContain("rate limited");
   });
 
   it("500 带 ST 错误体 → 上游 message 透出", async () => {
@@ -992,7 +1001,7 @@ describe("StBackendsLlmAdapter 错误路径", () => {
     const adapter = makeAdapter({}, mockFetch(() => sseResponse([sseEvent(textChunk("一半"))])).fn);
     const { message } = await runStream(adapter, { messages: [] });
     expect(message.stopReason).toBe("error");
-    expect(message.errorMessage).toContain("响应流意外中断");
+    expect(message.errorMessage).toContain("finish_reason");
   });
 
   it("SSE 数据非 JSON → 解析失败提示", async () => {
@@ -1018,7 +1027,7 @@ describe("StBackendsLlmAdapter 错误路径", () => {
     expect(message.errorMessage).not.toContain("响应流意外中断");
   });
 
-  it("429 上游错误体 type=insufficient_quota（流式原样转发）→ 额度不足提示", async () => {
+  it("429 上游错误体 type=insufficient_quota（流式原样转发）→ 保留上游原文", async () => {
     const adapter = makeAdapter(
       {},
       mockFetch(() =>
@@ -1029,7 +1038,7 @@ describe("StBackendsLlmAdapter 错误路径", () => {
       ).fn,
     );
     const { message } = await runStream(adapter, { messages: [] });
-    expect(message.errorMessage).toContain("额度不足");
+    expect(message.errorMessage).toContain("You exceeded your current quota");
   });
 
   it("signal 在调用前已 aborted → 直接 aborted 不发起请求", async () => {
@@ -1067,15 +1076,15 @@ describe("StBackendsLlmAdapter 错误路径", () => {
     }
     const message = await stream.result();
     expect(message.stopReason).toBe("aborted");
-    expect(message.errorMessage).toBe("请求已取消");
+    expect(message.errorMessage).toMatch(/abort/i);
     expect(events.some((e) => e.type === "error")).toBe(true);
   });
 
-  it("超时（timeoutMs）→ aborted + 超时提示", async () => {
+  it("超时（timeoutMs）→ aborted", async () => {
     const adapter = makeAdapter({ timeoutMs: 30 }, abortableFetch([sseEvent(textChunk("等"))]));
     const { message } = await runStream(adapter, { messages: [] });
     expect(message.stopReason).toBe("aborted");
-    expect(message.errorMessage).toContain("生成超时");
+    expect(message.errorMessage).toMatch(/abort/i);
   });
 
   it.each(["取消", "超时"])("获取 CSRF 令牌期间可以%s", async (reason) => {
@@ -1099,7 +1108,7 @@ describe("StBackendsLlmAdapter 错误路径", () => {
 
     const result = await stream.result();
     expect(result.stopReason).toBe("aborted");
-    expect(result.errorMessage).toContain(reason);
+    expect(result.errorMessage).toMatch(/abort/i);
     expect(requests.calls).toHaveLength(1);
     expect(requests.calls[0]?.init?.signal?.aborted).toBe(true);
   });
@@ -1211,40 +1220,37 @@ describe("createStLlmPort（读 ST 当前配置）", () => {
     expect(body.max_tokens).toBe(1024);
   });
 });
-describe("StBackendsLlmAdapter 连接标签（ADR 0010：错误带连接名前缀）", () => {
-  it("带 label 的适配器：错误消息 = Agent 连接 [名称]：<原始错误>（不吞上游 message）", async () => {
+describe("StBackendsLlmAdapter 上游错误", () => {
+  it("上游错误原文不附加连接名称", async () => {
     const adapter = makeAdapter(
-      { label: "DeepSeek 主用" },
+      {},
       mockFetch(() =>
         jsonResponse({ error: { message: "Invalid API key provided" } }, { status: 401 }),
       ).fn,
     );
     const { message } = await runStream(adapter, { messages: [] });
-    expect(message.errorMessage).toContain("Agent 连接 [DeepSeek 主用]");
+    expect(message.errorMessage).not.toContain("Agent 连接 [DeepSeek 主用]");
     expect(message.errorMessage).toContain("Invalid API key provided");
-    // 独立连接的鉴权失败提示指向上游服务。
-    expect(message.errorMessage).toContain("上游鉴权失败");
-    expect(message.errorMessage).not.toContain("刷新页面");
   });
 
-  it("无 label（跟随 ST 当前连接）：错误消息不带前缀（现有格式零变化）", async () => {
+  it("跟随 ST 当前连接时保留原始鉴权错误", async () => {
     const adapter = makeAdapter(
       {},
       mockFetch(() => jsonResponse({ error: { message: "Unauthorized" } }, { status: 401 })).fn,
     );
     const { message } = await runStream(adapter, { messages: [] });
     expect(message.errorMessage).not.toContain("Agent 连接");
-    expect(message.errorMessage).toContain("鉴权失败（401）");
+    expect(message.errorMessage).toContain("Unauthorized");
   });
 
-  it("带 label 的适配器：流内上游错误 chunk 同样带前缀", async () => {
+  it("流内错误原文不附加连接名称", async () => {
     const adapter = makeAdapter(
-      { label: "本地 vLLM" },
+      {},
       mockFetch(() => sseResponse([sseEvent({ error: { message: "context length exceeded" } })]))
         .fn,
     );
     const { message } = await runStream(adapter, { messages: [] });
-    expect(message.errorMessage).toContain("Agent 连接 [本地 vLLM]");
+    expect(message.errorMessage).not.toContain("Agent 连接 [本地 vLLM]");
     expect(message.errorMessage).toContain("context length exceeded");
   });
 });

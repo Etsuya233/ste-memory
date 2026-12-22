@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { Type } from "typebox";
 import { Agent, type AgentTool } from "@earendil-works/pi-agent-core";
 import type { StBackendsModel } from "./st-completion-settings.ts";
@@ -126,7 +126,6 @@ describe("Agent × StBackendsLlmAdapter（两轮工具循环交叉验证）", ()
       config: TEST_CONFIG,
       fetchImpl: fn,
       getCsrfToken: async () => "csrf-t",
-      log: { warn: vi.fn(), error: vi.fn() },
     });
 
     const agent = new Agent({
@@ -212,7 +211,6 @@ describe("Agent × StBackendsLlmAdapter（两轮工具循环交叉验证）", ()
       config: TEST_CONFIG,
       fetchImpl: fn,
       getCsrfToken: async () => "csrf-t",
-      log: { warn: vi.fn(), error: vi.fn() },
     });
     const agent = new Agent({
       initialState: { systemPrompt: "", model: testModel(), tools: [] },

@@ -1,7 +1,7 @@
 import type { HistoryProgress, HistoryVersion } from "../../features/memory-history/history.ts";
 import { Dexie, type Table } from "dexie";
 import { isVectorHistory, vectorTargetKey } from "../../features/vector-index/vector-queue.ts";
-import type { AssistantSession } from "../../features/query-chat/session-store.ts";
+import type { SavedConversation } from "../../features/query-chat/session-store.ts";
 import type { MemorySpaceBackupLedgerEntry } from "../../features/memory-snapshot/snapshot.ts";
 import type { FillTask } from "../../features/fill-tasks/fill-task.ts";
 import type {
@@ -17,7 +17,7 @@ export class SteMemoryDatabase extends Dexie {
   memoryHistory!: Table<HistoryVersion, string>;
   memoryHistoryPayloads!: Table<{ id: string; payload: ArrayBuffer }, string>;
   memoryHistoryProgress!: Table<HistoryProgress, string>;
-  assistantSessions!: Table<AssistantSession, string>;
+  assistantSessions!: Table<SavedConversation, string>;
   memoryFillTasks!: Table<FillTask, string>;
   /** 只供一次性迁移读取，核验聊天文件后逐空间清理。 */
   floorFillLedger!: Table<
@@ -58,16 +58,7 @@ export class SteMemoryDatabase extends Dexie {
     this.version(7).stores({});
     this.version(8).stores({});
     this.version(9).stores({ assistantSessions: "id, spaceId, [chatKey+spaceId], updatedAt" });
-    this.version(10)
-      .stores({})
-      .upgrade(async (transaction) => {
-        await transaction
-          .table("assistantSessions")
-          .toCollection()
-          .modify((session) => {
-            session.storageRevision = 0;
-          });
-      });
+    this.version(10).stores({});
     this.version(11).stores({});
     this.version(12).stores({
       memorySpaces: null,
@@ -132,6 +123,43 @@ export class SteMemoryDatabase extends Dexie {
             task.archiveAt = task.endedAt ?? task.createdAt;
           }
         });
+      });
+    // 旧版保存了生成中的界面、草稿和提交权限。迁移只保留历史，不恢复任何写入动作。
+    this.version(18)
+      .stores({})
+      .upgrade(async (transaction) => {
+        await transaction
+          .table("assistantSessions")
+          .toCollection()
+          .modify((row) => {
+            if (row.status === "running") {
+              row.messages = row.messages.filter(
+                (m: { status?: string }) => m.status !== "streaming",
+              );
+            }
+            if (
+              row.proposal?.operations?.length ||
+              row.status === "running" ||
+              row.status === "committing"
+            ) {
+              row.transcript.push({
+                role: "user",
+                content: "上次会话已结束，未确认的修改已失效。修改前请重新查询当前记录。",
+                timestamp: Date.now(),
+              });
+            }
+            for (const key of [
+              "status",
+              "draft",
+              "proposal",
+              "preview",
+              "previewId",
+              "storageRevision",
+              "commitUncertain",
+            ]) {
+              delete row[key];
+            }
+          });
       });
   }
 }

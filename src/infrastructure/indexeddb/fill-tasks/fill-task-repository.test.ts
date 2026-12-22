@@ -106,7 +106,9 @@ describe("DexieFillTaskRepository（任务行与状态机，ticket 13）", () =>
     await tasks.create(task({ runId: "run-failed", status: "failed", errorMessage: "旧失败" }));
     await tasks.create(task({ runId: "run-interrupted", status: "interrupted" }));
 
-    const interrupted = await tasks.markInterruptedOnStartup();
+    await tasks.create(task({ runId: "other-chat", memorySpaceId: SPACE_B }));
+    const interrupted = await tasks.markInterruptedOnStartup(SPACE_A);
+    expect((await tasks.find("other-chat"))?.status).toBe("running");
 
     // 返回值 = 被本次中断的任务行（供调用方写中断结束日志），终态行不返回
     expect(interrupted.map((row) => row.runId)).toEqual(["run-running"]);

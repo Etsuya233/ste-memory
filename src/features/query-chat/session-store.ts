@@ -1,15 +1,11 @@
 import { defaultIdFactory } from "../../common/id.ts";
-import type { AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
-import {
-  ProposalState,
-  type ProposalStateSnapshot,
-} from "../agent/tools/proposal/proposal-state.ts";
+import type { Agent, AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
+import { ProposalState } from "../agent/tools/proposal/proposal-state.ts";
 import type { MemorySpaceId } from "../memory/index.ts";
 import type { ProposalPreviewToolResult } from "../agent/index.ts";
 import {
   assistantSessionActions,
   AssistantSessionActionError,
-  type AssistantOperationPhase,
   type AssistantSessionActions,
 } from "./assistant-session-state.ts";
 export type {
@@ -32,178 +28,96 @@ export interface AssistantContext {
   readonly chatKey: string;
   readonly spaceId: MemorySpaceId;
 }
-export interface AssistantSession extends AssistantContext {
+
+export interface SavedConversation extends AssistantContext {
   readonly id: string;
-  readonly storageRevision: number;
   readonly title: string;
   readonly createdAt: string;
   readonly updatedAt: string;
-  readonly draft: string;
   readonly messages: readonly QueryChatMessage[];
   readonly transcript: readonly AgentMessage[];
-  readonly proposal: ProposalStateSnapshot;
+}
+export interface AssistantSession extends SavedConversation {
+  readonly draft: string;
+  readonly proposal: ProposalState;
+  readonly conversation: { agent?: Agent };
   readonly preview?: ProposalPreviewToolResult;
   readonly previewId?: string;
-  readonly commitUncertain?: boolean;
-  readonly status: "idle" | "running" | "committing" | "interrupted";
-}
-export class AssistantSessionBusyError extends Error {
-  constructor() {
-    super("会话正在其他标签页执行，请等待完成后重试");
-    this.name = "AssistantSessionBusyError";
-  }
-}
-export class AssistantSessionConflictError extends Error {
-  constructor() {
-    super("会话已在其他标签页更新，请刷新后继续；当前未保存内容仍保留在本页");
-    this.name = "AssistantSessionConflictError";
-  }
+  readonly status: "idle" | "running" | "committing";
 }
 export interface AssistantSessionRepository {
-  list(): Promise<AssistantSession[]>;
-  find(id: string): Promise<AssistantSession | undefined>;
-  put(session: AssistantSession, expectedRevision: number): Promise<void>;
-  delete(id: string, expectedRevision: number): Promise<void>;
-  withLock<T>(id: string, work: () => Promise<T>, wait?: boolean, signal?: AbortSignal): Promise<T>;
-  subscribe(
-    onRows: (rows: AssistantSession[]) => void,
-    onError: (error: unknown) => void,
-  ): () => void;
+  list(context: AssistantContext): Promise<SavedConversation[]>;
+  put(session: SavedConversation): Promise<void>;
+  delete(id: string): Promise<void>;
+  clearSpace(spaceId: MemorySpaceId): Promise<void>;
 }
 
-/** 测试使用的共享存储，模拟原子版本校验、会话锁及跨实例通知。 */
-export class InMemoryAssistantSessions implements AssistantSessionRepository {
-  readonly rows = new Map<string, AssistantSession>();
-  readonly #locks = new Map<string, Promise<void>>();
-  readonly #listeners = new Set<(rows: AssistantSession[]) => void>();
-  async list() {
-    return structuredClone([...this.rows.values()]);
-  }
-  async find(id: string) {
-    return structuredClone(this.rows.get(id));
-  }
-  async put(session: AssistantSession, expectedRevision: number) {
-    if ((this.rows.get(session.id)?.storageRevision ?? -1) !== expectedRevision) {
-      throw new AssistantSessionConflictError();
-    }
-    this.rows.set(session.id, structuredClone(session));
-    this.#notify();
-  }
-  async delete(id: string, expectedRevision: number) {
-    if ((this.rows.get(id)?.storageRevision ?? -1) !== expectedRevision) {
-      throw new AssistantSessionConflictError();
-    }
-    this.rows.delete(id);
-    this.#notify();
-  }
-  async withLock<T>(
-    id: string,
-    work: () => Promise<T>,
-    wait = false,
-    signal?: AbortSignal,
-  ): Promise<T> {
-    while (this.#locks.has(id)) {
-      if (!wait) {
-        throw new AssistantSessionBusyError();
-      }
-      const held = this.#locks.get(id)!;
-      await new Promise<void>((resolve, reject) => {
-        const abort = () => {
-          reject(signal!.reason);
-        };
-        signal?.throwIfAborted();
-        signal?.addEventListener("abort", abort, { once: true });
-        void held.then(() => {
-          signal?.removeEventListener("abort", abort);
-          resolve();
-        });
-      });
-    }
-    signal?.throwIfAborted();
-    let release!: () => void;
-    this.#locks.set(
-      id,
-      new Promise<void>((resolve) => {
-        release = resolve;
-      }),
-    );
-    try {
-      return await work();
-    } finally {
-      this.#locks.delete(id);
-      release();
-    }
-  }
-  subscribe(onRows: (rows: AssistantSession[]) => void) {
-    this.#listeners.add(onRows);
-    return () => {
-      this.#listeners.delete(onRows);
-    };
-  }
-  #notify() {
-    for (const listener of this.#listeners) {
-      listener(structuredClone([...this.rows.values()]));
-    }
-  }
+function openSession(saved: SavedConversation): AssistantSession {
+  return { ...saved, draft: "", status: "idle", proposal: new ProposalState(), conversation: {} };
 }
 
-/** 一轮的可变提案由 Store 持有，Agent 工具在同一个对象上累积变更。 */
-export interface AssistantRun {
-  readonly pendingId: string;
-  readonly input: AgentMessage;
-  readonly proposal: ProposalState;
+interface AssistantRun {
+  pendingId: string;
+  input: AgentMessage;
+  proposal: ProposalState;
 }
 
-/**
- * 会话的内存状态与持久化入口。
- * 页面只修改输入、管理会话；Service 在独占操作内驱动对话和提案状态转换。
- * 展示消息和模型历史用途不同，但每个完成的消息都和提案一起形成恢复检查点。
- */
 export class QueryChatStore {
   readonly #repository: AssistantSessionRepository;
   readonly #createId: () => string;
   readonly #listeners = new Set<() => void>();
-  readonly #runs = new Map<string, AssistantRun & { transcript: AgentMessage[] }>();
+  readonly #runs = new Map<string, AssistantRun>();
+  readonly #operations = new Map<string, AbortController>();
   #sessions: readonly AssistantSession[] = [];
+  #context?: AssistantContext;
   #writes: Promise<void> = Promise.resolve();
   #error: string | null = null;
   #loaded = false;
   #pending = 0;
-  // 最新待保存意图；null 表示删除。写失败时保留，供显式重试。
-  readonly #unsaved = new Map<string, AssistantSession | null>();
-  // 只记录已成功落盘的版本，后续排队快照据此做原子版本校验。
-  readonly #revisions = new Map<string, number>();
-  // 排队和持锁都属于一次操作，取消也能终止尚在等待跨页锁的请求。
-  readonly #operations = new Map<
-    string,
-    {
-      controller: AbortController;
-      phase: AssistantOperationPhase;
-    }
-  >();
-  readonly #lifetime = new AbortController();
-  readonly #recovering = new Set<string>();
-  #unsubscribe: (() => void) | undefined;
-  readonly ready: Promise<void>;
-
+  readonly #unsaved = new Map<string, SavedConversation | null>();
   constructor(
     repository: AssistantSessionRepository,
     createId: () => string = () => defaultIdFactory("memory"),
   ) {
     this.#repository = repository;
     this.#createId = createId;
-    this.ready = this.#load();
   }
-  isExecuting(id: string) {
-    return this.#operations.has(id);
+
+  // 仅打开当前对话的会话。切换时释放 Agent 和草稿，迟到的读取不能覆盖新对话。
+  async open(context?: AssistantContext) {
+    if (
+      this.#loaded &&
+      context?.chatKey === this.#context?.chatKey &&
+      context?.spaceId === this.#context?.spaceId
+    ) {
+      return;
+    }
+    this.dispose();
+    this.#context = context;
+    this.#sessions = [];
+    this.#loaded = false;
+    this.#notify();
+    if (!context) {
+      return;
+    }
+    try {
+      await this.#writes;
+      const rows = await this.#repository.list(context);
+      if (this.#context !== context) {
+        return;
+      }
+      this.#sessions = rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(openSession);
+      this.#loaded = true;
+    } catch (error) {
+      if (this.#context === context) {
+        this.#error = errorMessage(error);
+      }
+    }
+    this.#notify();
   }
-  getSessionActions(id: string): AssistantSessionActions {
-    return assistantSessionActions(this.get(id), this.#operations.get(id)?.phase);
+  getSessionActions(id: string) {
+    return assistantSessionActions(this.get(id));
   }
-  /**
-   * 先保存本页编辑，再等待跨标签页锁；拿锁后重读最新会话交给业务。
-   * 回调退出前等待所有检查点落盘，再释放锁，其他页面才可继续同一会话。
-   */
   async withExclusiveSession<T>(
     id: string,
     work: (session: AssistantSession, signal: AbortSignal) => Promise<T>,
@@ -216,54 +130,24 @@ export class QueryChatStore {
       });
     }
     const controller = new AbortController();
-    const operation = { controller, phase: "saving-checkpoint" as AssistantOperationPhase };
-    this.#operations.set(id, operation);
-    this.#notify();
+    this.#operations.set(id, controller);
     try {
+      const result = await work(this.get(id), controller.signal);
       await this.flush();
-      operation.phase = "waiting-for-lock";
-      this.#notify();
-      return await this.#repository.withLock(
-        id,
-        async () => {
-          operation.phase = "owned";
-          try {
-            const latest = await this.#repository.find(id);
-            if (!latest) {
-              throw new Error("会话已不存在");
-            }
-            this.#revisions.set(id, latest.storageRevision);
-            this.#sessions = this.#sessions.map((session) =>
-              session.id === id ? latest : session,
-            );
-            this.#notify();
-            controller.signal.throwIfAborted();
-            return await work(latest, controller.signal);
-          } finally {
-            operation.phase = "finishing";
-            this.#notify();
-            await this.flush();
-          }
-        },
-        true,
-        controller.signal,
-      );
+      return result;
     } finally {
-      this.#operations.delete(id);
-      try {
-        this.#receive(await this.#repository.list());
-      } catch (cause) {
-        this.#error = errorMessage(cause);
+      if (this.#operations.get(id) === controller) {
+        this.#operations.delete(id);
       }
-      this.#notify();
     }
   }
   dispose() {
-    this.#lifetime.abort();
-    this.#unsubscribe?.();
     for (const operation of this.#operations.values()) {
-      operation.controller.abort();
+      operation.abort();
     }
+    this.#operations.clear();
+    this.#runs.clear();
+    this.#context = undefined;
   }
   getSessions() {
     return this.#sessions;
@@ -288,24 +172,23 @@ export class QueryChatStore {
     return this.#runs.get(id);
   }
   create(context: AssistantContext): AssistantSession {
-    if (!this.#loaded) {
+    if (
+      !this.#loaded ||
+      context.chatKey !== this.#context?.chatKey ||
+      context.spaceId !== this.#context.spaceId
+    ) {
       throw new Error("会话尚未加载完成");
     }
     const now = new Date().toISOString();
-    const session: AssistantSession = {
+    const session = openSession({
       ...context,
       id: this.#createId(),
-      storageRevision: -1,
       title: "新会话",
       createdAt: now,
       updatedAt: now,
-      draft: "",
       messages: [],
       transcript: [],
-      proposal: new ProposalState().snapshot(),
-      status: "idle",
-    };
-    this.#revisions.set(session.id, -1);
+    });
     this.#sessions = [session, ...this.#sessions];
     this.#persist(session);
     this.#notify();
@@ -313,7 +196,7 @@ export class QueryChatStore {
   }
   setDraft(id: string, text: string) {
     this.#assertAction(id, "edit");
-    this.#update(id, { draft: text });
+    this.#update(id, { draft: text }, false);
   }
   rename(id: string, title: string) {
     this.#assertAction(id, "edit");
@@ -324,7 +207,7 @@ export class QueryChatStore {
   }
   async delete(id: string) {
     this.#assertAction(id, "delete");
-    this.#operations.get(id)?.controller.abort();
+    this.#operations.get(id)?.abort();
     this.#runs.delete(id);
     this.#sessions = this.#sessions.filter((session) => session.id !== id);
     this.#unsaved.set(id, null);
@@ -332,10 +215,9 @@ export class QueryChatStore {
     this.#notify();
     await this.flush();
   }
-  /** 将输入、占位回复与运行状态作为同一个检查点保存。 */
   startRun(id: string, text: string): AssistantRun {
     const session = this.get(id);
-    this.#assertAction(id, "send", "owned-transition");
+    this.#assertAction(id, "send");
     const input: AgentMessage = {
       role: "user",
       content: [{ type: "text", text }],
@@ -344,30 +226,31 @@ export class QueryChatStore {
     const run = {
       pendingId: this.#createId(),
       input,
-      proposal: new ProposalState(session.proposal),
-      transcript: [...session.transcript, input],
+      proposal: session.proposal,
     };
     this.#runs.set(id, run);
-    this.#update(id, {
-      status: "running",
-      draft: "",
-      title:
-        session.messages.length || session.title !== "新会话"
-          ? session.title
-          : text.trim().slice(0, 30),
-      preview: undefined,
-      previewId: undefined,
-      messages: [
-        ...session.messages,
-        createUserMessage(this.#createId(), text),
-        createPendingAssistantMessage(run.pendingId),
-      ],
-      transcript: [...run.transcript],
-    });
+    this.#update(
+      id,
+      {
+        status: "running",
+        draft: "",
+        title:
+          session.messages.length || session.title !== "新会话"
+            ? session.title
+            : text.trim().slice(0, 30),
+        preview: undefined,
+        previewId: undefined,
+        messages: [
+          ...session.messages,
+          createUserMessage(this.#createId(), text),
+          createPendingAssistantMessage(run.pendingId),
+        ],
+      },
+      false,
+    );
     return run;
   }
 
-  /** 增量只刷新界面；完整模型消息到达时连同提案保存，避免逐 token 写入。 */
   recordAgentEvent(id: string, pendingId: string, event: AgentEvent) {
     const run = this.#runs.get(id);
     if (!run || run.pendingId !== pendingId) {
@@ -377,20 +260,11 @@ export class QueryChatStore {
     for (const translated of translateAgentEvent(event)) {
       messages = applyQueryChatEvent(messages, pendingId, translated);
     }
-    if (event.type === "message_end") {
-      if (event.message.role !== "user") {
-        run.transcript.push(event.message);
-      }
-      this.#update(id, {
-        messages,
-        transcript: [...run.transcript],
-        proposal: run.proposal.snapshot(),
-      });
-    } else if (messages !== this.get(id).messages) {
+
+    if (messages !== this.get(id).messages) {
       this.#update(id, { messages }, false);
     }
   }
-
   /** 成功、取消和错误统一收尾；已删除会话的迟到事件没有本轮归属。 */
   finishRun(
     id: string,
@@ -403,20 +277,33 @@ export class QueryChatStore {
       return;
     }
     this.#runs.delete(id);
+    const session = this.get(id);
+    const agent = session.conversation.agent;
+    const messages = agent?.state.messages;
+    const last = messages?.at(-1);
+    if (
+      last?.role === "assistant" &&
+      (last.stopReason === "error" || last.stopReason === "aborted")
+    ) {
+      messages?.pop();
+    }
+    const transcript = messages?.includes(run.input)
+      ? messages.slice(1)
+      : [...session.transcript, run.input];
+
     this.#update(id, {
       status: "idle",
       messages: applyQueryChatEvent(this.get(id).messages, pendingId, terminal),
-      transcript: completeInterruptedTools(run.transcript),
-      proposal: run.proposal.snapshot(),
+      transcript,
       preview,
       previewId: preview ? this.#createId() : undefined,
     });
   }
 
-  /** 校验用户确认的预览身份，并先进入可恢复的提交中状态。 */
+  /** 校验用户确认的预览身份。 */
   beginCommit(id: string, previewId: string): ProposalPreviewToolResult {
     const session = this.get(id);
-    this.#assertAction(id, "confirm", "owned-transition");
+    this.#assertAction(id, "confirm");
     if (session.previewId !== previewId) {
       throw new AssistantSessionActionError({
         allowed: false,
@@ -424,12 +311,15 @@ export class QueryChatStore {
         message: "提案已变化，请重新查看变更后确认",
       });
     }
-    this.#update(id, { status: "committing" });
+    this.#update(id, { status: "committing" }, false);
     return session.preview!;
   }
 
   /** 成功回执与清空草稿一次落盘；失败保留提案，但需要重新预览确认。 */
   finishCommit(id: string, commit: QueryChatCommitResult) {
+    if (!this.#operations.has(id)) {
+      return;
+    }
     const session = this.get(id);
     const text =
       commit.status === "committed"
@@ -437,9 +327,10 @@ export class QueryChatStore {
         : commit.status === "failed"
           ? `提交失败：${commit.error}`
           : commit.notice;
+
     this.#update(id, {
       status: "idle",
-      proposal: commit.status === "committed" ? new ProposalState().snapshot() : session.proposal,
+      proposal: commit.status === "committed" ? new ProposalState() : session.proposal,
       preview: undefined,
       previewId: undefined,
       messages: [
@@ -458,12 +349,12 @@ export class QueryChatStore {
 
   discardProposal(id: string) {
     const session = this.get(id);
-    this.#assertAction(id, "discard", "owned-transition");
+    this.#assertAction(id, "discard");
     this.#update(id, {
-      proposal: new ProposalState().snapshot(),
+      proposal: new ProposalState(),
       preview: undefined,
       previewId: undefined,
-      commitUncertain: false,
+
       transcript: [
         ...session.transcript,
         {
@@ -481,13 +372,13 @@ export class QueryChatStore {
     if (!this.getSessionActions(id).cancel.allowed) {
       return false;
     }
-    this.#operations.get(id)?.controller.abort();
+    this.#operations.get(id)?.abort();
     return this.#runs.has(id) || this.#operations.has(id);
   }
   cancelSpace(spaceId: MemorySpaceId) {
     for (const session of this.#sessions) {
       if (session.spaceId === spaceId) {
-        this.#operations.get(session.id)?.controller.abort();
+        this.#operations.get(session.id)?.abort();
       }
     }
   }
@@ -503,6 +394,7 @@ export class QueryChatStore {
       .filter((session) => session.spaceId === spaceId)
       .map((session) => session.id);
     await Promise.all(ids.map((id) => this.delete(id)));
+    await this.#repository.clearSpace(spaceId);
   }
   async flush() {
     await this.#writes;
@@ -512,7 +404,8 @@ export class QueryChatStore {
   }
   async retrySave() {
     if (!this.#loaded) {
-      await this.#load();
+      this.#error = null;
+      await this.open(this.#context);
       return;
     }
     this.#error = null;
@@ -520,150 +413,12 @@ export class QueryChatStore {
       this.#enqueue(id, snapshot);
     }
     await this.flush();
-    for (const session of this.#sessions) {
-      this.#watchRun(session);
-    }
   }
   onStoreChange(listener: () => void) {
     this.#listeners.add(listener);
     return () => {
       this.#listeners.delete(listener);
     };
-  }
-  async #load(): Promise<void> {
-    try {
-      const sessions = await this.#repository.list();
-      const restored: AssistantSession[] = [];
-      for (const session of sessions) {
-        if (session.status !== "running" && session.status !== "committing") {
-          restored.push(session);
-          continue;
-        }
-        try {
-          const recovered = await this.#recover(session.id);
-          if (recovered) {
-            restored.push(recovered);
-          }
-        } catch (cause) {
-          if (!(cause instanceof AssistantSessionBusyError)) {
-            throw cause;
-          }
-          restored.push(session);
-        }
-      }
-      this.#sessions = restored.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-      for (const session of this.#sessions) {
-        this.#revisions.set(session.id, session.storageRevision);
-      }
-      this.#loaded = true;
-      this.#error = null;
-      this.#unsubscribe = this.#repository.subscribe(
-        (rows) => this.#receive(rows),
-        (cause) => {
-          this.#error = errorMessage(cause);
-          this.#notify();
-        },
-      );
-      for (const session of this.#sessions) {
-        this.#watchRun(session);
-      }
-    } catch (cause) {
-      this.#error = errorMessage(cause);
-    }
-    this.#notify();
-  }
-  async #recover(id: string, wait = false): Promise<AssistantSession | undefined> {
-    return this.#repository.withLock(
-      id,
-      async () => {
-        const session = await this.#repository.find(id);
-        if (!session) {
-          return undefined;
-        }
-        if (session.status !== "running" && session.status !== "committing") {
-          return session;
-        }
-        const restored: AssistantSession = {
-          ...session,
-          storageRevision: session.storageRevision + 1,
-          status: "interrupted",
-          preview: undefined,
-          previewId: undefined,
-          commitUncertain: session.status === "committing" || session.commitUncertain,
-          transcript: completeInterruptedTools(session.transcript),
-          messages: session.messages.map((message): QueryChatMessage =>
-            message.kind === "assistant" && message.status === "streaming"
-              ? {
-                  ...message,
-                  status: "interrupted",
-                  error:
-                    session.status === "committing"
-                      ? "提交过程被中断，请先查询记录核对结果，再决定后续修改。"
-                      : "上次请求已中断，已保留草稿，可以继续发送消息。",
-                  segments: message.segments.map((segment) =>
-                    segment.kind === "tool" && segment.running
-                      ? { ...segment, running: false, isError: true, result: "请求已中断" }
-                      : segment,
-                  ),
-                }
-              : message,
-          ),
-        };
-        await this.#repository.put(restored, session.storageRevision);
-        return restored;
-      },
-      wait,
-      this.#lifetime.signal,
-    );
-  }
-  #watchRun(session: AssistantSession) {
-    if (
-      (session.status !== "running" && session.status !== "committing") ||
-      this.#operations.has(session.id) ||
-      this.#recovering.has(session.id)
-    ) {
-      return;
-    }
-    this.#recovering.add(session.id);
-    // 等待原页面释放锁：正常结束已落盘为 idle，页面退出则恢复遗留检查点。
-    void this.#recover(session.id, true)
-      .catch((cause: unknown) => {
-        if (!this.#lifetime.signal.aborted) {
-          this.#error = errorMessage(cause);
-          this.#notify();
-        }
-      })
-      .finally(() => {
-        this.#recovering.delete(session.id);
-      });
-  }
-  #receive(rows: AssistantSession[]) {
-    const incoming = new Map(rows.map((row) => [row.id, row]));
-    const local = new Set(this.#sessions.map((row) => row.id));
-    const next: AssistantSession[] = [];
-    for (const session of this.#sessions) {
-      if (this.#operations.has(session.id) || this.#unsaved.has(session.id)) {
-        next.push(session);
-        continue;
-      }
-      const fresh = incoming.get(session.id);
-      if (fresh) {
-        this.#revisions.set(fresh.id, Math.max(fresh.storageRevision, session.storageRevision));
-        next.push(fresh.storageRevision <= session.storageRevision ? session : fresh);
-        this.#watchRun(fresh);
-      } else {
-        this.#revisions.delete(session.id);
-      }
-    }
-    for (const row of rows) {
-      if (!local.has(row.id) && !this.#unsaved.has(row.id)) {
-        next.push(row);
-        this.#revisions.set(row.id, row.storageRevision);
-        this.#watchRun(row);
-      }
-    }
-    this.#sessions = next;
-    this.#notify();
   }
   #update(
     id: string,
@@ -677,7 +432,6 @@ export class QueryChatStore {
         | "proposal"
         | "preview"
         | "previewId"
-        | "commitUncertain"
         | "status"
       >
     >,
@@ -691,44 +445,47 @@ export class QueryChatStore {
     }
     this.#notify();
   }
-  #assertAction(
-    id: string,
-    action: Exclude<keyof AssistantSessionActions, "execution">,
-    source: "admission" | "owned-transition" = "admission",
-  ) {
-    const phase = this.#operations.get(id)?.phase;
-    // 持锁业务转换使用同一会话规则；本页在途操作仍阻止外部按钮再次入场。
-    const available = assistantSessionActions(
-      this.get(id),
-      source === "owned-transition" && phase === "owned" ? undefined : phase,
-    )[action];
+
+  #assertAction(id: string, action: Exclude<keyof AssistantSessionActions, "execution">) {
+    const available = this.getSessionActions(id)[action];
     if (!available.allowed) {
       throw new AssistantSessionActionError(available);
     }
   }
   #persist(session: AssistantSession) {
-    const snapshot = structuredClone(session);
-    this.#unsaved.set(session.id, snapshot);
-    this.#enqueue(session.id, snapshot);
+    const { id, title, updatedAt, createdAt, chatKey, spaceId, messages, transcript } = session;
+    // 只保存已结束的交流。重新打开后，模型也必须知道历史中的临时操作已经失效。
+    const history = session.proposal.operations.length
+      ? [
+          ...transcript,
+          {
+            role: "user" as const,
+            content: "会话重新打开，之前的未提交提案和临时 ID 已失效。请按需重新查询。",
+            timestamp: Date.now(),
+          },
+        ]
+      : transcript;
+    const snapshot: SavedConversation = {
+      id,
+      title,
+      createdAt,
+      updatedAt,
+      chatKey,
+      spaceId,
+      messages,
+      transcript: history,
+    };
+    this.#unsaved.set(id, snapshot);
+    this.#enqueue(id, snapshot);
   }
-  #enqueue(id: string, snapshot: AssistantSession | null) {
+  #enqueue(id: string, snapshot: SavedConversation | null) {
     this.#pending++;
     this.#writes = this.#writes
       .then(async () => {
-        const expected = this.#revisions.get(id);
-        if (expected === undefined) {
-          throw new Error("会话持久化版本尚未加载");
-        }
         if (snapshot === null) {
-          await this.#repository.delete(id, expected);
-          this.#revisions.delete(id);
+          await this.#repository.delete(id);
         } else {
-          const revision = expected + 1;
-          await this.#repository.put({ ...snapshot, storageRevision: revision }, expected);
-          this.#revisions.set(id, revision);
-          this.#sessions = this.#sessions.map((session) =>
-            session.id === id ? { ...session, storageRevision: revision } : session,
-          );
+          await this.#repository.put(snapshot);
         }
         if (this.#unsaved.get(id) === snapshot) {
           this.#unsaved.delete(id);
@@ -747,58 +504,4 @@ export class QueryChatStore {
       listener();
     }
   }
-}
-
-/** 未得到结果的工具调用以中断结果补齐，恢复时不重放任何写操作。 */
-export function completeInterruptedTools(messages: readonly AgentMessage[]): AgentMessage[] {
-  // ST 请求转换会跳过失败的 assistant，其残缺工具调用和结果也不能进入下一轮。
-  let failedAssistant = false;
-  const completed = messages.filter((message) => {
-    if (message.role === "assistant") {
-      failedAssistant = message.stopReason === "error" || message.stopReason === "aborted";
-      return !failedAssistant;
-    }
-    if (message.role === "toolResult") {
-      return !failedAssistant;
-    }
-    failedAssistant = false;
-    return true;
-  });
-  const result: AgentMessage[] = [];
-  for (let index = 0; index < completed.length; index++) {
-    const message = completed[index]!;
-    result.push(message);
-    if (message.role !== "assistant") {
-      continue;
-    }
-    for (const call of message.content.filter((part) => part.type === "toolCall")) {
-      let found = false;
-      for (
-        let next = index + 1;
-        next < completed.length && completed[next]!.role === "toolResult";
-        next++
-      ) {
-        const tool = completed[next]!;
-        if (tool.role === "toolResult" && tool.toolCallId === call.id) {
-          found = true;
-        }
-      }
-      if (!found) {
-        result.push({
-          role: "toolResult",
-          toolCallId: call.id,
-          toolName: call.name,
-          content: [
-            {
-              type: "text",
-              text: "请求已中断。工具可能已改变草稿，请先用 proposal_preview 检查当前草稿；不要直接重放操作。",
-            },
-          ],
-          isError: true,
-          timestamp: Date.now(),
-        });
-      }
-    }
-  }
-  return result;
 }

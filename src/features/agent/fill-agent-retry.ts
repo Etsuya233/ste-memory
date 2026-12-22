@@ -1,19 +1,16 @@
+import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
 import {
-  runAgentLoop,
-  type Agent,
-  type AgentContext,
-  type AgentMessage,
-} from "@earendil-works/pi-agent-core";
-import {
-  retryAssistantCall,
-  type AssistantMessage,
-  type RetryCallbacks,
+  isRetryableAssistantError,
+  retryDelayMs,
   type RetryPolicy,
+  type RetryCallbacks,
 } from "@earendil-works/pi-ai";
-import { abortedAgentRunSummary, type AgentRunSummary, type RunHooks } from "./agent-run.ts";
+import { abortedAgentRunSummary, summarizeRun, type RunHooks } from "./agent-run.ts";
 import type { LlmPort } from "./llm-port.ts";
-
-export interface FillAgentRetryCallbacks extends RetryCallbacks {
+export interface FillAgentRetryCallbacks extends Pick<
+  RetryCallbacks,
+  "onRetryScheduled" | "onRetryAttemptStart"
+> {
   /** 暂停批次计时，等待用户手动重试并提供新连接。取消时返回 undefined。 */
   readonly waitForManualRetry?: (
     errorMessage: string,
@@ -21,7 +18,23 @@ export interface FillAgentRetryCallbacks extends RetryCallbacks {
   ) => Promise<LlmPort | undefined>;
 }
 
-/** 每次让 Pi 完成一轮及其工具，再为下一轮建立独立重试预算。 */
+// 退避使用 Pi 的延迟策略。取消或批次超时需同时结束等待。
+function waitForRetry(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    }
+    signal.addEventListener("abort", done, { once: true });
+    if (signal.aborted) {
+      done();
+    }
+  });
+}
+
+/** Pi 自行跑完工具循环，失败时保留已执行的工具，仅撤下最后一条失败回复。 */
 export async function runFillAgentWithRetry(
   agent: Agent,
   messages: readonly AgentMessage[],
@@ -29,131 +42,83 @@ export async function runFillAgentWithRetry(
   timeoutMs: number,
   policy: RetryPolicy,
   callbacks?: FillAgentRetryCallbacks,
-): Promise<AgentRunSummary> {
-  const controller = new AbortController();
-  const onAbort = () => controller.abort();
-  hooks.signal?.addEventListener("abort", onAbort, { once: true });
-  if (hooks.signal?.aborted) {
-    controller.abort();
-  }
-  let remainingMs = timeoutMs;
-  let startedAt = performance.now();
-  let timer = setTimeout(onAbort, remainingMs);
-  let connection: LlmPort = {
-    model: agent.state.model,
-    streamFn: agent.streamFunction,
-    getApiKey: agent.getApiKey,
-  };
-  const history: AgentMessage[] = [...messages];
-  const context: AgentContext = {
-    tools: agent.state.tools,
-    messages: [...agent.state.messages, ...messages],
-  };
+) {
+  const timeout = new AbortController();
+  const signal = hooks.signal ? AbortSignal.any([hooks.signal, timeout.signal]) : timeout.signal;
+  const abort = () => agent.abort();
+  const start = agent.state.messages.length;
+  let attempts = 0;
+  const unsubscribe = agent.subscribe((event) => {
+    if (event.type === "turn_end" && event.toolResults.length) {
+      attempts = 0;
+    }
+    hooks.onEvent?.(event);
+  });
+  signal.addEventListener("abort", abort, { once: true });
+  let remaining = timeoutMs;
+  let started = performance.now();
+  let timer = setTimeout(() => timeout.abort(), remaining);
   try {
-    if (controller.signal.aborted) {
-      return abortedAgentRunSummary("填表已取消");
+    if (!signal.aborted) {
+      await agent.prompt([...messages]);
     }
-    hooks.onEvent?.({ type: "agent_start" });
-    for (const message of messages) {
-      hooks.onEvent?.({ type: "message_start", message });
-      hooks.onEvent?.({ type: "message_end", message });
-    }
-    let response: AssistantMessage;
-    let continueWithTools: boolean;
-    do {
-      continueWithTools = false;
-      response = await retryAssistantCall(
-        async () => {
-          const terminations: boolean[] = [];
-          const produced = await runAgentLoop(
-            [],
-            context,
-            {
-              model: connection.model,
-              convertToLlm: agent.convertToLlm,
-              getApiKey: connection.getApiKey,
-              finishTurn: () => ({ action: "end" }),
-            },
-            (event) => {
-              // 整次填表只发送一对 agent_start/end；各次尝试的消息与轮次事件原样保留。
-              if (event.type === "agent_start" || event.type === "agent_end") {
-                return;
-              }
-              if (event.type === "message_end") {
-                history.push(event.message);
-              }
-              if (event.type === "tool_execution_end") {
-                terminations.push(event.result.terminate === true);
-              }
-              hooks.onEvent?.(event);
-            },
-            controller.signal,
-            connection.streamFn,
-          );
-          const assistant = produced.find(
-            (message): message is AssistantMessage => message.role === "assistant",
-          );
-          if (!assistant) {
-            throw new Error("填表 Agent 未返回助手消息");
-          }
-          if (assistant.stopReason !== "error" && assistant.stopReason !== "aborted") {
-            context.messages.push(...produced);
-            continueWithTools =
-              produced.some((message) => message.role === "toolResult") &&
-              !(terminations.length > 0 && terminations.every((terminated) => terminated));
-          }
-          return assistant;
-        },
-        policy,
-        controller.signal,
-        callbacks,
-      );
-      // 自动重试由 Pi 分类。单次请求超时也会返回 aborted，只有外层信号能结束整个批次。
+    while (!signal.aborted) {
+      const reply = agent.state.messages.at(-1);
       if (
-        callbacks?.waitForManualRetry &&
-        !controller.signal.aborted &&
-        (response.stopReason === "error" || response.stopReason === "aborted")
+        reply?.role !== "assistant" ||
+        (reply.stopReason !== "error" && reply.stopReason !== "aborted")
       ) {
-        // 仅人工等待不计时。下一次 retryAssistantCall 使用相同上下文和全新的本轮预算。
-        clearTimeout(timer);
-        remainingMs -= performance.now() - startedAt;
-        if (remainingMs <= 0) {
-          controller.abort();
-          break;
-        }
-        const refreshed = await callbacks.waitForManualRetry(
-          response.errorMessage?.trim() || "模型请求失败",
-          controller.signal,
-        );
-        if (!refreshed || controller.signal.aborted) {
-          controller.abort();
-          break;
-        }
-        connection = refreshed;
-        startedAt = performance.now();
-        timer = setTimeout(onAbort, remainingMs);
-        continueWithTools = true;
+        break;
       }
-    } while (continueWithTools && !controller.signal.aborted);
-    // 等待期间取消由 retryAssistantCall 返回 aborted 消息，该消息尚未经过 Pi 循环。
-    if (history.at(-1) !== response && response.stopReason === "aborted") {
-      history.push(response);
-      hooks.onEvent?.({ type: "message_start", message: response });
-      hooks.onEvent?.({ type: "message_end", message: response });
-      hooks.onEvent?.({ type: "turn_end", message: response, toolResults: [] });
+      const reason = reply.errorMessage?.trim() || "模型请求失败";
+      if (policy.enabled && attempts < policy.maxRetries && isRetryableAssistantError(reply)) {
+        const delay = retryDelayMs(policy, ++attempts);
+        await callbacks?.onRetryScheduled?.(attempts, policy.maxRetries, delay, reason);
+        await waitForRetry(delay, signal);
+        if (signal.aborted) {
+          break;
+        }
+        await callbacks?.onRetryAttemptStart?.();
+      } else {
+        if (!callbacks?.waitForManualRetry) {
+          break;
+        }
+        // 只有等待用户手动重试的时间不计入本批超时。
+        clearTimeout(timer);
+        remaining -= performance.now() - started;
+        if (remaining <= 0) {
+          timeout.abort();
+          break;
+        }
+        const connection = await callbacks.waitForManualRetry(reason, signal);
+        if (!connection || signal.aborted) {
+          return abortedAgentRunSummary("填表已取消");
+        }
+        agent.state.model = connection.model;
+        agent.streamFunction = connection.streamFn;
+        agent.getApiKey = connection.getApiKey;
+        attempts = 0;
+        started = performance.now();
+        timer = setTimeout(() => timeout.abort(), remaining);
+      }
+      if (signal.aborted) {
+        break;
+      }
+      agent.state.messages = agent.state.messages.slice(0, -1);
+      // 编排允许以预填 assistant 结尾，Pi 的 continue 只接受用户或工具结果。
+      if (agent.state.messages.at(-1)?.role === "assistant") {
+        await agent.prompt([]);
+      } else {
+        await agent.continue();
+      }
     }
-    hooks.onEvent?.({ type: "agent_end", messages: history });
-    return {
-      messages: history,
-      stopReason: controller.signal.aborted ? "aborted" : response.stopReason,
-      errorMessage: controller.signal.aborted ? "填表已取消或运行超时" : response.errorMessage,
-      answer: response.content
-        .filter((block) => block.type === "text")
-        .map((block) => block.text)
-        .join(""),
-    };
+    if (signal.aborted) {
+      return abortedAgentRunSummary("填表已取消或运行超时");
+    }
+    return summarizeRun(agent.state.messages.slice(start));
   } finally {
     clearTimeout(timer);
-    hooks.signal?.removeEventListener("abort", onAbort);
+    signal.removeEventListener("abort", abort);
+    unsubscribe();
   }
 }

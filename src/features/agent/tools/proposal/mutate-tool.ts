@@ -59,7 +59,7 @@ const deleteVariant = Type.Object({
   expectedRevisionId: Type.String(),
 });
 
-const mutateParamsSchema = Type.Object(
+export const mutateParamsSchema = Type.Object(
   {
     op: Type.Union([Type.Literal("create"), Type.Literal("update"), Type.Literal("delete")]),
     table: Type.Optional(Type.String()),
@@ -138,10 +138,8 @@ const MUTATE_TOOL_DESCRIPTION = [
   "变更是否正确以 proposal_preview 的整批校验为准。",
 ].join("\n");
 
-async function executeMutate(
-  deps: MutateToolDependencies,
-  params: MutateToolParams,
-): Promise<MutateToolResult> {
+type MutationInput = Omit<MutateToolDependencies, "state"> & { state?: ProposalState };
+export async function validateMutation(deps: MutationInput, params: MutateToolParams) {
   if (params.table === undefined) {
     throw new ProposalToolError("mutate 操作需要 table");
   }
@@ -177,6 +175,14 @@ async function executeMutate(
     throw new ProposalToolError(errors.map((error) => error.message).join("\n"));
   }
 
+  return { input, compiled };
+}
+
+async function executeMutate(
+  deps: MutateToolDependencies,
+  params: MutateToolParams,
+): Promise<MutateToolResult> {
+  const { input } = await validateMutation(deps, params);
   const applied = deps.state.apply(input);
   return {
     mutationId: applied.mutationId,
@@ -187,16 +193,18 @@ async function executeMutate(
 }
 
 async function buildStateOperationInput(
-  deps: MutateToolDependencies,
+  deps: MutationInput,
   tableKey: string,
   params: MutateToolParams,
 ): Promise<ProposalStateOperationInput> {
   switch (params.op) {
     case "create": {
-      const tempId = params.tempId ?? deps.state.allocateTempId();
+      // 填表事务逐条校验，临时 ID 仅在这一次校验内有效。
+      const tempId =
+        params.tempId ?? deps.state?.allocateTempId() ?? `${MEMORY_PROPOSAL_TEMP_ID_PREFIX}1`;
       assertTempIdShape(tempId);
       if (params.tempId) {
-        const existing = deps.state.findByTempId(tempId);
+        const existing = deps.state?.findByTempId(tempId);
         if (existing && existing.tableKey !== tableKey) {
           throw new ProposalToolError(
             `临时 ID ${tempId} 已被表「${existing.tableKey}」的 create 使用，不能跨表复用`,

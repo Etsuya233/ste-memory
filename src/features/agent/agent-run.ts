@@ -1,5 +1,5 @@
 import type { Agent, AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
-import type { StopReason, TextContent } from "@earendil-works/pi-ai";
+import { contentText, type StopReason } from "@earendil-works/pi-ai";
 
 export interface RunHooks {
   /** 调用方取消信号（如 SSE 客户端断开）；中止以 stopReason "aborted" 收尾，不抛异常。 */
@@ -8,21 +8,18 @@ export interface RunHooks {
   readonly onEvent?: (event: AgentEvent) => void;
 }
 
-/** 以总超时运行普通 Agent 循环，返回完整对话记录与最后一次助手消息摘要。 */
+/** 以总超时运行普通 Agent 循环，返回本轮消息和最后一次助手消息摘要。 */
 export async function runAgentWithTimeout(
   agent: Agent,
   messages: readonly AgentMessage[],
   hooks: RunHooks,
   timeoutMs: number,
 ): Promise<AgentRunSummary> {
-  let finalMessages: readonly AgentMessage[] = [];
-  const unsubscribe = agent.subscribe((event) => {
-    hooks.onEvent?.(event);
-    if (event.type === "agent_end") {
-      finalMessages = event.messages;
-    }
-  });
-
+  if (hooks.signal?.aborted) {
+    return abortedAgentRunSummary("已取消");
+  }
+  const unsubscribe = hooks.onEvent && agent.subscribe(hooks.onEvent);
+  const start = agent.state.messages.length;
   const timer = setTimeout(() => agent.abort(), timeoutMs);
   const onAbort = () => agent.abort();
   hooks.signal?.addEventListener("abort", onAbort, { once: true });
@@ -31,13 +28,13 @@ export async function runAgentWithTimeout(
   } finally {
     clearTimeout(timer);
     hooks.signal?.removeEventListener("abort", onAbort);
-    unsubscribe();
+    unsubscribe?.();
   }
-  return summarizeRun(finalMessages);
+  return summarizeRun(agent.state.messages.slice(start));
 }
 
 export interface AgentRunSummary {
-  /** run 结束后的完整对话记录（agent_end 事件内容）。 */
+  /** 本次运行新增的消息。 */
   readonly messages: readonly AgentMessage[];
   /** 最后一次助手消息的 stopReason；未产生助手消息时为 undefined。 */
   readonly stopReason: StopReason | undefined;
@@ -51,19 +48,12 @@ export function abortedAgentRunSummary(errorMessage: string): AgentRunSummary {
   return { messages: [], stopReason: "aborted", errorMessage, answer: "" };
 }
 
-function summarizeRun(messages: readonly AgentMessage[]): AgentRunSummary {
-  const lastAssistant = [...messages].reverse().find((message) => message.role === "assistant");
+export function summarizeRun(messages: readonly AgentMessage[]): AgentRunSummary {
+  const lastAssistant = messages.findLast((message) => message.role === "assistant");
   return {
     messages,
     stopReason: lastAssistant?.stopReason,
     errorMessage: lastAssistant?.errorMessage,
-    answer: lastAssistant ? assistantText(lastAssistant) : "",
+    answer: lastAssistant ? contentText(lastAssistant.content, "") : "",
   };
-}
-
-function assistantText(message: Extract<AgentMessage, { role: "assistant" }>): string {
-  return message.content
-    .filter((block): block is TextContent => block.type === "text")
-    .map((block) => block.text)
-    .join("");
 }

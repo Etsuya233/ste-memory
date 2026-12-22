@@ -203,10 +203,10 @@ export class DexieFillTaskRepository implements FillTaskRepository {
   }
 
   /** 页面重开时保留未完成提交归属；文件中的 SQLite 进度是唯一权威，不由辅助行推定。 */
-  async markInterruptedOnStartup(): Promise<readonly FillTask[]> {
+  async markInterruptedOnStartup(spaceId: MemorySpaceId): Promise<readonly FillTask[]> {
     const interrupted: FillTask[] = [];
     await this.#db.transaction("rw", this.#db.memoryFillTasks, async () => {
-      const rows = await this.#db.memoryFillTasks.toArray();
+      const rows = await this.#db.memoryFillTasks.where("memorySpaceId").equals(spaceId).toArray();
       for (const row of rows) {
         if (row.status !== "running" && !row.pendingCommit) {
           continue;

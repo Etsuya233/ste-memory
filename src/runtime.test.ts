@@ -1888,10 +1888,10 @@ describe("startSteMemory（组合根：持久层 + 事件桥 + 首次同步）",
     expect(scan).toEqual({ text: "", status: "failed" });
   });
 
-  it("填表任务接线（ticket 13）：启动把非终态任务标记 interrupted（关页不自动重放）；tasks 暴露可用", async () => {
+  it("打开当前聊天不干预另一个聊天正在运行的填表任务", async () => {
     const db = createTestDatabase();
     const { context } = fakeStContext({ chat: [{ mes: "hi" }] });
-    // 预置一个 running 任务（模拟上一页会话遗留）：启动后应被标记 interrupted
+    // 预置另一个记忆空间的运行任务
     const tasks = new DexieFillTaskRepository(db);
     await tasks.create({
       runId: "run-leftover",
@@ -1910,11 +1910,9 @@ describe("startSteMemory（组合根：持久层 + 事件桥 + 首次同步）",
 
     const runtime = await startTestRuntime(() => context, { createDb: () => db, log: fakeLog() });
 
-    // 启动即中断：不自动重放、不占用活动名额
     const leftover = await tasks.find("run-leftover");
-    expect(leftover).toMatchObject({ status: "interrupted", errorMessage: null });
+    expect(leftover).toMatchObject({ status: "running", errorMessage: null });
     expect(runtime.tasks).toBeDefined();
-    expect(await runtime.tasks.activeTask("space-leftover" as MemorySpaceId)).toBeUndefined();
     // 任务服务从 ST 上下文读消息数（触发 UI 的数据源接线）
     expect(runtime.adapter.chatMessageCount()).toBe(1);
   });
@@ -2359,7 +2357,7 @@ describe("关键清理与填表同步交错", () => {
       });
       const original = await runtime.backup.exportCurrentSpace();
       const store = runtime.queryChat.store;
-      await store.ready;
+      expect(store.isLoaded()).toBe(true);
       const session = store.create({ chatKey: "char:3:story", spaceId: original.space.id });
       await store.flush();
       vi.spyOn(ports.snapshotFiles, "verify").mockRejectedValueOnce(new Error("readback offline"));

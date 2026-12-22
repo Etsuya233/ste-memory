@@ -209,11 +209,9 @@ export function QueryPage(props: QueryPageProps) {
         ? "回答中"
         : item.status === "committing"
           ? "提交中"
-          : item.status === "interrupted"
-            ? "已中断"
-            : item.proposal.operations.length
-              ? "有待提交修改"
-              : `${item.messages.length} 条消息`;
+          : item.proposal.operations.length
+            ? "有待提交修改"
+            : `${item.messages.length} 条消息`;
     return `${status} · ${formatCompactTime(item.updatedAt)}`;
   };
   return (
@@ -352,13 +350,6 @@ export function QueryPage(props: QueryPageProps) {
                 </PageEmpty>
               </MessageScroller.Item>
             )}
-            {session.commitUncertain ? (
-              <MessageScroller.Item messageId="commit-uncertain">
-                <StatusNotice variant="destructive">
-                  上次提交被中断，结果待核对。请先查询记录，放弃旧提案后再准备新的修改。
-                </StatusNotice>
-              </MessageScroller.Item>
-            ) : null}
             {session.proposal.operations.length ? (
               <MessageScroller.Item messageId="proposal">
                 <section aria-label="待提交修改" className="ste:min-w-0">
@@ -370,9 +361,7 @@ export function QueryPage(props: QueryPageProps) {
                       <ItemContent className="ste:min-w-0">
                         <ItemTitle>待提交修改 · {session.proposal.operations.length} 项</ItemTitle>
                         <ItemDescription>
-                          {session.commitUncertain
-                            ? "先核对已提交记录，再放弃这份旧提案。"
-                            : "核对以下差异，确认后写入记忆。"}
+                          确认后写入记忆。刷新或切换聊天会丢弃未确认的修改。
                         </ItemDescription>
                       </ItemContent>
                     </ItemHeader>
@@ -422,9 +411,7 @@ export function QueryPage(props: QueryPageProps) {
                     ))}
                     {!session.preview ? (
                       <p className="ste:text-sm ste:text-muted-foreground">
-                        {session.commitUncertain
-                          ? "当前交流仅用于查询记录。放弃旧提案后，可以重新准备修改。"
-                          : "发送消息让助手重新检查提案后，可查看差异并确认。"}
+                        发送消息让助手重新检查提案后，可查看差异并确认。
                       </p>
                     ) : null}
                     <ItemFooter>
@@ -630,13 +617,7 @@ export function QueryPage(props: QueryPageProps) {
                   className="ste:min-h-0"
                   value={session.draft}
                   disabled={!actions?.edit.allowed}
-                  placeholder={
-                    busy
-                      ? "助手正在处理…"
-                      : session.commitUncertain
-                        ? "查询记忆，核对上次提交结果…"
-                        : "查询记忆，或描述要修改的内容…"
-                  }
+                  placeholder={busy ? "助手正在处理…" : "查询记忆，或描述要修改的内容…"}
                   onChange={(event) => store.setDraft(session.id, event.target.value)}
                 />
                 <InputGroupAddon

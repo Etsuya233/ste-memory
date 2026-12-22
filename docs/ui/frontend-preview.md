@@ -99,7 +99,6 @@ node verify-table-preset-scroll.mjs
 node verify-table-preset-view.mjs
 node verify-preset-structure.mjs
 node verify-query.mjs
-node verify-assistant-concurrency.mjs
 node verify-assistant-scroll.mjs
 node verify-sql.mjs
 node verify-logs.mjs

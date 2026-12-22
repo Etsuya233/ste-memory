@@ -4,7 +4,7 @@ import {
   buildMemorySpaceTableDigest,
   runAgentWithTimeout,
 } from "./index.ts";
-import { runFillAgent } from "./fill-agent-runner.ts";
+import { runProposalFixture } from "./proposal-test-support.ts";
 import { Agent, type AgentMessage, type StreamFn } from "@earendil-works/pi-agent-core";
 import { createTestMemorySpace } from "./memory-space-fixture.ts";
 import { SPACE_ID } from "./memory-space-data.ts";
@@ -115,7 +115,7 @@ describe("Agent 运行基础设施公开面（ADR 0024）", () => {
     expect(summary.stopReason).toBe("aborted");
   });
 
-  describe("提案 Agent 运行装配契约（runFillAgent，ADR 0024 决策 4）", () => {
+  describe("提案 Agent 运行装配契约（runProposalFixture，ADR 0024 决策 4）", () => {
     it("ProposalState 每 run 新建：两次 run 的 tempId / mutationId 都从 1 开始", async () => {
       const space = createTestMemorySpace();
       const run = async () => {
@@ -134,7 +134,7 @@ describe("Agent 运行基础设施公开面（ADR 0024）", () => {
           }
           return assistantMessage([textMessage("完成。")], "stop");
         });
-        const result = await runFillAgent({
+        const result = await runProposalFixture({
           llm: { streamFn, model: fakeModel() },
           reader: space.reader,
           ports: space.ports,
@@ -161,7 +161,7 @@ describe("Agent 运行基础设施公开面（ADR 0024）", () => {
     it("总超时硬中止：timeoutMs 到点 run 以 aborted 收尾", async () => {
       const space = createTestMemorySpace();
       const digest = await buildMemorySpaceTableDigest(space.reader, SPACE_ID);
-      const result = await runFillAgent({
+      const result = await runProposalFixture({
         llm: { streamFn: hangingStreamFn(), model: fakeModel() },
         reader: space.reader,
         ports: space.ports,

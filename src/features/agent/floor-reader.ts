@@ -78,3 +78,6 @@ export function createFloorReader(
   };
 }
 export type FloorReader = ReturnType<typeof createFloorReader>;
+
+export const floorInstructions =
+  "\n可用 read_floors 读取剧情原文。依据剧情写入时，mutate 和 edit_text 在 patch 外用 evidence:[楼层号,...] 标注本次变更的实际依据，只能引用本轮已读楼层。不同依据请分开更新。用户直接提供的修正可不引用。query_records 返回字段来源楼层。";

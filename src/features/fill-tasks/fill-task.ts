@@ -212,7 +212,7 @@ export interface FillTaskRepository {
   markInterrupted(runId: string, reason?: "chat-changed"): Promise<boolean>;
   /** 启动时把 running 任务标记 interrupted 并阻塞，queued 任务保留，
    *  并返回被中断的任务行（调用方据其写入中断结束日志）。 */
-  markInterruptedOnStartup(): Promise<readonly FillTask[]>;
+  markInterruptedOnStartup(spaceId: MemorySpaceId): Promise<readonly FillTask[]>;
   /** 最近任务按创建时间倒序排列；同空间中指定的任务即使超出上限也一并返回。 */
   listRecent(
     memorySpaceId: MemorySpaceId,

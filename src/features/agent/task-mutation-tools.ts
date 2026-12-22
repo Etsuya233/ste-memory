@@ -13,10 +13,12 @@ import {
   type MemorySpaceReader,
 } from "../memory/index.ts";
 import type { MemorySpaceTableDigest } from "./digest.ts";
-import { createMutateTool } from "./tools/proposal/mutate-tool.ts";
+import {
+  validateMutation,
+  mutateParamsSchema,
+  MUTATE_TOOL_NAME,
+} from "./tools/proposal/mutate-tool.ts";
 import { createEditTextTool } from "./tools/proposal/edit-text-tool.ts";
-import { ProposalState } from "./tools/proposal/proposal-state.ts";
-import { compileProposalOperations } from "./tools/proposal/proposal-compiler.ts";
 
 interface TaskMutationToolsInput {
   readonly floors?: FloorReader;
@@ -33,6 +35,7 @@ interface TaskMutationToolsInput {
 /** 事务模式每次调用立即写入；交互提案工具保留原有确认边界。 */
 export function createTaskMutationTools(input: TaskMutationToolsInput): {
   readonly tools: AgentTool[];
+  readonly finished: boolean;
   assertCompleted(): void;
 } {
   let finished = false;
@@ -43,20 +46,16 @@ export function createTaskMutationTools(input: TaskMutationToolsInput): {
       throw new Error("本块填写已完成，请结束对话");
     }
   };
-  const template = createMutateTool({
-    digest: input.digest,
-    floors: input.floors,
-    state: new ProposalState(),
-    validateOperation: (operation) =>
-      validateProposalOperation(input.ports, input.memorySpaceId, operation),
-  });
   const makeMutation = (
     partialText: boolean,
   ): AgentTool<
-    typeof template.parameters,
+    typeof mutateParamsSchema,
     { status: "applied"; commitState: "staged"; recordId: string; revisionId: string }
   > => ({
-    ...template,
+    name: MUTATE_TOOL_NAME,
+    label: "修改记录",
+    parameters: mutateParamsSchema,
+    executionMode: "sequential",
     description:
       "立即在本任务事务中 create/update/delete 一条记录。参数使用表和字段 key。create 提供 table 和 patch，禁止指定 tempId，返回真实 recordId。update/delete 提供 query_records 中最新的 recordId 和 expectedRevisionId；update 同时提供 patch，文本字段会被整体替换；经历新增或局部修改优先使用 edit_text。成功后 query_records 可读取变更，引用使用真实 recordId。约束失败仅撤销当前调用，可修正重试。",
     async execute(id, params) {
@@ -64,27 +63,26 @@ export function createTaskMutationTools(input: TaskMutationToolsInput): {
       if (params.tempId !== undefined) {
         throw new Error("事务模式不接受 tempId，请使用返回的真实 recordId");
       }
-      const state = new ProposalState();
-      const tool = createMutateTool({
-        digest: input.digest,
-        floors: input.floors,
-        partialText,
-        state,
-        validateOperation: (operation) =>
-          validateProposalOperation(input.ports, input.memorySpaceId, operation),
-      });
-      await tool.execute(id, params);
-      const operations = compileProposalOperations(input.digest, state);
+      const { compiled: operation } = await validateMutation(
+        {
+          digest: input.digest,
+          floors: input.floors,
+          partialText,
+          validateOperation: (operation) =>
+            validateProposalOperation(input.ports, input.memorySpaceId, operation),
+        },
+        params,
+      );
       const proposal = memoryProposalSubmission(
         input.messageRange,
         input.evidence,
         [],
-        memoryProposalBatch(operations),
+        memoryProposalBatch([operation]),
       );
       assertOpen();
       const result = await input.writer.commitProposal(input.memorySpaceId, proposal, "agent");
       changed = true;
-      const operation = operations[0]!;
+
       const recordId =
         operation.type === "create"
           ? (await input.ports.records.list(input.memorySpaceId, operation.tableId)).find(
@@ -128,6 +126,9 @@ export function createTaskMutationTools(input: TaskMutationToolsInput): {
   ];
   return {
     tools,
+    get finished() {
+      return finished;
+    },
     assertCompleted() {
       input.floors?.assertComplete();
       if (changed && !finished) {

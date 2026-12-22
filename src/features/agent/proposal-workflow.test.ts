@@ -8,7 +8,7 @@ import {
   PROPOSAL_PREVIEW_TOOL_NAME,
   SUBMIT_PROPOSAL_TOOL_NAME,
 } from "./index.ts";
-import { runFillAgent } from "./fill-agent-runner.ts";
+import { runProposalFixture } from "./proposal-test-support.ts";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Context, ToolResultMessage } from "@earendil-works/pi-ai";
 import { createTestMemorySpace, type TestMemorySpace } from "./memory-space-fixture.ts";
@@ -41,13 +41,13 @@ function userMessage(text: string): AgentMessage {
 const RUN_TIMEOUT_MS = 5 * 60 * 1000;
 
 /**
- * 用保留实现 runFillAgent 跑一次提案工作流：digest 与编排消息由调用方
+ * 用保留实现 runProposalFixture 跑一次提案工作流：digest 与编排消息由调用方
  * （真实链路 = 填表任务块循环）构建，完成后返回 run 结果。
  */
 function proposalRunner(space: TestMemorySpace, streamFn: ReturnType<typeof scriptedStreamFn>) {
   return async (messages: readonly AgentMessage[], timeoutMs = RUN_TIMEOUT_MS) => {
     const digest = await buildMemorySpaceTableDigest(space.reader, SPACE_ID);
-    return runFillAgent({
+    return runProposalFixture({
       llm: { streamFn, model: fakeModel() },
       reader: space.reader,
       ports: space.ports,
@@ -100,7 +100,7 @@ function runAgent(
   return { streamFn, run: proposalRunner(space, streamFn) };
 }
 
-describe("提案工作流（runFillAgent + 提案工具，ADR 0024）", () => {
+describe("提案工作流（runProposalFixture + 提案工具，ADR 0024）", () => {
   it("完整工作流：mutate 构建 → preview 校验 → submit 冻结提案（含统一 MutationBatch）", async () => {
     const space = createTestMemorySpace();
     const step = { value: 0 };

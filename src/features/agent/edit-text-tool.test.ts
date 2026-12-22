@@ -1,3 +1,4 @@
+import { runProposalFixture } from "./proposal-test-support.ts";
 import { getCurrentTools } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vitest";
 import { validateToolArguments } from "@earendil-works/pi-ai";
@@ -216,25 +217,32 @@ describe("edit_text", () => {
       }
       return assistantMessage([textMessage("完成")], "stop");
     });
-    const result = await runFillAgent({
+    const input = {
       llm: { streamFn, model: fakeModel() },
       reader: h.reader,
       ports: h.ports,
       memorySpaceId: h.space.id,
       digest: h.digest,
       composedMessages: [],
-      messages: [{ role: "user", content: "追加重要经历", timestamp: Date.now() }],
+      messages: [{ role: "user" as const, content: "追加重要经历", timestamp: Date.now() }],
       messageRange: { from: 1, to: 2 },
       evidence: [],
       timeoutMs: 10_000,
-      ...(transaction ? { taskWriter: h.services.records } : {}),
-    });
+    };
+    const result = transaction
+      ? await runFillAgent({
+          ...input,
+          taskWriter: h.services.records,
+          retryPolicy: { enabled: false, maxRetries: 0, baseDelayMs: 0 },
+        })
+      : await runProposalFixture(input);
+    expect(round).toBe(transaction ? 1 : 2);
     expect(result.errorMessage).toBeUndefined();
     expect((await h.read())!.payload[h.background.id]).toBe(
       transaction ? "高一同班。\n照护朋友。" : "高一同班。",
     );
     if (!transaction) {
-      expect(result.proposal).toBeDefined();
+      expect("proposal" in result && result.proposal).toBeTruthy();
     }
   });
 });

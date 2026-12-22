@@ -872,7 +872,7 @@ export async function startSteMemory(
   const assistantStore = new QueryChatStore(new IndexedDbAssistantSessions(db), () =>
     createId("assistant"),
   );
-  await assistantStore.ready;
+
   const lifecycle: MemorySpaceLifecycle = new MemorySpaceLifecycle({
     storageError: () => storage?.unavailable,
     memory: memoryStore,
@@ -917,8 +917,18 @@ export async function startSteMemory(
     cancelActiveTask: (id) => tasks.cancelAll(id),
   });
 
-  // 页面/浏览器重开：运行项标记 interrupted 并暂停队列，等待项保留
-  await tasks.markInterruptedOnStartup();
+  // 不扫描其他聊天的运行项，另一个标签页可能正在处理它们。
+  const openedSpaces = new Set<MemorySpaceId>();
+  const syncAssistant = () => {
+    const status = manager.getStatus();
+    const chatKey = chatIdentityKey(adapter.getChatSnapshot());
+    const context =
+      status?.kind === "active" && chatKey ? { chatKey, spaceId: status.space.id } : undefined;
+    return assistantStore.open(context);
+  };
+  manager.onStatusChange(() => {
+    void syncAssistant();
+  });
   // 后续 SQLite 提交同步交接文件保存；辅助任务只恢复自身运行状态。
 
   const refreshChatMacros = async () => {
@@ -1116,6 +1126,11 @@ export async function startSteMemory(
       log.error("候选记忆尚待核验", error);
       state = current;
     }
+    if (state.kind === "active" && !openedSpaces.has(state.space.id)) {
+      openedSpaces.add(state.space.id);
+      await tasks.markInterruptedOnStartup(state.space.id);
+    }
+    await syncAssistant();
     await refreshChatMacros();
     const identity = chatIdentityKey(adapter.getChatSnapshot());
     if (state.kind === "active" && identity && !persistence.hasPendingReplacement(identity)) {
