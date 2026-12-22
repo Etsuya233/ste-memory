@@ -1,5 +1,6 @@
 import {
   connectionHeaderError,
+  readSessionSettings,
   type AgentConnection,
 } from "../../../features/settings/agent-connections.ts";
 
@@ -30,11 +31,15 @@ export function createConnectionDraft(
 
 /** 保留重复及未完成的行用于脏状态比较，校验通过后才转换为持久化配置。 */
 export function connectionFromDraft(draft: AgentConnectionDraft): AgentConnection {
-  const { headerRows, ...fields } = draft;
+  const { headerRows, sessionMode, sessionHeader, ...fields } = draft;
   const entries = headerRows.map(({ name, value }) => [name, value] as const);
   const error = connectionHeaderError(entries);
   if (error) {
     throw new Error(error);
   }
-  return { ...fields, customHeaders: Object.fromEntries(entries) };
+  return {
+    ...fields,
+    ...readSessionSettings(sessionMode, sessionHeader),
+    customHeaders: Object.fromEntries(entries),
+  };
 }

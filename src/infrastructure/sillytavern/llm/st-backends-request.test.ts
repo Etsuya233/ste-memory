@@ -12,6 +12,45 @@ const config = {
 };
 
 describe("buildStGenerateBody", () => {
+  it.each([
+    ["https://opencode.ai/zen/go/v1", "x-opencode-session"],
+    ["https://api.commandcode.ai/provider/v1", "CommandCode-Session-Id"],
+  ])("跟随 ST Custom %s 合并 YAML 请求头，手动设置的同名头优先", (customUrl, name) => {
+    const snapshot = readStChatCompletionConfig({
+      chatCompletionSettings: {
+        chat_completion_source: "custom",
+        custom_url: customUrl,
+        custom_include_headers:
+          "- X-Project: first\n- X-Project: last\n  Authorization: Bearer test",
+      },
+      getChatCompletionModel: () => "test",
+    });
+    const model = createStBackendsModel(snapshot);
+    const body = buildStGenerateBody(model, {}, snapshot, false, "assistant-1");
+    expect(JSON.parse(body.custom_include_headers as string)).toEqual({
+      "X-Project": "last",
+      Authorization: "Bearer test",
+      [name]: "assistant-1",
+    });
+    const customIncludeHeaders = name.toUpperCase() + ": manual";
+    expect(
+      buildStGenerateBody({ ...model, customIncludeHeaders }, {}, snapshot, false, "assistant-2")
+        .custom_include_headers,
+    ).toBe(customIncludeHeaders);
+  });
+
+  it("ST 原生 OpenAI 源不接收 Custom 参数", () => {
+    const body = buildStGenerateBody(createStBackendsModel(config), {}, config, false, "session");
+    expect(JSON.parse(JSON.stringify(body))).toEqual({
+      type: "normal",
+      chat_completion_source: "openai",
+      include_reasoning: false,
+      top_p: config.topP,
+      frequency_penalty: config.frequencyPenalty,
+      presence_penalty: config.presencePenalty,
+    });
+  });
+
   it("保留 Pi 的消息、工具和预算，并补齐 ST 生成参数", () => {
     const payload = {
       messages: [{ role: "user", content: "查询" }],

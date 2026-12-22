@@ -6,7 +6,7 @@ import { validateProposalOperations, previewProposal } from "../memory/index.ts"
 
 // 独立验证冻结提案工具的契约，不走后台填表的即时事务。
 export async function runProposalFixture(
-  input: Omit<FillAgentRunInput, "taskWriter" | "retryPolicy">,
+  input: Omit<FillAgentRunInput, "taskWriter" | "retryPolicy" | "sessionId">,
 ) {
   const { ports, memorySpaceId, digest, messageRange, evidence, llm } = input;
   const state = new ProposalState();

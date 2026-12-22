@@ -98,6 +98,7 @@ export async function runAssistant(
   input: AssistantTools &
     RunHooks & {
       conversation: { agent?: Agent };
+      sessionId: string;
       history: readonly AgentMessage[];
       message: AgentMessage;
       systemPrompt: string;
@@ -111,6 +112,7 @@ export async function runAssistant(
   const systemPrompt = input.systemPrompt + (input.floors ? floorInstructions : "");
   if (!conversation.agent) {
     conversation.agent = new Agent({
+      sessionId: input.sessionId,
       initialState: { model: llm.model, systemPrompt, tools, messages: [...history] },
       streamFn: llm.streamFn,
       getApiKey: llm.getApiKey,

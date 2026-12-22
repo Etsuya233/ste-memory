@@ -1293,6 +1293,51 @@ describe("createAgentConnectionLlmPort（ADR 0010：Agent 连接端口工厂）"
     expect(typeof port.streamFn).toBe("function");
   });
 
+  it.each([
+    ["https://opencode.ai/zen/v1", undefined, "x-opencode-session"],
+    ["https://api.commandcode.ai/inference/v1", "auto", "CommandCode-Session-Id"],
+    ["https://api.openai.com/v1", undefined, "prompt_cache_key"],
+    ["http://lan/v1", "commandcode", "CommandCode-Session-Id"],
+    ["http://lan/v1", "opencode", "x-opencode-session"],
+    ["http://lan/v1", "custom", "X-Route"],
+    ["http://lan/v1", "openai", "prompt_cache_key"],
+    ["https://api.openai.com/v1", "off", undefined],
+    ["https://api.commandcode.ai.example.com/v1", undefined, undefined],
+    ["http://lan/opencode.ai", undefined, undefined],
+  ] as const)("生成经 %s，模式 %s 只向上游传递会话标识 %s", async (baseUrl, sessionMode, field) => {
+    const fetchMock = mockFetch(() => sseResponse([sseEvent(textChunk("好", "stop"))]));
+    const port = createAgentConnectionLlmPort(
+      {
+        id: "c",
+        name: "test",
+        baseUrl,
+        apiKey: "k",
+        model: "m",
+        sessionMode,
+        sessionHeader: "X-Route",
+      },
+      () => fakeContext(),
+      { fetchImpl: fetchMock.fn, getCsrfToken: async () => "csrf" },
+    );
+    for (const sessionId of ["first", "second"]) {
+      const stream = await port.streamFn(port.model, normalizeContext({ messages: [] }), {
+        sessionId,
+      });
+      expect((await stream.result()).stopReason).toBe("stop");
+      const init = fetchMock.calls.at(-1)!.init!;
+      expect(init.headers).toEqual({ "Content-Type": "application/json", "X-CSRF-Token": "csrf" });
+      const body = JSON.parse(init.body as string);
+      expect(body).not.toHaveProperty("prompt_cache_key");
+      expect(JSON.parse(body.custom_include_headers)).toEqual({
+        Authorization: "Bearer k",
+        ...(field && field !== "prompt_cache_key" ? { [field]: sessionId } : {}),
+      });
+      expect(body.custom_include_body).toBe(
+        field === "prompt_cache_key" ? JSON.stringify({ prompt_cache_key: sessionId }) : undefined,
+      );
+    }
+  });
+
   it("URL 规范化在工厂完成：粘贴完整 /chat/completions 地址不双拼", () => {
     const port = createAgentConnectionLlmPort(
       {

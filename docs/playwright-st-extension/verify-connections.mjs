@@ -37,6 +37,9 @@ try {
   await field("名称").fill("独立测试连接");
   await field("API 地址（Base URL）").fill("https://chat.example/v1/chat/completions/");
   await field("API Key").fill("private-key");
+  check("session mode defaults to auto", (await field("会话标识").inputValue()) === "auto");
+  await field("会话标识").selectOption("custom");
+  await field("会话标识请求头名称").fill("X-Session-Id");
   check(
     "agent key is masked by default",
     (await field("API Key").getAttribute("type")) === "password",
@@ -98,6 +101,8 @@ try {
     "connection save retains URL key model and headers",
     connection.baseUrl === "https://chat.example/v1" &&
       connection.apiKey === "private-key" &&
+      connection.sessionMode === "custom" &&
+      connection.sessionHeader === "X-Session-Id" &&
       connection.model === "preview-chat" &&
       connection.customHeaders["X-Route"] === "private-route",
   );
@@ -117,6 +122,12 @@ try {
       (await settings()).queryChatConnectionId === connection.id,
   );
   await action("edit-connection").click();
+  check("session mode and header persist on reopen",
+    (await field("会话标识").inputValue()) === "custom" &&
+      (await field("会话标识请求头名称").inputValue()) === "X-Session-Id");
+  await field("会话标识").selectOption("off");
+  check("turning off hides custom session header", (await field("会话标识请求头名称").count()) === 0);
+  await field("会话标识").selectOption("custom");
   await button("删除连接").click();
   await page
     .getByRole("alertdialog")

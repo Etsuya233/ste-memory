@@ -11,6 +11,15 @@ const connection = {
 };
 
 describe("聊天连接请求头草稿", () => {
+  it("仅自定义模式保存会话请求头名称，切换模式后不带旧名称", () => {
+    const draft = createConnectionDraft(connection, () => "row-1");
+    const custom = { ...draft, sessionMode: "custom" as const, sessionHeader: " X-Route " };
+    expect(connectionFromDraft(custom).sessionHeader).toBe("X-Route");
+    expect(connectionFromDraft({ ...custom, sessionMode: "off" })).not.toHaveProperty(
+      "sessionHeader",
+    );
+  });
+
   it("转换前后保持连接配置，行 ID 不进入保存或测试请求", () => {
     const draft = createConnectionDraft(connection, () => "row-1");
     expect(connectionFromDraft(draft)).toEqual(connection);

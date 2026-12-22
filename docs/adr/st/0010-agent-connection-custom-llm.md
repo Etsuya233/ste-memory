@@ -1,5 +1,11 @@
 # Agent 连接：自定义 LLM 走 ST 同源代理的 reverse_proxy 路径
 
+> 2026-12-22 更新：记忆助手以助手会话 ID、填表以任务 runId 作为 Pi `sessionId`。
+> Agent 连接只保存传递方式与可选请求头名。ST 在服务端重建上游请求，因此在生成请求中通过
+> `custom_include_headers` 或 `custom_include_body` 写入 ID，保留同名静态头。跟随 ST Custom
+> 时按官方域名识别，使用 YAML 解析宿主的请求头对象或对象列表。原生源不切换代理或密钥。
+> 会话 ID 不参与模型列表查询，既有任务及会话 ID 工厂支持普通 HTTP，旧设置无需迁移。
+
 > 2026-10-25 更新：下述代理路径决策由「每连接独立请求头」需求修订。当前实现统一
 > 使用 `chat_completion_source: "custom"`、`custom_url` 与 `custom_include_headers`，
 > `/status` 和 `/generate` 共用连接配置。原 `openai + reverse_proxy` 路径不合并

@@ -1104,6 +1104,8 @@ export class FillTaskService {
         },
       });
       const result = await runFillAgent({
+        // 每批独立维护工具与事务，同一任务的批次和重试共用上游会话标识。
+        sessionId: task.runId,
         llm: timedConnection(control.llm),
         reader: session.reader,
         ports: session.ports,

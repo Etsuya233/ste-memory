@@ -232,6 +232,7 @@ describe("edit_text", () => {
     const result = transaction
       ? await runFillAgent({
           ...input,
+          sessionId: "fill-run",
           taskWriter: h.services.records,
           retryPolicy: { enabled: false, maxRetries: 0, baseDelayMs: 0 },
         })

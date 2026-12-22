@@ -96,6 +96,7 @@ export class QueryChatService {
           throw new Error("已取消");
         }
         const result = await runAssistant({
+          sessionId: session.id,
           conversation: session.conversation,
           llm,
           reader: this.#options.reader,

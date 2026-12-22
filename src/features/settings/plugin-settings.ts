@@ -33,7 +33,11 @@ import {
   type AgentPromptPreset,
   type AgentPresetMessage,
 } from "../agent-presets/preset-model.ts";
-import { connectionHeaderError, type AgentConnection } from "./agent-connections.ts";
+import {
+  connectionHeaderError,
+  readSessionSettings,
+  type AgentConnection,
+} from "./agent-connections.ts";
 import { parseEmbeddingConnection, type EmbeddingConnection } from "./embedding-connection.ts";
 import {
   CLEANING_SCHEMA_VERSION,
@@ -315,6 +319,7 @@ export function mergeAgentConnections(raw: unknown): readonly AgentConnection[] 
       baseUrl: item.baseUrl,
       apiKey: item.apiKey,
       model: item.model,
+      ...readSessionSettings(item.sessionMode, item.sessionHeader),
       ...(item.customHeaders === undefined
         ? {}
         : { customHeaders: item.customHeaders as Readonly<Record<string, string>> }),

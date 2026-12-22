@@ -52,6 +52,7 @@ export class StBackendsLlmAdapter {
     let proxyError: Response | undefined;
     return streamChatCompletions(upstream, context, {
       apiKey: "sillytavern",
+      // ST 会重建上游请求。关闭 Pi 自动注入，在 Custom 代理参数里按连接策略传递。
       cacheRetention: "none",
       maxRetries: 0,
       maxTokens: options?.maxTokens ?? config.maxTokens,
@@ -59,7 +60,13 @@ export class StBackendsLlmAdapter {
       signal,
       onProviderStreamEvent: checkTauriTavernError,
       onPayload: (payload) =>
-        buildStGenerateBody(upstream, payload as Record<string, unknown>, config, includeReasoning),
+        buildStGenerateBody(
+          upstream,
+          payload as Record<string, unknown>,
+          config,
+          includeReasoning,
+          options?.sessionId,
+        ),
       onResponse: async () => {
         if (proxyError) {
           throw new Error(await proxyError.text());
@@ -186,13 +193,16 @@ export function createAgentConnectionLlmPort(
   }
   assertStChatCompletionsRoute("custom", connection.model.trim());
   const adapter = new StBackendsLlmAdapter({ ...options, config });
-  const model = createStBackendsModel({
-    ...config,
-    modelName: connection.model.trim(),
-    source: "custom",
-    customUrl: baseUrl,
-    customIncludeHeaders: connectionUpstreamHeaders(connection),
-  });
+  const model = createStBackendsModel(
+    {
+      ...config,
+      modelName: connection.model.trim(),
+      source: "custom",
+      customUrl: baseUrl,
+      customIncludeHeaders: connectionUpstreamHeaders(connection),
+    },
+    connection,
+  );
   return {
     model,
     streamFn: adapter.streamFn,

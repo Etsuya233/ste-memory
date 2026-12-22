@@ -157,22 +157,22 @@ describe("记忆助手会话", () => {
   it("没有 Web Locks 和 randomUUID 的宿主仍能新建、跨轮保存并确认提案", async () => {
     const h = await createHarness();
     h.store.dispose();
-    let id = 0;
-    // 生产接线同样注入运行时的 ID 工厂，Store 无需依赖安全上下文 API。
-    const store = new QueryChatStore(
-      new IndexedDbAssistantSessions(h.db),
-      () => `assistant-${++id}`,
-    );
+    const store = new QueryChatStore(new IndexedDbAssistantSessions(h.db));
     await store.open({ chatKey: "chat-a", spaceId: h.spaceId });
-    const uuid = vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
-      throw new Error("宿主没有 randomUUID");
-    });
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
     vi.stubGlobal("navigator", {});
     try {
       const session = store.create({ chatKey: "chat-a", spaceId: h.spaceId });
-      const service = h.buildService(draftScript(), store);
+      const sessions: (string | undefined)[] = [];
+      const draft = draftScript();
+      const service = h.buildService((model, context, options) => {
+        sessions.push(options?.sessionId);
+        return draft(model, context, options);
+      }, store);
       await service.run({ sessionId: session.id, text: "新增云烬" });
       await service.run({ sessionId: session.id, text: "检查刚才的提案" });
+      expect(sessions.length).toBeGreaterThan(2);
+      expect(new Set(sessions)).toEqual(new Set([session.id]));
       expect(await service.confirm(session.id, store.get(session.id).previewId!)).toEqual({
         status: "committed",
         created: 1,
@@ -186,7 +186,6 @@ describe("记忆助手会话", () => {
       expect(saved!.messages.at(-1)).toMatchObject({ commit: { status: "committed" } });
     } finally {
       store.dispose();
-      uuid.mockRestore();
       vi.unstubAllGlobals();
       h.db.close();
     }
@@ -213,8 +212,14 @@ describe("记忆助手会话", () => {
     await restored.open(session);
     expect(restored.get(session.id).messages).toEqual(preview.messages);
     expect(restored.get(session.id).proposal.operations).toHaveLength(0);
-    const resumed = h.buildService(draftScript(), restored);
+    const stream = vi.fn(scriptedStreamFn(() => assistantMessage([textMessage("继续")], "stop")));
+    const resumed = h.buildService(stream, restored);
     await expect(resumed.confirm(session.id, preview.previewId!)).rejects.toThrow("提案已变化");
+    await resumed.run({ sessionId: session.id, text: "恢复" });
+    const next = restored.create({ chatKey: session.chatKey, spaceId: session.spaceId });
+    await resumed.run({ sessionId: next.id, text: "新会话" });
+    expect(next.id).not.toBe(session.id);
+    expect(stream.mock.calls.map((call) => call[2]?.sessionId)).toEqual([session.id, next.id]);
   });
   it("连接配置失败后仍保留原始用户消息，修复连接可以继续", async () => {
     const seen: Context[] = [];

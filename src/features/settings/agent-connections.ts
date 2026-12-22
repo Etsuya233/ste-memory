@@ -9,8 +9,22 @@
  */
 import type { PluginSettings } from "./plugin-settings.ts";
 
+export const SESSION_MODES = {
+  auto: "自动识别",
+  opencode: "OpenCode",
+  commandcode: "Command Code",
+  openai: "OpenAI",
+  custom: "自定义请求头",
+  off: "关闭",
+} as const;
+
+export interface SessionSettings {
+  readonly sessionMode?: keyof typeof SESSION_MODES;
+  readonly sessionHeader?: string;
+}
+
 /** 一个命名的 Agent LLM 连接（自定义 API 的配置单元） */
-export interface AgentConnection {
+export interface AgentConnection extends SessionSettings {
   readonly id: string;
   /** 展示名（错误消息前缀与 UI 选择器使用） */
   readonly name: string;
@@ -22,6 +36,35 @@ export interface AgentConnection {
   readonly model: string;
   /** 仅发送给此连接的上游服务；与 API Key 使用相同的存储范围。 */
   readonly customHeaders?: Readonly<Record<string, string>>;
+}
+
+/** 旧配置按地址自动识别。只有自定义模式保存请求头名称，值由每次生成所属的会话提供。 */
+export function readSessionSettings(mode: unknown, header: unknown): SessionSettings {
+  if (mode === undefined) {
+    return {};
+  }
+  if (typeof mode !== "string" || !Object.hasOwn(SESSION_MODES, mode)) {
+    throw new Error("不支持的会话标识传递方式");
+  }
+  if (mode !== "custom") {
+    return { sessionMode: mode as keyof typeof SESSION_MODES };
+  }
+  if (typeof header !== "string" || !header.trim()) {
+    throw new Error("请填写会话标识请求头名称");
+  }
+  const name = header.trim();
+  const error = connectionHeaderError([[name, ""]]);
+  if (error) {
+    throw new Error(error);
+  }
+  if (
+    ["authorization", "host", "content-length", "connection", "transfer-encoding"].includes(
+      name.toLowerCase(),
+    )
+  ) {
+    throw new Error(`会话标识不能使用 ${name} 请求头`);
+  }
+  return { sessionMode: mode, sessionHeader: name };
 }
 
 /** 表单与发送边界共用校验；名称大小写不敏感，值保留原文。 */
@@ -99,6 +142,7 @@ export function upsertAgentConnection(
   settings: PluginSettings,
   connection: AgentConnection,
 ): PluginSettings {
+  readSessionSettings(connection.sessionMode, connection.sessionHeader);
   const error = connectionHeaderError(Object.entries(connection.customHeaders ?? {}));
   if (error) {
     throw new Error(error);

@@ -25,6 +25,7 @@ import {
 } from "../../models/settings/agent-connection-draft.ts";
 import {
   agentConnectionSelection,
+  SESSION_MODES,
   removeAgentConnection,
   setAgentConnection,
   upsertAgentConnection,
@@ -495,6 +496,44 @@ function AgentConnectionEditor({
           </Field>
           {testResult?.error && (
             <StatusNotice variant="destructive">{testResult.text}</StatusNotice>
+          )}
+          <Field className="ste:gap-1.5">
+            <FieldLabel htmlFor="agent-connection-session">会话标识</FieldLabel>
+            <NativeSelect
+              id="agent-connection-session"
+              className="ste:min-w-0 ste:w-full"
+              value={draft.sessionMode ?? "auto"}
+              onChange={(event) =>
+                change({
+                  ...draft,
+                  sessionMode: event.target.value as keyof typeof SESSION_MODES,
+                })
+              }
+            >
+              {Object.entries(SESSION_MODES).map(([mode, label]) => (
+                <NativeSelectOption key={mode} value={mode}>
+                  {label}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+            <FieldDescription>
+              {draft.sessionMode === "off"
+                ? "不自动添加会话标识，手动填写的请求头仍会发送。"
+                : "每段 Agent 对话或每个填表任务共用一个标识。自动识别仅支持官方地址。"}
+            </FieldDescription>
+          </Field>
+          {draft.sessionMode === "custom" && (
+            <Field className="ste:gap-1.5">
+              <FieldLabel htmlFor="agent-session-header">会话标识请求头名称</FieldLabel>
+              <Input
+                id="agent-session-header"
+                value={draft.sessionHeader ?? ""}
+                required
+                placeholder="X-Session-Id"
+                onChange={(event) => change({ ...draft, sessionHeader: event.target.value })}
+              />
+              <FieldDescription>已填写的同名自定义请求头优先。</FieldDescription>
+            </Field>
           )}
         </FieldGroup>
       </PageSection>

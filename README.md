@@ -101,7 +101,16 @@ JSON 包含明文 API Key 和自定义请求头，请妥善保管，只导入可
 
 在设置的「Agent 连接」中为后台填表 Agent、记忆助手 选择独立连接。每个连接可配置
 自己的请求头，值在编辑时明文显示，API Key 默认隐藏。「测试连接」使用当前编辑草稿，模型列表
-和实际生成共用请求头。修改地址、API Key 或请求头后，旧测试结果与模型列表清空。
+和实际生成共用静态请求头。修改地址、API Key 或请求头后，旧测试结果与模型列表清空。
+
+「会话标识」默认按官方域名自动识别。生成时，OpenCode 使用 `x-opencode-session`，Command Code
+使用 `CommandCode-Session-Id`，OpenAI 使用请求体中的 `prompt_cache_key`。其他地址默认不添加，
+使用中转服务时可手动选择传递方式或指定请求头名称。手动填写的同名静态请求头优先。
+会话标识请求头名不能使用 `Authorization`、`Content-Type`、`Host`、`Content-Length`、`Connection` 或 `Transfer-Encoding`。
+「关闭」只停止自动添加。测试连接只拉取模型列表，不附加会话标识。
+
+记忆助手同一会话跨轮次、刷新后继续使用原标识，每个填表任务的多批生成、工具调用和原地重试也各自共用一个标识。
+跟随 SillyTavern 时仅 Custom 源按地址自动识别，原生源沿用宿主的转发规则。
 
 API Key 默认生成 Bearer 鉴权，自定义 `Authorization` 可覆盖它；无 Key 且未配置
 Authorization 时发送空鉴权值。`Content-Type` 固定为 `application/json`。请求头名称

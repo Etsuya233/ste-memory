@@ -22,6 +22,7 @@ import { runFillAgentWithRetry, type FillAgentRetryCallbacks } from "./fill-agen
 import { floorInstructions } from "./floor-reader.ts";
 
 export interface FillAgentRunInput {
+  readonly sessionId: string;
   readonly retryPolicy: RetryPolicy;
   readonly retryCallbacks?: FillAgentRetryCallbacks;
   readonly taskWriter: Pick<MemoryRecordService, "commitProposal">;
@@ -107,6 +108,7 @@ export async function runFillAgent(input: FillAgentRunInput) {
 
   const task = createTaskMutationTools({ ...input, writer: input.taskWriter });
   const agent = new Agent({
+    sessionId: input.sessionId,
     initialState: {
       model: llm.model,
       systemPrompt:

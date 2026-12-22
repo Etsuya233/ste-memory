@@ -14,6 +14,8 @@ describe("全局配置文件", () => {
           baseUrl,
           model: "test",
           apiKey: "agent-key",
+          sessionMode: "custom",
+          sessionHeader: "X-Session-Id",
           customHeaders: { Authorization: "Bearer test", "X-Test": "test" },
         },
       ],

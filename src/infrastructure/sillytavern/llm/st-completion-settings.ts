@@ -1,5 +1,9 @@
 import type { Model } from "@earendil-works/pi-ai";
-import { normalizeBaseUrl } from "../../../features/settings/agent-connections.ts";
+import {
+  normalizeBaseUrl,
+  readSessionSettings,
+  type SessionSettings,
+} from "../../../features/settings/agent-connections.ts";
 import type { StContext } from "../chat-adapter.ts";
 
 /**
@@ -98,7 +102,7 @@ export function assertStChatCompletionsRoute(source: string, modelName: string):
  * 一次模型，请求体需要的 `chat_completion_source` 从模型上取——streamFn 因此
  * 保持 pi 契约的纯函数形状（model, context, options），不隐式读 ST 环境。
  */
-export interface StBackendsModel extends Model<"openai-completions"> {
+export interface StBackendsModel extends Model<"openai-completions">, SessionSettings {
   /** ST chat_completion_source 枚举值（'openai' | 'custom' | …，chat-completions.js switch 派发键） */
   readonly stSource: string;
   /** ST custom 代理路径的上游地址。 */
@@ -183,7 +187,10 @@ export function readStChatCompletionConfig(context: StContext): StChatCompletion
 }
 
 /** 按当前 ST 配置构造 pi 模型对象（model.id = 模型名，直接进请求体） */
-export function createStBackendsModel(config: StChatCompletionConfig): StBackendsModel {
+export function createStBackendsModel(
+  config: StChatCompletionConfig,
+  session?: SessionSettings,
+): StBackendsModel {
   return prepareStBackendsModel({
     id: config.modelName,
     name: config.modelName,
@@ -199,6 +206,7 @@ export function createStBackendsModel(config: StChatCompletionConfig): StBackend
     stSource: config.source,
     customUrl: config.customUrl,
     customIncludeHeaders: config.customIncludeHeaders,
+    ...readSessionSettings(session?.sessionMode, session?.sessionHeader),
   });
 }
 

@@ -502,7 +502,8 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
 
   it("端到端：分块跑 Agent，每块原子写入记录与证据，楼层标记 processed，任务 succeeded", async () => {
     const streamFn = scriptedFillAgent();
-    const harness = await createHarness({ streamFn });
+    const stream = vi.fn(streamFn);
+    const harness = await createHarness({ streamFn: stream });
     const { service, spaceId } = harness;
 
     const view = await service.submit({ memorySpaceId: spaceId, from: 0, to: 5, blockSize: 2 });
@@ -548,6 +549,11 @@ describe("FillTaskService（手动楼层触发与运行，ticket 13）", () => {
     expect(await harness.ledger.processedCount(spaceId, 0, 5)).toBe(6);
     // 同一轮内完成提交，不再额外请求收尾正文。
     expect(streamFn.calls.count).toBe(3);
+    expect(stream.mock.calls.map((call) => call[2]?.sessionId)).toEqual([
+      view.runId,
+      view.runId,
+      view.runId,
+    ]);
   });
 
   it("进度写入失败：回滚同批记忆和进度，并持久记录失败楼层", async () => {
@@ -2796,7 +2802,8 @@ describe("填表 API 请求重试", () => {
         : assistantMessage([textMessage("未完成")], "error", "Monthly usage limit reached"),
     );
     const trace = new FillTaskTraceStore();
-    const options = { streamFn, trace, createLlmThrows: false };
+    const original = vi.fn(streamFn);
+    const options = { streamFn: original, trace, createLlmThrows: false };
     const harness = await createHarness(options);
     const { service, spaceId } = harness;
     const { runId } = await service.submit({
@@ -2827,7 +2834,7 @@ describe("填表 API 请求重试", () => {
         ? assistantMessage([toolCallMessage("commit", SUBMIT_PROPOSAL_TOOL_NAME, {})], "toolUse")
         : readThenStop(context),
     );
-    options.streamFn = replacement;
+    options.streamFn = vi.fn(replacement);
     const attempts = await Promise.allSettled([
       service.retryCurrentRequest(spaceId, runId),
       service.retryCurrentRequest(spaceId, runId),
@@ -2836,6 +2843,8 @@ describe("填表 API 请求重试", () => {
     expect((await waitForTerminal(harness, runId)).status).toBe("succeeded");
     expect(streamFn.calls.count).toBe(2);
     expect(replacement.calls.count).toBe(3);
+    const calls = [...original.mock.calls, ...options.streamFn.mock.calls];
+    expect(calls.map((call) => call[2]?.sessionId)).toEqual(Array(5).fill(runId));
     expect(replacement.contexts[0]?.messages).toEqual(streamFn.contexts[1]?.messages);
     expect((await harness.services.memoryStore.snapshot(spaceId))!.records).toHaveLength(1);
     expect(await harness.ledger.processedCount(spaceId, 0, 3)).toBe(4);

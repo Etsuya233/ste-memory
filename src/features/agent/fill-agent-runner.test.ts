@@ -99,6 +99,7 @@ interface RunOverrides {
 function runInput(harness: Harness, streamFn: StreamFn, overrides: RunOverrides = {}) {
   return {
     taskWriter: harness.services.records,
+    sessionId: "fill-run",
     retryPolicy: { enabled: false, maxRetries: 0, baseDelayMs: 0 },
     llm: { streamFn, model: fakeModel() },
     reader: harness.reader,

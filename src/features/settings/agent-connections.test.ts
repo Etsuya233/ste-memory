@@ -34,6 +34,30 @@ function settings(overrides: Partial<PluginSettings> = {}): PluginSettings {
 }
 
 describe("upsertAgentConnection（新建/按 id 覆盖）", () => {
+  it.each([
+    "",
+    "A B",
+    "X\r\nY",
+    "AUTHORIZATION",
+    "Content-type",
+    "host",
+    "Content-Length",
+    "connection",
+    "Transfer-Encoding",
+  ])("拒绝把 %j 用作会话标识请求头", (sessionHeader) => {
+    const invalid = connection({ sessionMode: "custom", sessionHeader });
+    expect(() => upsertAgentConnection(settings(), invalid)).toThrow();
+    expect(() => mergeAgentConnections([invalid])).toThrow();
+  });
+
+  it("自定义会话请求头只参与生成，拉取模型时不附加", () => {
+    const custom = connection({ sessionMode: "custom", sessionHeader: "X-Session" });
+    expect(mergeAgentConnections([custom])).toEqual([custom]);
+    expect(JSON.parse(buildStatusTestRequest(custom).custom_include_headers)).toEqual({
+      Authorization: "Bearer sk-abc",
+    });
+  });
+
   it("新 id：追加到列表末尾", () => {
     const next = upsertAgentConnection(settings(), connection({ id: "c2", name: "本地" }));
     expect(next.agentConnections.map((c) => c.id)).toEqual(["c1", "c2"]);
